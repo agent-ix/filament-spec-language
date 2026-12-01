@@ -1450,49 +1450,77 @@ fn key(
     Ok(result)
 }
 
-fn source_caps(
-    timed: &TimedSystem<'_, '_>,
-    scale: u64,
-    cx: &mut Context<'_>,
-) -> Result<Vec<u64>, ProbabilityDocumentError> {
-    let mut maximum = vec![0_u64; timed.model().clocks().len()];
-    for constraint in clock_constraints(timed) {
-        cx.work(1)?;
-        let index = constraint.clock().index();
-        let value = ticks(constraint.bound(), scale)?;
-        let maximum = maximum.get_mut(index).ok_or_else(general_route)?;
-        *maximum = (*maximum).max(value);
-    }
-    crate::timed::follow_carries(timed, &mut maximum);
-    timed
-        .places()
-        .iter()
-        .map(|place| {
-            maximum
-                .get(place.clock().index())
-                .and_then(|value| value.checked_add(1))
-                .ok_or_else(general_route)
-        })
-        .collect()
+/// Original constraint intake shared by the checker's clock projections.
+/// General adds its claim atoms before deriving its full LCD and clock facts.
+pub(super) fn source_constraints_with_budget<'m>(
+    timed: &'m TimedSystem<'_, '_>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<Vec<&'m fsl_semantics::check::ClockConstraint>, ProbabilityDocumentError> {
+    let mut cx = ScaleAdmission {
+        limits,
+        cancel,
+        meter,
+        storage,
+    };
+    crate::timed::clock_constraints_with_budget(timed, &mut |work, storage| {
+        cx.work(u64::try_from(work).unwrap_or(u64::MAX))?;
+        cx.reserve(storage)
+    })
 }
 
-/// Rebuild the canonical field closure from the original subject rather
-/// than trusting any supplied clock list or the producer's eligibility.
-#[implements("FR-921-AC-30", "FSpec-FR-725-AC-10", "FSpec-FR-725-AC-12")]
-fn observed_fields(
+/// Caps use native place order; observed membership uses original ClockId order.
+/// These are two projections of one independently reconstructed provenance fact.
+pub(super) struct SourceClockFacts {
+    pub(super) caps: Vec<u64>,
+    pub(super) observed: Vec<bool>,
+}
+
+/// Encode a compared bound b as b+1 and an unread field as zero. Backward
+/// maximum closure then proves both the comparison cap and exact observed
+/// membership, including bound zero and original clock-selector domains.
+pub(super) fn source_clock_facts_with_budget(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    cx: &mut Context<'_>,
-) -> Result<Vec<bool>, ProbabilityDocumentError> {
+    scale: u64,
+    compared: &[&fsl_semantics::check::ClockConstraint],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<SourceClockFacts, ProbabilityDocumentError> {
+    let mut cx = ScaleAdmission {
+        limits,
+        cancel,
+        meter,
+        storage,
+    };
     let count = timed.model().clocks().len();
-    cx.reserve(count)?;
-    let mut fields = vec![false; count];
-    for constraint in clock_constraints(timed) {
+    cx.reserve(count.saturating_mul(std::mem::size_of::<u64>()))?;
+    let mut seeds = vec![0_u64; count];
+    for constraint in compared {
         cx.work(1)?;
-        let entry = fields
+        let value = super::arithmetic(
+            filament_exact::RationalArithmetic::Multiply(constraint.bound(), &whole(scale)),
+            cx.meter,
+            cx.cancel,
+        )?;
+        check_scalar(&value, cx.limits)?;
+        if value.denominator() != &Integer::from(1_u64) {
+            return Err(general_route());
+        }
+        let seed = value
+            .numerator()
+            .as_big()
+            .to_u64()
+            .and_then(|value| value.checked_add(1))
+            .ok_or_else(general_route)?;
+        let entry = seeds
             .get_mut(constraint.clock().index())
             .ok_or_else(general_route)?;
-        *entry = true;
+        *entry = (*entry).max(seed);
     }
     for (owner, name, _) in system.operations() {
         cx.work(1)?;
@@ -1510,16 +1538,35 @@ fn observed_fields(
             }) {
                 for clock in selection.range() {
                     cx.work(1)?;
-                    *fields.get_mut(clock.index()).ok_or_else(general_route)? = true;
+                    let seed = seeds.get_mut(clock.index()).ok_or_else(general_route)?;
+                    *seed = (*seed).max(1);
                 }
             } else {
-                fields.fill(true);
+                for seed in &mut seeds {
+                    cx.work(1)?;
+                    *seed = (*seed).max(1);
+                }
             }
         }
     }
-    // This is Replay's independent provenance traversal, not EN-5's mask.
-    crate::timed::follow_carries(timed, &mut fields);
-    Ok(fields)
+    crate::timed::follow_carries_with_budget(timed, &mut seeds, &mut |work, storage| {
+        cx.work(u64::try_from(work).unwrap_or(u64::MAX))?;
+        cx.reserve(storage)
+    })?;
+    cx.reserve(count)?;
+    let observed = seeds.iter().map(|seed| *seed > 0).collect();
+    cx.reserve(
+        timed
+            .places()
+            .len()
+            .saturating_mul(std::mem::size_of::<u64>()),
+    )?;
+    let mut caps = Vec::with_capacity(timed.places().len());
+    for place in timed.places() {
+        cx.work(1)?;
+        caps.push((*seeds.get(place.clock().index()).ok_or_else(general_route)?).max(1));
+    }
+    Ok(SourceClockFacts { caps, observed })
 }
 
 fn same_law(left: &[DrawLaw], right: &[DrawLaw]) -> bool {
@@ -1803,7 +1850,24 @@ fn source_graph(
     projection: ResetLongRunProjection,
     cx: &mut Context<'_>,
 ) -> Result<Graph, ProbabilityDocumentError> {
-    let caps = source_caps(timed, scale, cx)?;
+    let compared = source_constraints_with_budget(
+        timed,
+        cx.limits,
+        cx.cancel,
+        &mut cx.meter,
+        &mut cx.storage,
+    )?;
+    let facts = source_clock_facts_with_budget(
+        system,
+        timed,
+        scale,
+        &compared,
+        cx.limits,
+        cx.cancel,
+        &mut cx.meter,
+        &mut cx.storage,
+    )?;
+    let caps = facts.caps;
     cx.retained_fields = match projection {
         ResetLongRunProjection::Reset => {
             cx.reserve(timed.model().clocks().len())?;
@@ -1819,7 +1883,7 @@ fn source_graph(
             }) {
                 return Err(general_route());
             }
-            observed_fields(system, timed, cx)?
+            facts.observed
         }
     };
     let bindings = match &claim.over {

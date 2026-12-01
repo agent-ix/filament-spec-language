@@ -296,13 +296,37 @@ impl Frame {
 
     /// The source owns both the place identities and the live reindex map.
     /// All old-coordinate selections are completed before reset overrides.
-    #[implements("FR-921-AC-33", "FR-922-AC-14", "FSpec-FR-725-AC-19")]
     fn post(
         &self,
         timed: &TimedSystem<'_, '_>,
         step: &GuardedStep,
         caps: &[u64],
         scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<Self, Error> {
+        self.post_image(timed, step, caps, scale, false, budget)
+    }
+
+    /// The original due set is still being processed. An authored post maps
+    /// model coordinates simultaneously while carrying COMMIT unchanged.
+    fn post_committed(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        step: &GuardedStep,
+        caps: &[u64],
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<Self, Error> {
+        self.post_image(timed, step, caps, scale, true, budget)
+    }
+
+    fn post_image(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        step: &GuardedStep,
+        caps: &[u64],
+        scale: u64,
+        keep_commit: bool,
         budget: &mut Budget<'_>,
     ) -> Result<Self, Error> {
         if caps.len() != timed.places().len() {
@@ -347,6 +371,16 @@ impl Frame {
             live_slots.push(slot);
             live_caps.push(caps[slot]);
         }
+        let commit = if keep_commit {
+            let bound = self.commit.ok_or_else(unavailable)?;
+            budget.retain(128)?;
+            live_caps.push(bound.checked_add(1).ok_or_else(unavailable)?);
+            sources.push(Some(self.live_slots.len()));
+            resets.push(None);
+            Some(bound)
+        } else {
+            None
+        };
         let (region, corner) = self
             .region
             .post_image(&self.corner, &live_caps, &sources, &resets)
@@ -356,7 +390,7 @@ impl Frame {
             live_slots,
             region,
             corner,
-            commit: None,
+            commit,
         })
     }
 
@@ -1370,12 +1404,6 @@ fn enumerate_every_free(
     enumerate_every(timed_system, claim, scale, caps, budget)
 }
 
-#[implements(
-    "FR-921-AC-33",
-    "FR-196-AC-30",
-    "FSpec-FR-725-AC-16",
-    "FSpec-FR-725-AC-18"
-)]
 fn enumerate_every(
     timed_system: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
@@ -1731,9 +1759,15 @@ fn enumerate_every(
                     return Err(unavailable());
                 };
                 for step in posts {
-                    let frame = current
-                        .frame
-                        .post(timed_system, &step, caps, scale, budget)?;
+                    let frame = if continuation.is_some() {
+                        current
+                            .frame
+                            .post_committed(timed_system, &step, caps, scale, budget)?
+                    } else {
+                        current
+                            .frame
+                            .post(timed_system, &step, caps, scale, budget)?
+                    };
                     if !frame.lawful_region(timed_system, scale, budget)? {
                         return Err(unavailable());
                     }
@@ -1747,22 +1781,13 @@ fn enumerate_every(
                         budget,
                     )?;
                     let control = if let Some((fire, remaining)) = &continuation {
-                        let enabled = physical_choices(&frame, timed_system, scale, budget)?;
-                        let due = remaining
-                            .iter()
-                            .filter(|schedule| {
-                                enabled.iter().any(|choice| &choice.schedule == *schedule)
-                            })
-                            .cloned()
-                            .collect::<Vec<_>>();
-                        if due.is_empty() {
-                            GeneralLongRunControl::Ready { held }
-                        } else {
-                            GeneralLongRunControl::Tied {
-                                held,
-                                fire: fire.clone(),
-                                remaining: due,
-                            }
+                        if remaining.is_empty() {
+                            return Err(unavailable());
+                        }
+                        GeneralLongRunControl::Tied {
+                            held,
+                            fire: fire.clone(),
+                            remaining: remaining.clone(),
                         }
                     } else {
                         GeneralLongRunControl::Ready { held }
@@ -2712,6 +2737,10 @@ mod tests {
                 GeneralLongRunControl::Tied {
                     fire, remaining, ..
                 } => {
+                    assert!(
+                        node.frame.commit.is_some(),
+                        "the original plan survives until every original due identity is processed"
+                    );
                     assert_eq!(remaining.len(), 1);
                     let GeneralLongRunControl::Fire { tie, .. } = &graph.nodes[fire].control else {
                         panic!("original Fire");

@@ -388,6 +388,31 @@ pub(super) fn outside_stage(
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
     let limits = request.limits;
+    // This lane reads actual timed positions and the full constructor grid.
+    // The legacy undefined-only product is not its admission prerequisite.
+    let native_free_origin = matches!(claim.activation, ClaimActivation::Origin)
+        && matches!(claim.scheduler, ProbScheduler::Every)
+        && simulation.input.time_sources.iter().any(|source| {
+            claim
+                .subject
+                .owns(&source.model, source.model_node.package())
+                && matches!(source.source, fsl_semantics::source::TimeSourceKind::Dense)
+        })
+        && !simulation.input.probabilistic.delays().iter().any(|delay| {
+            claim
+                .subject
+                .owns_operation(delay.operation().model(), delay.operation().key())
+        });
+    if native_free_origin {
+        return super::long_run::run_delay_general_in_scope(
+            request,
+            cancel,
+            tamper,
+            tamper_witness,
+            work,
+        );
+    }
+
     let probe = ProductRequest {
         subject: fsl_eval::model_subject::ModelSubject {
             simulation: simulation.clone(),

@@ -128,6 +128,16 @@ pub(in crate::analyze::exact) fn run_in_scope(
             candidate.admission(),
         ) {
             Ok(source) => source,
+            Err(kernel::SourceError::Document(ProbabilityDocumentError::UndefinedPredicate(_)))
+            | Err(kernel::SourceError::Timed(
+                fsl_eval::simulation::model::TimedStop::Undefined(_)
+                | fsl_eval::simulation::model::TimedStop::Undecided(_),
+            ))
+            | Err(kernel::SourceError::Kernel(
+                crate::exact_probabilistic::reset_long_run::BuildError::UndefinedReplay,
+            )) => {
+                return super::run_in_scope(request, cancel, tamper, tamper_witness, work.clone());
+            }
             Err(kernel::SourceError::Document(error)) => {
                 return diagnostic!(error, document_failure(error, subject))
             }

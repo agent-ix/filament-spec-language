@@ -489,8 +489,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::model_check::identity::StateGraphIdentity::resolve",
         1,
     ),
-    shared("S-15", "fsl_replay::timed::clock_constraints", 12),
-    shared("S-15", "fsl_replay::timed::follow_carries", 6),
+    shared("S-15", "fsl_replay::timed::clock_constraints", 10),
+    shared("S-15", "fsl_replay::timed::follow_carries", 4),
     shared("S-15", "fsl_replay::timed::model_constants", 4),
     shared(
         "S-15",

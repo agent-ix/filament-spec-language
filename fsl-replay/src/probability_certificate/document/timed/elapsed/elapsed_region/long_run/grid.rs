@@ -38,10 +38,13 @@ pub(super) fn reconstruct(
         budget.meter,
         budget.storage,
     )?;
-    let mut compared = crate::timed::clock_constraints_with_budget(timed, &mut |work, storage| {
-        budget.work(work)?;
-        budget.retain(storage)
-    })?;
+    let mut compared = reset_long_run::source_constraints_with_budget(
+        timed,
+        budget.limits,
+        budget.cancel,
+        budget.meter,
+        budget.storage,
+    )?;
     if let Some(parts) = predicate.clock_parts() {
         for part in parts {
             budget.work(1)?;
@@ -83,44 +86,22 @@ pub(super) fn reconstruct(
         .to_u64()
         .filter(|scale| *scale > 0 && *scale <= crate::probability_certificate::document::MAX_COUNT)
         .ok_or_else(unavailable)?;
-    budget.retain(
-        timed
-            .model()
-            .clocks()
-            .len()
-            .saturating_mul(std::mem::size_of::<u64>()),
+    let facts = reset_long_run::source_clock_facts_with_budget(
+        timed.system(),
+        timed,
+        scale,
+        &compared,
+        budget.limits,
+        budget.cancel,
+        budget.meter,
+        budget.storage,
     )?;
-    let mut largest = vec![0_u64; timed.model().clocks().len()];
-    for constraint in compared {
-        budget.work(1)?;
-        let entry = largest
-            .get_mut(constraint.clock().index())
-            .ok_or_else(unavailable)?;
-        let bound = budget.ticks(constraint.bound(), scale)?;
-        if bound.is_negative() {
-            continue;
-        }
-        *entry = (*entry).max(bound.as_big().to_u64().ok_or_else(unavailable)?);
-    }
-    crate::timed::follow_carries_with_budget(timed, &mut largest, &mut |work, storage| {
-        budget.work(work)?;
-        budget.retain(storage)
-    })?;
-    budget.retain(
-        timed
-            .places()
-            .len()
-            .saturating_mul(std::mem::size_of::<u64>()),
-    )?;
-    let mut caps = Vec::with_capacity(timed.places().len());
-    for place in timed.places() {
-        budget.work(1)?;
-        let cap = largest
-            .get(place.clock().index())
-            .and_then(|value| value.checked_add(1))
-            .filter(|cap| *cap <= crate::probability_certificate::document::MAX_COUNT)
-            .ok_or_else(unavailable)?;
-        caps.push(cap);
+    let caps = facts.caps;
+    if caps
+        .iter()
+        .any(|cap| *cap > crate::probability_certificate::document::MAX_COUNT)
+    {
+        return Err(unavailable());
     }
     Ok(SourceGrid { scale, caps })
 }

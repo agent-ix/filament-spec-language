@@ -611,7 +611,6 @@ pub(super) fn dispatch(
     Ok(())
 }
 
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn tied(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
@@ -639,12 +638,69 @@ pub(super) fn tied(
     }
     let mut choices = physical_choices(&current.frame, timed, scale, budget)?;
     choices.retain(|choice| remaining.binary_search(&choice.schedule).is_ok());
-    if !choices
-        .iter()
-        .map(|choice| &choice.schedule)
-        .eq(remaining.iter())
-    {
-        return Err(unavailable());
+    // A prior actual post may disable an original due identity. Retain the
+    // original Tied state first, then consume each disabled identity through
+    // neutral bookkeeping, without another actual position or P reading.
+    for schedule in remaining {
+        if choices.iter().any(|choice| &choice.schedule == schedule) {
+            continue;
+        }
+        budget.work(remaining.len())?;
+        budget.retain(
+            remaining
+                .iter()
+                .map(|identity| {
+                    std::mem::size_of::<Schedule>().saturating_add(identity.as_bytes().len())
+                })
+                .sum::<usize>(),
+        )?;
+        let rest = remaining
+            .iter()
+            .filter(|identity| *identity != schedule)
+            .cloned()
+            .collect::<Vec<_>>();
+        let (frame, control) = if rest.is_empty() {
+            (
+                current.frame.remove_commit(caps, budget)?,
+                GeneralLongRunControl::Ready {
+                    held: current.control.held(),
+                },
+            )
+        } else {
+            (
+                current.frame.clone(),
+                GeneralLongRunControl::Tied {
+                    held: current.control.held(),
+                    fire: fire.clone(),
+                    remaining: rest,
+                },
+            )
+        };
+        let target = graph.admit(
+            timed,
+            caps,
+            scale,
+            SourceNode {
+                frame,
+                control,
+                binding: current.binding.clone(),
+                activation: current.activation.clone(),
+                pending: None,
+                tail: DigitalTail::Running,
+                payload: Payload::None,
+                actions: Vec::new(),
+            },
+            budget,
+        )?;
+        graph.deterministic(
+            key,
+            ProductAction::PostState(target.clone()),
+            target,
+            Rational::from_integer(Integer::from(0_u64)),
+            None,
+            false,
+            budget,
+        )?;
     }
     dispatch(
         graph, key, current, fire, remaining, choices, timed, caps, scale, budget,
