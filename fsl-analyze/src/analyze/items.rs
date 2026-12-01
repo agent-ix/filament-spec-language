@@ -472,6 +472,12 @@ pub fn statistical_item<'a>(
                     BROKEN,
                     serde_json::Map::from_iter([("member".to_owned(), member.into())]),
                 )),
+                Err(StatisticalOutputRefusal::Wire(
+                    fsl_replay::CounterexampleWireError::CrossModelState { models },
+                )) => EngineReport::Refused(Refusal::failed_with_detail(
+                    BROKEN,
+                    serde_json::Map::from_iter([("models".to_owned(), models.into())]),
+                )),
             }
         },
     )

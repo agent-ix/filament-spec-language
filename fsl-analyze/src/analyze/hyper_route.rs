@@ -841,7 +841,7 @@ impl ReplayEnvelope<'_, '_> {
             object_environment: None,
             declared_domains: Vec::new(),
             byte_provision: self.provision.wire_entries(),
-            documents: self.binding.replay_documents()?,
+            documents: super::replay_documents(self.binding)?,
         };
         let subject = ModelTraceSubject {
             timed: None,
