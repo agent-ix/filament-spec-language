@@ -30,6 +30,7 @@ impl Geometry {
     /// Apply the qualified physical operation to the old live family. The
     /// region owner derives the simultaneous image; no concrete corner is
     /// substituted for the actual pre-operation clocks.
+    #[implements("FR-922-AC-14", "FR-204-AC-43", "FR-196-AC-29")]
     pub(super) fn post(
         &self,
         timed: &TimedSystem<'_, '_>,
@@ -132,6 +133,7 @@ pub(super) struct LawCell {
 /// An age is `now-origin`; the caller's common integral origin shift makes
 /// these timestamps nonnegative. Only independently irrelevant saturated
 /// coordinates may lack an origin. A corner is deliberately not an input.
+#[implements("FR-196-AC-29", "FR-204-AC-45")]
 pub(super) fn intersect_actual_region(
     cell: &mut Dbm,
     region: &Region,
@@ -240,6 +242,7 @@ pub(super) fn intersect_actual_region(
     Ok(())
 }
 
+#[implements("FR-196-AC-29", "FR-204-AC-45")]
 fn intersect_bound(
     cell: &mut Dbm,
     left: usize,
