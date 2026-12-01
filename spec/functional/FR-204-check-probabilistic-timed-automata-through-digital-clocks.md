@@ -277,9 +277,15 @@ unsupported cause `DelayDistribution{operation}`.
   instant. When the winning identity disables every other tied identity, that
   sequence has one element.
 - Under a workload, a state whose racing identities all have free delays
-  SHALL offer `UnitDelay` and a single `WorkloadResolve{identity, delay: 0}`
-  whose `identity` is the first enabled identity and whose probability mass
-  splits over every enabled identity in proportion to the workload's weights.
+  SHALL offer the row-factored `FreeDelays` action (FR-196) with one empty
+  given-delay row of probability 1. As in a mixed race, after the given-delay
+  draw the scheduler chooses one delay in its window for every free identity.
+  The least chosen delay wins. The workload weights SHALL order only identities
+  tied at that minimum, without replacement under ADR-024 PM-2; they SHALL
+  NOT assign probability to identities with different chosen delays. A workload
+  with free delays is an MDP: `>=` bounds use the scheduler minimum and `<=`
+  bounds use the scheduler maximum. These semantics apply on the digital and
+  region routes.
 - Under a workload, a state in which given-delay identities `G` and free-delay
   identities `F` race together SHALL NOT be refused. The given vectors `g` are
   the product of each given identity's `discrete` support conditioned on its
@@ -298,15 +304,12 @@ unsupported cause `DelayDistribution{operation}`.
   row's ordered race outcome. Each outcome is one product edge labeled by its
   complete ordered firing sequence and ends at the product key after all
   still-enabled tied identities have fired.
-- `WorkloadResolve{identity, delay}` names one free identity and is made
-  before the draw. In a mixed state with one free identity it is exactly the
-  `FreeDelays` action whose rows all assign that delay to that identity; with
-  two or more free identities it names no SD-3 choice, because the race needs
-  a delay for every free identity at once. A row is not a sequence of
-  `WorkloadResolve` choices: the race is one step that delays once. The mixed
-  state SHALL therefore offer `FreeDelays` only; `WorkloadResolve` remains the
-  choice of a state whose racing identities all have free delays, where no
-  given draw exists and before and after the draw coincide.
+- For a workload race with any free-delay identity, scheduler choices are
+  represented by one `FreeDelays` action assigning delays to all free
+  identities for each given-delay vector. A mixed race has one row per
+  given-delay vector; an all-free race has one row for the empty vector.
+  `WorkloadResolve{identity, delay}` SHALL NOT represent a workload race
+  that includes free delays.
 - For every objective EN-5 decides (finite-horizon backward induction, `Reach`,
   expected rewards), the one-step operator at a FreeDelays state is linear in
   the successor distribution, so for a successor value vector `V` and
@@ -335,7 +338,7 @@ unsupported cause `DelayDistribution{operation}`.
   at delay 2, both attain the maximum's upper iterate, and the witness takes
   delay 2, the exit, so replay reaches the target.
 - An every-scheduler run SHALL carry `Identity` where a workload run carries
-  `WorkloadResolve` or `FreeDelays`, because there the scheduler chooses the
+  `FreeDelays`, because there the scheduler chooses the
   identity itself.
 - **The every-scheduler race.** Over every scheduler, the identities with
   given delays that race at a running state SHALL draw their `discrete` delays
@@ -362,9 +365,9 @@ unsupported cause `DelayDistribution{operation}`.
 
 - A witness scheduler SHALL name FR-202's closed ProductAction choices
   for every digital evidence/continuation state: actual enabled identity or
-  residual PostState, WorkloadResolve, FreeDelays, UnitDelay, EnterIdleDelay, IdleDelay or IdleObserve
+  residual PostState, FreeDelays, UnitDelay, EnterIdleDelay, IdleDelay or IdleObserve
   according to the source mode. Under a workload it resolves only actual
-  free-delay/observation choices; fixed race weights/distributions remain
+  `FreeDelays` and observation choices; fixed race weights/distributions remain
   unchanged. A timed path names the same choice, exact elapsed amount and
   complete post-key; a race edge of a mixed given and free state names
   its `FreeDelays` action, and the witness scheduler's entry at that state is
@@ -541,7 +544,7 @@ subject to tau. The exact bound/sharpness proof is in
 | FR-204-AC-2 | §15.5 `MeanTime` settles `proved`, `ExactValue{20/9 ms}` (maximum; the minimum is `10/9 ms`). The no-operation x>=1/cap2 oracle of FR-196 has elapsed infimum1 and supremum+infinity despite eventual observation almost surely; at threshold3 its geometric IdleDelay3/4/IdleObserve1/4 policy has exact value5 and a checked infinite observation continuation. A finite maximum3 or delay-only witness fails. With the guard `self.x > 1 ms` the items are decided over the region MDP, never `unsupported`: the maximum is `20/9 ms`, attained by taking every delay at 2 ms, and the minimum is the infimum `10/9 ms`, approached by delays just above 1 ms and not attained (FR-204-AC-13). | Test (TC-639) |
 | FR-204-AC-3 | `Retx` with `delay Msg::send ~ discrete { 1 ms: 1, 2 ms: 1 };`, under a workload `One` with weight 1 on `send`, is a DTMC over digital timed states; `probability >= 0.99 [eventually[0 ms, 4 ms] holds(m.delivered)]` settles `proved`, `ExactValue{159129/160000}`: after every reset `send` waits 1 or 2 ms with probability 1/2 each, both inside its window `[1, 2]`, loses with `1/10`, and attempts at time stamps up to 4 ms inclusive count. The same claim `under every scheduler` is decided with the distribution applied (FR-204-AC-15); with `delay Msg::send ~ exponential(1 per ms);` under `One` and exact evidence requested it settles `unsupported`, `DelayDistribution`, naming `send`. | Test (TC-639) |
 | FR-204-AC-4 | A variant of `Retx` whose `send` has no `x >= 1 ms` guard and no reset has a zero-delay cycle at its initial state; it is decided with that cycle's end component made transient: once `x` reaches 2 ms time cannot pass before delivery, every time-divergent scheduler delivers with probability 1, so `Deadline`'s minimum and maximum are both `1` and it settles `proved`, never `unsupported` (FR-204-AC-16). `probability >= 0.99 [always[0 ms, 4 ms] holds(not m.delivered)]` over `Retx` is decided as the complement of `eventually[0 ms, 4 ms] holds(m.delivered)`: its minimum is `1 - 9999/10000 = 1/10000` and its maximum `1 - 99/100 = 1/100`, so it settles `refuted`, its minimum being below 0.99 (FR-204-AC-14). | Test (TC-639) |
-| FR-204-AC-5 | §15.5 `Retx`, whose `send` has no `delay` declaration, under the workload `One` (weight 1 on `send`): the workload resolves the scheduled identity and `send`'s delay stays the scheduler's choice in `[1, 2]` ms after each reset, with no distribution assumed for it. `probability >= 0.99 [eventually[0 ms, 4 ms] holds(m.delivered)]` under `One` settles `proved`, `ExactValue{99/100}`, its entry marked a minimum. `probability <= 0.999` over the same event under `One` settles `refuted` on the maximum `9999/10000`, its entry marked a maximum and its witness scheduler choosing `UnitDelay` at `x = 0` and `WorkloadResolve{send, 0}` at `x = 1`. At the same quiescent D=1 idle-delayed key, IdleObserve reads success at D with elapsed0 while IdleDelay crosses D with elapsed1; replay/certificates preserve the distinct actions, post-keys and predicate positions. | Test (TC-642) |
+| FR-204-AC-5 | §15.5 `Retx`, whose `send` has no `delay` declaration, under workload `One` (weight 1 on `send`): the scheduler chooses `send`'s delay in `[1, 2]` ms after each reset, with no distribution assumed. `probability >= 0.99 [eventually[0 ms, 4 ms] holds(m.delivered)]` settles `proved` at the minimum `ExactValue{99/100}` (the scheduler chooses 2 ms on each attempt). `probability <= 0.999` over the same event settles `refuted` on the maximum `ExactValue{9999/10000}` (the scheduler chooses 1 ms on each attempt); its witness scheduler chooses `UnitDelay` at `x = 0` and, at `x = 1`, a `FreeDelays` action with one empty given-delay row assigning `send` delay 0. At the same quiescent D=1 idle-delayed key, `IdleObserve` reads success at D with elapsed 0 while `IdleDelay` crosses D with elapsed 1; replay and certificates preserve the distinct actions, post-keys and predicate positions. | Test (TC-642) |
 | FR-204-AC-6 | The model `Race` (`time dense unit ms`) has `phase` (`Idle` or `Done`) and `b`; the operation `A` is guarded by `phase = Idle`, sets `Done` and declares `delay Race::A ~ discrete { 2 ms: 1 }`; the operation `B` has no `delay` declaration, is guarded by `phase = Idle and x >= 1 ms` under the time invariant `x <= 3 ms` while `Idle`, sets `Done` and `b`; the workload `Both` weights `A` and `B` 1. Under `Both`, `probability >= 0.5 [eventually[0 ms, 5 ms] holds(r.b)]` settles `refuted` on the minimum `ExactValue{0}`, its witness scheduler's `FreeDelays` entry holding the one row given `[2]` to `B` delay 3 (`A` wins at 2 ms, mass 1); `probability <= 0.5` settles `refuted` on the maximum `ExactValue{1}`, its witness entry holding the row given `[2]` to `B` delay 1 (`B` wins at 1 ms, mass 1). The row given `[2]` to `B` delay 2 is the tie at `m = 2`: `B` and `A` each win with probability `1/2`. The state offers the three `FreeDelays` actions and no `WorkloadResolve`. | Test (TC-642) |
 | FR-204-AC-7 | With `B`'s guard changed to `phase = Idle and x >= 2 ms`, the choices of `B` are the delays 2 and 3, so the maximum is `1/2` (the tie) and the minimum `0`: `probability <= 0.5 [eventually[0 ms, 5 ms] holds(r.b)]` under `Both` settles `proved`, `ExactValue{1/2}`, its entry marked a maximum, and `probability <= 0.4` settles `refuted` on that maximum with the `FreeDelays` row given `[2]` to `B` delay 2 as its witness choice. The same claim `under every scheduler` is decided with `A`'s distribution applied, not refused. | Test (TC-642) |
 | FR-204-AC-8 | In `Race` with `A` declaring `delay Race::A ~ discrete { 1 ms: 1, 3 ms: 1 }`, `B` guarded by `phase = Idle and x >= 1 ms` under the invariant `x <= 3 ms` while `Idle`, and `Both` as before: `probability <= 0.7 [eventually[0 ms, 5 ms] holds(r.b)]` settles `refuted` on the maximum `ExactValue{3/4}` (with the draw `1`, `B` at delay 1 ties for `1/2`; with the draw `3`, `B` at delay 1 or 2 wins), and `probability >= 0.3` settles `refuted` on the minimum `ExactValue{1/4}` (with the draw `1`, `B` at delay 2 or 3 loses; with the draw `3`, `B` at delay 3 ties for `1/2`). | Test (TC-642) |
@@ -874,7 +877,7 @@ the last column names the fact that reopens it.
 | Question | Ruling | Reason | Reopen when |
 | --- | --- | --- | --- |
 | How the post-draw choice is represented | As the MDP action `FreeDelays` (FR-196) at the pre-draw state, one action per function from given vectors to free assignments as the semantic choice set, built and evaluated row by row (FR-196), not as an intermediate chance-then-decision state with a new ProductKey member. | ADR-026 SD-3 names the choice; the factorization in Behavior shows the action form has the value of ADR-028 SCH-2's intermediate-state form for every objective EN-5 decides, so no new ProductKey tag is needed. | An objective whose one-step operator is not linear in the successor distribution is admitted at a mixed race; then a pending given-draw ProductKey member with canonical bytes replaces the row-factored operator. The built size is `s · w^k` row choices either way, so size is no reason to reopen. |
-| Which free identities a row covers | Every free racing identity at the state; a row naming a subset refuses. `WorkloadResolve` names one free identity before the draw; in a mixed state with one free identity it equals the constant `FreeDelays` action, with two or more it names no SD-3 choice, and the mixed state offers `FreeDelays` only (author decision under this ruling). | SD-3's race delays once over every racing identity, so it needs every free delay in one step; keeping both names in a mixed state would give one decision two spellings. | SD-3 is amended to let the workload exclude free identities from a race. |
+| Which free identities a row covers | Every free racing identity at the state; a row naming a subset refuses. Each `FreeDelays` action assigns one delay to every free identity for every given-delay vector. A mixed race has one row per given-delay vector; an all-free race has one row for the empty given-delay vector, with probability 1. The scheduler chooses the free delays; workload weights order only identities tied at the minimum, without replacement, and assign no probability to identities whose chosen delays differ. | SD-3 resolves all racing delays together and advances once by the least delay; workload weights only order identities tied at that minimum. The all-free case is the same row-factored action as the mixed case with an empty given-delay vector. | SD-3 is amended to let a workload exclude free identities from a race or assign probability to distinct free-delay outcomes. |
 | Witness types in scope | `WitnessScheduler` and `WitnessEntry` (FR-202) are specified here; FR-202's separate `WitnessChoice` wrapper is removed, the choice is FR-196's `ProductAction`, of which `FreeDelays` is a member (author decision under this ruling). | One closed choice type gives one canonical body for the product edge, the witness entry and the certificate policy; a second enum with a second `free-delays` spelling would duplicate it. | A witness choice is needed that is not a product action. |
 
 ## Dependencies
