@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use crate::prob_world::{self, World};
 use crate::provider_schema_support::{assert_valid, provider_definition};
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Integer, LimitKind, Rational};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_work_checkpoints, reset_exact_work_checkpoints,
     Engines,
@@ -22,8 +22,8 @@ use fsl_analyze::exact_probabilistic::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    ActivationPhase, ExactOrBounds, ModelCheckLimits, ProbabilityProductKey, ProofBasis,
-    TerminalValue,
+    ActivationPhase, ExactOrBounds, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
+    ProbabilityProductKey, ProofBasis, TerminalValue,
 };
 
 use crate::analyze_cli_support::{
@@ -1373,6 +1373,111 @@ fn every_scheduler_always_without_random_is_refuted() {
     let item = &document["items"][0];
     assert_eq!(label(item), "refuted", "{item}");
     assert_eq!(item["replay"]["reproduced"], true, "{item}");
+}
+
+/// A bounded `always` refutation needs enough independently replayed failure
+/// mass; one false path does not decide a probability threshold.
+#[trace("FR-203-AC-40")]
+#[ignore = "QSL-3913: bounded-always early path-set refutation is not implemented yet"]
+#[test]
+fn bounded_always_early_refutation_requires_replayed_path_mass() {
+    const SINGLE_FAILURE: &str = "probabilistic Single using ev on M over (n: M::Node) \
+         under Steady on origin { probability >= rational(9, 10) \
+         [ always[0,1] holds(n.healthy) ] }";
+    const MANY_FAILURES: &str = "probabilistic Many using ev on M over (n: M::Node) \
+         under Steady on origin { probability >= rational(9, 10) \
+         [ always[0,1000] holds(n.healthy) ] }";
+
+    let single = World::new(&prob_world::health(
+        "self.healthy = (not fault)",
+        "true: 1, false: 19",
+        false,
+        SINGLE_FAILURE,
+    ));
+    let single_record = analyze_items(
+        &Engines::fsl().expect("the linked engines register"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            single.request("Single", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert!(matches!(
+        single_record
+            .terminal()
+            .expect("the exact item settles")
+            .value(),
+        TerminalValue::Proved { .. }
+    ));
+    assert_eq!(
+        single_record
+            .exact_probabilistic
+            .as_ref()
+            .expect("the exact proof retains its value")
+            .value,
+        Rational::new(Integer::from(19_i64), Integer::from(20_i64)).expect("nonzero denominator")
+    );
+    assert!(single_record.probabilistic_counterexample.is_none());
+
+    let many = World::new(&prob_world::health(
+        "self.healthy = (not fault)",
+        "true: 3, false: 47",
+        false,
+        MANY_FAILURES,
+    ));
+    let mut limits = ModelCheckLimits::default();
+    limits.limits.max_states = 8;
+    let many_record = analyze_items(
+        &Engines::fsl().expect("the linked engines register"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            many.request("Many", limits),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert_eq!(
+        many_record
+            .terminal()
+            .expect("the refutation settles")
+            .value(),
+        &TerminalValue::Refuted
+    );
+    let witness = many_record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("only an accepted replay can retain the counterexample");
+    assert!(witness.evidence().paths.len() >= 2);
+    let one_tenth =
+        Rational::new(Integer::from(1_i64), Integer::from(10_i64)).expect("nonzero denominator");
+    assert!(
+        witness.mass().expect("replay recomputes path-set mass") > &one_tenth,
+        "the two disjoint early failure paths have mass 3/50 + 141/2500 = 291/2500"
+    );
+
+    let mut no_work = many.request("Many", ModelCheckLimits::default());
+    no_work.subject.simulation.meter.work_units = 0;
+    let stopped = analyze_items(
+        &Engines::fsl().expect("the linked engines register"),
+        vec![exact_probabilistic_item(RequestIndex::new(0), no_work)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert!(matches!(
+        stopped.terminal().expect("the limited run settles").value(),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::WorkUnits
+            },
+            value: 0,
+            ..
+        })
+    ));
+    assert!(stopped.probabilistic_counterexample.is_none());
 }
 
 /// FR-741-AC-2: §15.3's long-run item through `fsl analyze` settles with an
