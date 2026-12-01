@@ -2,6 +2,7 @@
 //! Independent original-clock law cells for the General elapsed graph.
 //! Strict feasibility precedes closure; the original minimum label survives it.
 
+#[cfg(test)]
 mod causal_assignment;
 
 use std::collections::BTreeSet;
@@ -505,6 +506,7 @@ impl LawCell {
     /// COMMIT remains in live geometry, including a Free-only winner whose
     /// closure reaches the least Given endpoint.
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-18")]
+    #[cfg(test)]
     pub(super) fn commit_region(
         &mut self,
         place: ClockPlace,
@@ -547,6 +549,7 @@ impl LawCell {
     /// two disjoint strict cells; no branch is relaxed to recover feasibility.
     /// The source tree supplies EVERY atom before it reads the resulting law.
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[cfg(test)]
     pub(super) fn split_atom(
         &self,
         racer: Option<usize>,
@@ -621,6 +624,7 @@ impl LawCell {
         )?;
         Ok(Some(ClosedCell {
             relation,
+            #[cfg(test)]
             original_tie: self.original_tie.clone(),
         }))
     }
@@ -715,8 +719,8 @@ impl LawCell {
         actual.includes(&whole).map_err(zone_error)
     }
 
-    // Insert inside LawCell impl; add `mod causal_assignment;` to law_cell.rs.
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    #[cfg(test)]
     pub(super) fn realize_assignment(
         &self,
         endpoint: &[Rational],
@@ -731,6 +735,7 @@ impl LawCell {
 
 pub(super) struct ClosedCell {
     pub(super) relation: Zone,
+    #[cfg(test)]
     pub(super) original_tie: Vec<usize>,
 }
 
@@ -783,9 +788,8 @@ pub(super) fn post_ages(
         let slot = after.get_mut(index).ok_or_else(unavailable)?;
         if !timed.live(place, step.post()) {
             *slot = Age::Inactive;
-        } else if !pre_live[index] && !assigned.contains(&index) {
-            return Err(unavailable());
-        } else if matches!(slot, Age::Inactive) {
+        } else if (!pre_live[index] && !assigned.contains(&index)) || matches!(slot, Age::Inactive)
+        {
             return Err(unavailable());
         }
     }
@@ -1049,13 +1053,16 @@ impl LawCell {
     pub(super) fn operation_corners(
         &self,
         ages: &[Age],
-        live_slots: &[usize],
-        before: &[u64],
-        after: &[u64],
-        target: &[ClockPlace],
+        ready: &super::Frame,
+        destination: &super::Frame,
         deadline: bool,
         budget: &mut Budget<'_>,
     ) -> Result<bool, Error> {
+        let live_slots = &ready.live_slots;
+        let before = &ready.corner;
+        let after = &destination.corner;
+        let target = destination.region.places();
+
         if before.len() != live_slots.len()
             || after.len() != live_slots.len().saturating_add(1)
             || target.len() != after.len()
