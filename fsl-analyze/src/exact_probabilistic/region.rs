@@ -204,6 +204,41 @@ impl Region {
             .collect()
     }
 
+    /// A unit-time corner move within this actual region. The caller separately
+    /// establishes source delay admissibility and supplies only live clocks.
+    pub(super) fn unit_corner(&self, corner: &[u64]) -> Option<Vec<u64>> {
+        let corners = self.corners();
+        if !corners.iter().any(|candidate| candidate == corner) {
+            return None;
+        }
+        let next = corner
+            .iter()
+            .enumerate()
+            .map(|(clock, value)| {
+                if self.saturated.contains(&clock) {
+                    Some(*value)
+                } else {
+                    value.checked_add(1)
+                }
+            })
+            .collect::<Option<Vec<_>>>()?;
+        corners.contains(&next).then_some(next)
+    }
+
+    /// The actual immediate successor sharing this closure corner. A common
+    /// closed endpoint never substitutes for the successor's region label.
+    pub(super) fn successor_at_corner(&self, corner: &[u64]) -> Option<Self> {
+        if !self.corners().iter().any(|candidate| candidate == corner) {
+            return None;
+        }
+        let successor = self.successor();
+        successor
+            .corners()
+            .iter()
+            .any(|candidate| candidate == corner)
+            .then_some(successor)
+    }
+
     fn normalized(mut self) -> Self {
         self.open.retain(|class| !class.is_empty());
         self
@@ -319,6 +354,60 @@ mod tests {
             vec![vec![0, 1, 2, 2], vec![0, 0, 2, 2], vec![0, 0, 1, 2]],
             "each vertex switches the ordered open classes from upper to lower",
         );
+    }
+
+    #[trace("FR-922-AC-13")]
+    #[test]
+    fn general_wait_primitives_keep_the_actual_region_and_positive_plateaus() {
+        let open = Region::of(
+            &[2, 2],
+            &[
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 2,
+                },
+            ],
+        )
+        .expect("two ordered live fractions");
+        assert_eq!(open.unit_corner(&[0, 0]), Some(vec![1, 1]));
+        assert_eq!(open.unit_corner(&[0, 1]), None);
+        assert_eq!(open.unit_corner(&[1]), None);
+        assert_eq!(open.unit_corner(&[u64::MAX, u64::MAX]), None);
+        let boundary = open
+            .successor_at_corner(&[1, 1])
+            .expect("top fraction hits first");
+        assert_eq!(
+            boundary.places(),
+            vec![
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1
+                },
+                ClockPlace::Integer(1)
+            ]
+        );
+        assert_eq!(open.successor_at_corner(&[0, 0]), None);
+        let mixed = Region::of(
+            &[3, 2],
+            &[
+                ClockPlace::Saturated,
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+            ],
+        )
+        .expect("mixed live region");
+        assert_eq!(mixed.unit_corner(&[2, 0]), Some(vec![2, 1]));
+        assert_eq!(mixed.unit_corner(&[2, 1]), None);
+        let saturated = Region::of(&[3], &[ClockPlace::Saturated]).expect("saturated");
+        assert_eq!(saturated.unit_corner(&[2]), Some(vec![2]));
+        let empty = Region::of(&[], &[]).expect("no live clocks");
+        assert_eq!(empty.unit_corner(&[]), Some(vec![]));
     }
 
     /// A successor that jumps every clock to its next integer skips the

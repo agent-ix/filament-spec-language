@@ -130,6 +130,41 @@ impl CheckerRegion {
             .collect()
     }
 
+    /// Find a closure vertex one elapsed unit beyond the offered vertex,
+    /// preserving saturated coordinates. Source-law admission is separate.
+    pub(super) fn unit_corner(&self, before: &[u64]) -> Option<Vec<u64>> {
+        let vertices = self.closure_vertices();
+        if !vertices.iter().any(|vertex| vertex == before) {
+            return None;
+        }
+        vertices.into_iter().find(|after| {
+            self.cells
+                .iter()
+                .zip(before)
+                .zip(after)
+                .all(|((cell, left), right)| {
+                    if cell.saturated {
+                        left == right
+                    } else {
+                        right.checked_sub(*left) == Some(1)
+                    }
+                })
+        })
+    }
+
+    /// Independently retain the actual immediate time successor only when the
+    /// same vertex belongs to both closure simplices.
+    pub(super) fn successor_at_corner(&self, vertex: &[u64]) -> Option<Self> {
+        let next = self.successor();
+        let shared = [self, &next].iter().all(|region| {
+            region
+                .closure_vertices()
+                .iter()
+                .any(|candidate| candidate == vertex)
+        });
+        shared.then_some(next)
+    }
+
     fn live(&self) -> impl Iterator<Item = &Cell> {
         self.cells.iter().filter(|cell| !cell.saturated)
     }
@@ -322,6 +357,61 @@ mod tests {
             vec![vec![0, 1, 2, 2], vec![0, 0, 2, 2], vec![0, 0, 1, 2]],
             "the independent checker produces the same mathematical closure",
         );
+    }
+
+    #[trace("FR-922-AC-13")]
+    #[test]
+    fn general_wait_primitives_keep_the_actual_region_and_positive_plateaus() {
+        let open = CheckerRegion::from_places(
+            &[2, 2],
+            &[
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 2,
+                },
+            ],
+        )
+        .expect("two ordered live fractions");
+        assert_eq!(open.unit_corner(&[0, 0]), Some(vec![1, 1]));
+        assert_eq!(open.unit_corner(&[0, 1]), None);
+        assert_eq!(open.unit_corner(&[1]), None);
+        assert_eq!(open.unit_corner(&[u64::MAX, u64::MAX]), None);
+        let boundary = open
+            .successor_at_corner(&[1, 1])
+            .expect("top fraction hits first");
+        assert_eq!(
+            boundary.places(),
+            vec![
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1
+                },
+                ClockPlace::Integer(1)
+            ]
+        );
+        assert_eq!(open.successor_at_corner(&[0, 0]), None);
+        let mixed = CheckerRegion::from_places(
+            &[3, 2],
+            &[
+                ClockPlace::Saturated,
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+            ],
+        )
+        .expect("mixed live region");
+        assert_eq!(mixed.unit_corner(&[2, 0]), Some(vec![2, 1]));
+        assert_eq!(mixed.unit_corner(&[2, 1]), None);
+        let saturated =
+            CheckerRegion::from_places(&[3], &[ClockPlace::Saturated]).expect("saturated");
+        assert_eq!(saturated.unit_corner(&[2]), Some(vec![2]));
+        let empty = CheckerRegion::from_places(&[], &[]).expect("no live clocks");
+        assert_eq!(empty.unit_corner(&[]), Some(vec![]));
     }
 
     /// A successor that jumps every clock to its next integer skips the
