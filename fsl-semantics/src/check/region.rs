@@ -340,7 +340,7 @@ impl DeclarationRegions {
     /// mismatch uses its retained operator token, except for carried quantities
     /// whose refusal names the whole expression (FR-497); other refusals use
     /// the expression their `location` names.
-    #[implements("FR-495-AC-6", "FR-495-AC-9")]
+    #[implements("FR-495-AC-6", "FR-495-AC-9", "FR-497-AC-2")]
     pub fn refusal_region(&self, refusal: &SemanticCheckRefusal) -> Option<SourceRegion> {
         match refusal.cause.as_ref() {
             CheckCause::OperandTypeMismatch {
