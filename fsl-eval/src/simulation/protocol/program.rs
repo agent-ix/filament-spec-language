@@ -1371,7 +1371,11 @@ impl<'a> Program<'a> {
         "FR-1048-AC-5",
         "FR-1048-AC-6",
         "FR-1048-AC-7",
-        "FR-1048-AC-8"
+        "FR-1048-AC-8",
+        "FR-208-AC-1",
+        "FR-208-AC-3",
+        "FR-208-AC-6",
+        "FR-940-AC-6"
     )]
     pub(super) fn new_package(
         model: &ModelSystem<'_>,

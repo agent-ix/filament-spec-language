@@ -140,6 +140,16 @@ pub enum ContractSelection {
     Fault(InternalFault),
 }
 
+/// The step-dependent parts of a [`ContractExecution`]; absent for an initial
+/// state.
+#[derive(Default)]
+struct ExecutionStep {
+    transition: Option<ModelTransition>,
+    arguments: Vec<Value>,
+    result: Option<Value>,
+    post: Option<ModelState>,
+}
+
 /// The authenticated identity of a concrete operation used by a simulation row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContractOperationIdentity {
@@ -1469,29 +1479,29 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         &self,
         context: DeclarationKey,
         operation: Option<(EffectiveId, &str)>,
-        transition: Option<ModelTransition>,
         pre: &ModelSimState,
-        arguments: Vec<Value>,
-        result: Option<Value>,
-        post: Option<ModelState>,
+        step: ExecutionStep,
     ) -> ContractExecution {
         let operation = operation.and_then(|(declaring, name)| {
             self.package
                 .and_then(|package| package.graph().operation_anchor_of(declaring, name))
         });
-        self.execution_anchor(context, operation, transition, pre, arguments, result, post)
+        self.execution_anchor(context, operation, pre, step)
     }
 
     fn execution_anchor(
         &self,
         context: DeclarationKey,
         operation: Option<NodeKey>,
-        transition: Option<ModelTransition>,
         pre: &ModelSimState,
-        arguments: Vec<Value>,
-        result: Option<Value>,
-        post: Option<ModelState>,
+        step: ExecutionStep,
     ) -> ContractExecution {
+        let ExecutionStep {
+            transition,
+            arguments,
+            result,
+            post,
+        } = step;
         ContractExecution {
             subject: transition
                 .as_ref()
@@ -1569,11 +1579,8 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                         let mut execution = self.execution(
                             self.context_key(&context)?,
                             None,
-                            None,
                             state,
-                            Vec::new(),
-                            None,
-                            None,
+                            ExecutionStep::default(),
                         );
                         execution.subject = Some(object);
                         evaluated.violations.push(self.violation(
@@ -1612,11 +1619,13 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                                 self.execution(
                                     self.context_key(&context)?,
                                     Some((declaring.clone(), &operation)),
-                                    Some(step.transition),
                                     state,
-                                    step.arguments,
-                                    step.result,
-                                    Some(step.post.state().clone()),
+                                    ExecutionStep {
+                                        transition: Some(step.transition),
+                                        arguments: step.arguments,
+                                        result: step.result,
+                                        post: Some(step.post.state().clone()),
+                                    },
                                 ),
                                 undefined,
                             )),
@@ -1659,11 +1668,12 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                             operation
                                 .as_ref()
                                 .map(|(declaring, name)| (declaring.clone(), name.as_str())),
-                            Some(case.transition),
                             state,
-                            case.arguments,
-                            None,
-                            None,
+                            ExecutionStep {
+                                transition: Some(case.transition),
+                                arguments: case.arguments,
+                                ..ExecutionStep::default()
+                            },
                         ),
                         Some(cause),
                     ),
@@ -1715,11 +1725,13 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                         self.execution(
                             self.context_key(&context)?,
                             Some((declaring.clone(), operation)),
-                            Some(contract.transition),
                             state,
-                            contract.arguments,
-                            result,
-                            Some(post),
+                            ExecutionStep {
+                                transition: Some(contract.transition),
+                                arguments: contract.arguments,
+                                result,
+                                post: Some(post),
+                            },
                         ),
                         Some(cause),
                     ));
@@ -1773,11 +1785,8 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 self.execution(
                     initial_context.clone(),
                     None,
-                    None,
                     state,
-                    Vec::new(),
-                    None,
-                    None,
+                    ExecutionStep::default(),
                 )
             },
             &mut evaluated,
@@ -1869,11 +1878,13 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 let mut execution = self.execution_anchor(
                     context.clone(),
                     Some(operation.anchor.clone()),
-                    Some(transition),
                     state,
-                    arguments,
-                    result,
-                    Some(post),
+                    ExecutionStep {
+                        transition: Some(transition),
+                        arguments,
+                        result,
+                        post: Some(post),
+                    },
                 );
                 execution.abstract_arguments = abstract_arguments;
                 evaluated.violations.push(self.violation(
@@ -1921,11 +1932,13 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     let mut execution = self.execution_anchor(
                         context.clone(),
                         Some(operation.anchor.clone()),
-                        Some(transition),
                         state,
-                        arguments,
-                        result,
-                        Some(post),
+                        ExecutionStep {
+                            transition: Some(transition),
+                            arguments,
+                            result,
+                            post: Some(post),
+                        },
                     );
                     execution.abstract_arguments = abstract_arguments;
                     execution

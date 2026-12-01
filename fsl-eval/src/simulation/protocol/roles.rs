@@ -253,7 +253,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-14 and ST-15: every `spawn` and `retire` step of the protocol
     /// instance `ordinal`. An `until(p)` predicate that evaluates undecided
     /// pushes its finding and enables no `retire`.
-    #[implements("FR-1048-AC-5")]
+    #[implements("FR-1048-AC-5", "FR-208-AC-1", "FR-208-AC-6", "FR-940-AC-6")]
     pub(super) fn role_steps(
         &self,
         state: &ProtocolState<M>,

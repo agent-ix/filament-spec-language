@@ -85,6 +85,8 @@ mod composite;
 pub mod contract_check;
 mod exact_probabilistic;
 mod execute;
+#[cfg(test)]
+mod heavy_test;
 mod hybrid;
 mod hybrid_replay;
 mod id_text;

@@ -8,8 +8,11 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 pub(super) struct FiniteApproximation {
+    #[cfg(test)]
     pub(super) policy: Vec<LongRunPolicyRow>,
+    #[cfg(test)]
     pub(super) chain: Vec<Vec<(usize, Rational)>>,
+    #[cfg(test)]
     pub(super) elapsed: Vec<Rational>,
     /// This delta-controller's independently derived strictly positive rate.
     /// Geometric error is chosen only AFTER this value exists.
@@ -219,8 +222,11 @@ pub(super) fn construct(
     // recurrent limit as delta tends to zero; feasible bias alone was not used.
     let rate = graph.controller_rate(component, delta, budget)?;
     Ok(Some(FiniteApproximation {
+        #[cfg(test)]
         policy,
+        #[cfg(test)]
         chain,
+        #[cfg(test)]
         elapsed,
         rate,
     }))

@@ -1102,7 +1102,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// instance the step names: `role(r)` in both, and, for a `retire`, the
     /// model locations its `until(p)` predicate reads. Its settling may end
     /// the scope of another role.
-    #[implements("FR-1048-AC-5")]
+    #[implements("FR-1048-AC-5", "FR-216-AC-6", "FR-940-AC-6")]
     fn role_footprint(
         &self,
         state: &ProtocolState<M>,
@@ -1141,7 +1141,26 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         self.model.slot_reads(&role.name, &parameters, body)?
                     }
                     super::program::Expression::Package { slot, .. } => {
-                        self.model.package_slot_reads(&role.name, slot)?
+                        let admitted = self.model.input().admitted_package().ok_or_else(|| {
+                            ProtocolRefusal::fault("a-package-footprint-has-an-admitted-package")
+                        })?;
+                        self.model.package_slot_reads(&role.name, slot).map_err(
+                            |error| match error {
+                                crate::simulation::model::ProtocolNodeReadError::Selection(
+                                    failure,
+                                ) => ProtocolRefusal::PackageNodeFootprint {
+                                    package: admitted.name().to_owned(),
+                                    node: role.name.clone(),
+                                    failure,
+                                },
+                                crate::simulation::model::ProtocolNodeReadError::Footprint(
+                                    refusal,
+                                ) => ProtocolRefusal::NodeFootprint {
+                                    node: role.name.clone(),
+                                    refusal,
+                                },
+                            },
+                        )?
                     }
                 };
                 for location in locations {

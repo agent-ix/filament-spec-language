@@ -94,6 +94,26 @@ impl ProbabilityProductKey {
         &self.0
     }
 
+    pub(crate) fn same_model_state_with_limits(
+        &self,
+        other: &Self,
+        limits: ProbabilityDocumentIoLimits,
+        cancel: &Cancel,
+        storage: &mut u64,
+    ) -> Result<bool, ProbabilityDocumentError> {
+        document::same_model_state_key(self, other, limits, cancel, storage)
+    }
+
+    pub(crate) fn same_product_key_with_limits(
+        &self,
+        other: &Self,
+        limits: ProbabilityDocumentIoLimits,
+        cancel: &Cancel,
+        storage: &mut u64,
+    ) -> Result<bool, ProbabilityDocumentError> {
+        document::same_product_key(self, other, limits, cancel, storage)
+    }
+
     /// The key of an untimed model state whose claim control is absent: an
     /// unbounded reachability form, which has no monitor, accumulator or
     /// pending draw (FR-196). `binding` is the claim's bound `over` reference,

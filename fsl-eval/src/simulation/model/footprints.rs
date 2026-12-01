@@ -28,6 +28,7 @@ use fsl_semantics::source::footprint::{
     FootprintRefusal, SymbolicFootprint, SymbolicLocation,
 };
 use fsl_semantics::source::CheckedNode;
+use ix_trace_rs::implements;
 
 use crate::model_subject::ModelInstance;
 
@@ -660,17 +661,46 @@ impl<'a> ModelSystem<'a> {
     ///
     /// [`FootprintError::Refused`] when the expression reads through a form
     /// FSpec FR-383 gives no footprint rule.
+    #[implements("FR-216-AC-6")]
     pub(crate) fn slot_reads(
         &self,
         name: &str,
         parameters: &[(String, ValueType)],
         body: &fsl_semantics::source::CheckedBody,
     ) -> Result<BTreeSet<Location>, FootprintError> {
-        let mut symbolic =
-            self.evaluator()
-                .slot_reads(&self.model, name, parameters, body.root())?;
-        self.add_reference_literal_memberships(body.root(), &mut symbolic);
-        Ok(symbolic
+        let symbolic = self
+            .evaluator()
+            .slot_reads(&self.model, name, parameters, body.root())?;
+        Ok(self.slot_read_locations(BodyReads {
+            reads: symbolic,
+            literals: reference_literals_of(body.root()),
+        }))
+    }
+
+    /// The native predicate counterpart of source slot reads. Selection and
+    /// derivation retain their typed package failures and all-universe scope.
+    #[implements("FR-216-AC-6")]
+    pub(crate) fn package_slot_reads(
+        &self,
+        name: &str,
+        slot: &crate::value::ProtocolSlot,
+    ) -> Result<BTreeSet<Location>, super::ProtocolNodeReadError> {
+        let reads = self
+            .evaluator()
+            .package_protocol_slot_reads(&self.model, name, slot)?;
+        Ok(self.slot_read_locations(reads))
+    }
+
+    #[implements("FR-216-AC-6")]
+    fn slot_read_locations(
+        &self,
+        BodyReads {
+            reads: mut symbolic,
+            literals,
+        }: BodyReads,
+    ) -> BTreeSet<Location> {
+        self.add_literal_memberships(&literals, &mut symbolic);
+        symbolic
             .iter()
             .filter_map(|location| lower(location, &|_| None))
             .flat_map(|location| match location {
@@ -686,7 +716,7 @@ impl<'a> ModelSystem<'a> {
                 },
                 other => vec![other],
             })
-            .collect())
+            .collect()
     }
 
     /// ADR-025 MA-1: the model locations the constraint `body` of a protocol
@@ -919,6 +949,22 @@ impl<'a> ModelSystem<'a> {
         else {
             return Ok(BTreeSet::new());
         };
+        self.add_literal_memberships(&literals, &mut symbolic);
+        Ok(symbolic)
+    }
+
+    /// The symbolic reads of a package capture initializer and memberships
+    /// of reference literals it names, joined into activation visibility.
+    #[implements("FR-337-AC-14")]
+    pub fn capture_reads(
+        &self,
+        clause: &NodeKey,
+        index: usize,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+        let BodyReads {
+            reads: mut symbolic,
+            literals,
+        } = self.evaluator().capture_reads(&self.model, clause, index)?;
         self.add_literal_memberships(&literals, &mut symbolic);
         Ok(symbolic)
     }

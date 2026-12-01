@@ -19,8 +19,10 @@ pub use application_observation::{
 };
 use application_observation::{ApplicationObserver, OperationCapture};
 mod bare;
-pub(crate) use bare::evaluate_model_relation_tuple;
 pub(crate) use bare::evaluate_state_clause_with_types;
+pub(crate) use bare::{
+    evaluate_model_capture as evaluate_bare_model_capture, evaluate_model_relation_tuple,
+};
 mod causes;
 mod clause_set;
 mod closure;
@@ -53,7 +55,7 @@ pub(crate) use bare::{
 };
 pub(crate) use evaluate::reader_source::{
     package_constraint_reads, package_guard_reads, package_node_reads, package_operation_footprint,
-    package_term_reads, ProjectedClause,
+    package_slot_reads, package_term_reads, ProjectedClause,
 };
 use evaluate::{Machine, ReferenceOrigins};
 use filament_checked::model::hyper::StepRead;

@@ -4097,7 +4097,8 @@ fn a_quantity_literal_refuses_with_the_first_violated_condition_in_order() {
 }
 
 /// FR-091-AC-44: the unit namespace is its own: a unit and a record both
-/// named `ms` check, and two units named `ms` refuse at both declarations.
+/// named `ms` check, duplicate units without a type use refuse at their
+/// declarations, and `Quantity<ms>` reports duplicate units at the use.
 /// The strict checked-package reader refuses the emitted package of a unit
 /// and a record that share a name (`AmbiguousDeclaration`); that is
 /// Remaining work: QSL-950, so this test asserts `check` only.
@@ -4143,41 +4144,99 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
          unit ms : Time = rational(1, 1);\n\
          function f using v(d: Quantity<ms>): Boolean pure { true }",
     );
-    assert_eq!(
-        found.len(),
-        2,
-        "U32 observed declaration and type-use refusals"
-    );
     let first = text.find("unit ms").expect("first") + "unit ".len();
     let second = text.rfind("unit ms").expect("second") + "unit ".len();
-    let duplicate = found
-        .iter()
-        .find(|error| matches!(&error.cause, AssemblyCause::DuplicateQuantityName { .. }))
-        .expect("the duplicate unit declaration is refused");
+    assert_eq!(found.len(), 1, "the ambiguous type use owns the refusal");
+    let type_use = &found[0];
     assert!(matches!(
-        &duplicate.cause,
-        AssemblyCause::DuplicateQuantityName { name, spans }
-            if name == "ms" && *spans == vec![at(first), at(second)]
+        &type_use.cause,
+        AssemblyCause::AmbiguousTypeName { name, candidates, native: false }
+            if name == "ms" && *candidates == vec![at(first), at(second)]
     ));
     assert_eq!(
-        duplicate.cause.catalog_code().to_string(),
+        type_use.cause.catalog_code().to_string(),
         "ambiguous_declaration/ambiguous-name",
-        "U32 duplicate names refuse at both declarations"
+        "TC-187 U32 duplicate names refuse at the use"
     );
-    let type_use = found
-        .iter()
-        .find(|error| matches!(&error.cause, AssemblyCause::UnresolvedUnitName { name, .. } if name == "ms"))
-        .expect("the duplicate makes Quantity<ms> unresolved");
+    assert_eq!(
+        type_use.span,
+        at(text.find("Quantity<ms>").expect("type use") + "Quantity<".len()),
+        "the ambiguity is reported at the unit name within the Quantity type use"
+    );
     assert_eq!(
         &text[type_use.span.start..type_use.span.end],
         "ms",
-        "QSL-3834 observed type-use locus"
+        "the type-use locus names the ambiguous unit"
     );
+
+    let linked_text = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         {PROFILE_V}model M = \"example/config-version\";\n\
+         model N = \"example/alternate-config-version\";\n\
+         function f using v(d: Quantity<ms>): Boolean pure {{ true }}"
+    );
+    let (linked_source, _) = parsed_unit_as("repo", "linked-quantity-units", &linked_text);
+    let mut spellings = super::ModelSpellings::new(linked_source.clone());
+    let first_package = spellings.add_package(DomainPackageRef::fixture("bundle.qsl3834-first"));
+    let second_package = spellings.add_package(DomainPackageRef::fixture("bundle.qsl3834-second"));
+    let unit_id = |member: &str| {
+        filament_exact::UnitId::declared(
+            filament_exact::NodeKey::new(
+                "test",
+                vec![filament_exact::PathSegment::Text(member.to_owned())],
+                0,
+            )
+            .expect("unit key"),
+        )
+    };
+    spellings.set_units(
+        first_package,
+        BTreeMap::from([("ms".to_owned(), unit_id("first-ms"))]),
+    );
+    spellings.set_units(
+        second_package,
+        BTreeMap::from([("ms".to_owned(), unit_id("second-ms"))]),
+    );
+    spellings.bind_model(&linked_source, "M", Some(first_package));
+    spellings.bind_model(&linked_source, "N", Some(second_package));
+    let local_unit = unit_id("local-ms");
+    let local_names = super::Names {
+        units: BTreeMap::from([("ms".to_owned(), local_unit.clone())]),
+        ..super::Names::default()
+    };
+    let local_and_linked_names = super::UnitNames {
+        names: &local_names,
+        spellings: &spellings,
+        unit: Some(&linked_source),
+    };
+    let names = super::Names::default();
+    let linked_names = super::UnitNames {
+        names: &names,
+        spellings: &spellings,
+        unit: Some(&linked_source),
+    };
+    let type_use_start = linked_text.find("Quantity<ms>").expect("type use") + "Quantity<".len();
+    let type_use_span = at(type_use_start);
+    let target = fsl_forms::TypeForm {
+        head: fsl_forms::TypeFormHead::Name(fsl_forms::NameForm::new("ms", type_use_span)),
+        arguments: Vec::new(),
+        bounds: Vec::new(),
+        quantity_bounds: None,
+        span: type_use_span,
+    };
     assert_eq!(
-        type_use.cause.catalog_code().to_string(),
-        "missing_declaration/missing-name",
-        "QSL-3834 actual type-use cause; TC-187 expects ambiguous-name at `Quantity<ms>`"
+        crate::check::type_form::quantity_unit(&local_and_linked_names, &target)
+            .expect("source-local unit takes precedence over linked units"),
+        local_unit
     );
+    let error = crate::check::type_form::quantity_unit(&linked_names, &target)
+        .expect_err("linked packages with the same unit member are ambiguous");
+    assert_eq!(error.span, type_use_span);
+    assert!(matches!(
+        error.fault,
+        TypeFormFault::AmbiguousUnitName { name, candidates }
+            if name == "ms" && candidates.is_empty()
+    ));
 }
 
 /// FR-091-AC-44 (FSpec FR-142-AC-13): a declaration named `Quantity` is
