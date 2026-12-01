@@ -455,7 +455,18 @@ pub(crate) fn select<'a>(
                     .filter(|capture| capture.owner == CaptureOwner::Protocol)
                     .nth(source_index)
                     .ok_or_else(absent)?;
-                (&capture.initializer, checked_slots(&protocol.slots))
+                // A capture reads only the binders before it; a later binder of
+                // the protocol is out of scope, so its frame position belongs
+                // to the initializer's own query, `let` or aggregate binder.
+                let stage = protocol
+                    .slots
+                    .binders
+                    .iter()
+                    .position(|binder| binder.name == capture.name)
+                    .ok_or_else(absent)?;
+                let mut frame = checked_slots(&protocol.slots);
+                frame.truncate(stage);
+                (&capture.initializer, frame)
             }
             _ => return Err(absent()),
         },

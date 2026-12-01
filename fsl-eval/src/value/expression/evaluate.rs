@@ -5526,11 +5526,24 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             _ => return Err(invariant("iteration-node-invalid")),
         };
         let population_origin = loop {
-            match operand.kind() {
-                NodeKind::PopulationObjects { population } => {
+            // A population read directly, or the named population a source
+            // `C::calls` form reaches through `AllInstances`: either way the
+            // elements are the declaration's own members.
+            let declared = match operand.kind() {
+                NodeKind::PopulationObjects { population } => Some(&population.node),
+                NodeKind::AllInstances { population }
+                    if let NodeKind::NamedPopulation { population, .. } =
+                        operand.at(*population).kind() =>
+                {
+                    Some(&population.node)
+                }
+                _ => None,
+            };
+            match (declared, operand.kind()) {
+                (Some(declared), _) => {
                     let objects = self.objects_for(node)?;
                     let origin = objects
-                        .population_node(&population.node)
+                        .population_node(declared)
                         .filter(|key| objects.population_provenance(key).is_some())
                         .map(|population| {
                             ReferenceOrigins::from_occurrences(vec![
@@ -5542,11 +5555,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         });
                     break origin;
                 }
-                NodeKind::Query {
-                    visit: Visit::Filter,
-                    source,
-                    ..
-                } => operand = operand.at(*source),
+                (
+                    None,
+                    NodeKind::Query {
+                        visit: Visit::Filter,
+                        source,
+                        ..
+                    },
+                ) => operand = operand.at(*source),
                 _ => break None,
             }
         };
