@@ -753,19 +753,22 @@ fn a_deep_run_of_diagonals_walks_on_a_small_stack() {
     assert_eq!(deep, expected);
 }
 
-/// Choosing the classes of 120 clocks, one level per clock, walks on a
-/// `TIGHT_STACK` (FR-356-AC-5). Cost, not method, caps the clock count: the
-/// zone holds `(clocks + 1)^2` bounds and every level scans them, so 100,000
-/// clocks would need 10^10 cells; the stack is cut to `TIGHT_STACK` instead.
-/// The stack is not smaller because the lib test binary's counting
-/// allocator (`allocation-counter`, QSL-1138) builds a per-thread table of
-/// about 25 KiB at a thread's first allocation, in debug before the walk
-/// starts; 32 KiB left the thread no room to run at all (QSL-3988).
+/// Choosing the classes of 120 clocks, one level per clock, walks on
+/// a 32 KiB stack of its own (FR-356-AC-5). Cost, not method, caps the clock
+/// count: the zone holds `(clocks + 1)^2` bounds and every level scans them,
+/// so 100,000 clocks would need 10^10 cells; the stack is cut to 32 KiB
+/// instead, plus the fixed cost below.
 #[trace("FR-356-AC-5", "TC-902")]
 #[test]
 fn a_walk_over_many_clocks_runs_on_a_small_stack() {
-    use crate::hybrid_replay::deep::{on_stack, TIGHT_STACK};
-    on_stack(TIGHT_STACK, || {
+    use crate::hybrid_replay::deep::on_stack;
+    /// What a new thread needs before its closure runs, in the lib test
+    /// binary's global allocator (`allocation-counter`, d26d7ef552): its
+    /// per-thread table is built at the thread's first allocation, in debug.
+    /// Measured on a no-op thread (QSL-3988): the smallest passing stack is
+    /// 37 KiB; rounded up by 3 KiB.
+    const THREAD_START_OVERHEAD: usize = 40 * 1024;
+    on_stack(32 * 1024 + THREAD_START_OVERHEAD, || {
         let clocks = 120;
         let flow = Zone::<Integer>::universe(clocks + 1)
             .walk_regions(&ceilings(&vec![1; clocks]), &[], &mut || true, &mut |_| {
