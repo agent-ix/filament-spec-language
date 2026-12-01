@@ -197,7 +197,7 @@ synthesis Reach using v grammar M::Robot domain Lengths satisfies { forall(s in 
     let steps = outcome["plan"]["steps"].as_array().unwrap();
     assert_eq!(steps.len(), 1, "{first}");
     assert_eq!(steps[0]["receiver"]["type"], "reference", "{first}");
-    assert_eq!(steps[0]["receiver"]["identity"], "a", "{first}");
+    assert_eq!(steps[0]["receiver"]["identity"], "61", "{first}");
     assert_eq!(steps[0]["arguments"][0]["parameter"], "r", "{first}");
     assert_eq!(
         steps[0]["arguments"][0]["value"], steps[0]["receiver"],
@@ -3491,7 +3491,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
     assert_eq!(outcome["status"], "optimal", "{value}");
     assert_eq!(
         outcome["plan"]["steps"],
-        json!([{"index":0,"operation":"assign", "receiver":{"type":"reference", "identity":"root", "object_type":{"original":{"package":"example/config-version","node":"ix://example/config-version/ConfigVersion"},"owner_effective_type":null}, "universe":{"package":"example/config-version","path":["model","object_type","ix://example/config-version/ConfigVersion"],"ordinal":0}}, "outcome_ordinal":0, "arguments":[{"parameter":"amount","value":{"type":"integer","value":"3"}}, {"parameter":"accepted","value":{"type":"boolean","value":true}}]}]),
+        json!([{"index":0,"operation":"assign", "receiver":{"type":"reference", "identity":"726f6f74", "object_type":{"original":{"package":"example/config-version","node":"ix://example/config-version/ConfigVersion"},"owner_effective_type":null}, "universe":{"package":"example/config-version","path":["model","object_type","ix://example/config-version/ConfigVersion"],"ordinal":0}}, "outcome_ordinal":0, "arguments":[{"parameter":"amount","value":{"type":"integer","value":"3"}}, {"parameter":"accepted","value":{"type":"boolean","value":true}}]}]),
         "{value}"
     );
     let states = outcome["plan"]["states"].as_array().expect("plan states");
