@@ -27,7 +27,10 @@ pub(in crate::probability_certificate) use instances::{
 pub use instances::{OnEachInstances, OnEachOutcome};
 mod general_long_run;
 mod key;
-pub use general_long_run::GeneralLongRunControl;
+pub use general_long_run::{
+    read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
+    GeneralLongRunControl, GeneralLongRunDocument, ProbabilityLimitReading,
+};
 mod mdp;
 mod scheduler_choice;
 #[cfg(feature = "test-support")]
