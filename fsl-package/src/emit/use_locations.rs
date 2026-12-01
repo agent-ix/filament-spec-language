@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Consuming-use rows from original compiler captures, without occurrence joins.
 
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use filament_contract_model::{
@@ -11,7 +10,9 @@ use filament_contract_model::{
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_semantics::check::{SourceUseBudget, SourceUseKeyOrder, SourceUseLocus};
+use fsl_semantics::check::{
+    source_use_text_order, SourceUseBudget, SourceUseKeyOrder, SourceUseLocus,
+};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -76,12 +77,14 @@ pub(super) fn checked_use_locations(
     if nodes.len() != canonical_keys.len() || source_map.len() != source_keys.len() {
         return Err(EmitRefusal::SourceMapInvariant);
     }
-    let mut canonical = HashMap::new();
+    let mut canonical = Vec::new();
     let mut order = SourceUseKeyOrder::new();
     let mut canonical_classes = Vec::new();
     for (index, key) in canonical_keys.iter().enumerate() {
         let locus = SourceUseLocus::CanonicalNode(index);
-        let class = order.class(key, budget, locus).map_err(super::source_use_refusal)?;
+        let class = order
+            .class(key, budget, locus)
+            .map_err(super::source_use_refusal)?;
         reserve_slot(&mut canonical_classes, budget, locus)?;
         canonical_classes.push(class);
         if insert_canonical(&mut canonical, class, index, budget, locus)?.is_some() {
@@ -90,8 +93,12 @@ pub(super) fn checked_use_locations(
     }
     for (old, new) in substitutions.iter().rev() {
         let locus = SourceUseLocus::Root(0);
-        let new = order.class(new, budget, locus).map_err(super::source_use_refusal)?;
-        let old = order.class(old, budget, locus).map_err(super::source_use_refusal)?;
+        let new = order
+            .class(new, budget, locus)
+            .map_err(super::source_use_refusal)?;
+        let old = order
+            .class(old, budget, locus)
+            .map_err(super::source_use_refusal)?;
         let index = canonical_position(&canonical, new, budget, locus)?;
         insert_canonical(&mut canonical, old, index, budget, locus)?;
     }
@@ -99,7 +106,9 @@ pub(super) fn checked_use_locations(
     for index in 0..source_map.len() {
         let locus = SourceUseLocus::SourceMap(index);
         budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-        let class = order.class(&source_keys[index], budget, locus).map_err(super::source_use_refusal)?;
+        let class = order
+            .class(&source_keys[index], budget, locus)
+            .map_err(super::source_use_refusal)?;
         let key = canonical_position(&canonical, class, budget, locus)?;
         reserve_slot(&mut source_entries, budget, locus)?;
         source_entries.push(SourceEntry {
@@ -136,7 +145,9 @@ pub(super) fn checked_use_locations(
     while let Some(root) = next_root {
         let locus = root.locus();
         budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-        let class = order.class(root.declaration, budget, locus).map_err(super::source_use_refusal)?;
+        let class = order
+            .class(root.declaration, budget, locus)
+            .map_err(super::source_use_refusal)?;
         let root_position = canonical_position(&canonical, class, budget, locus)?;
         let declaration = &nodes[root_position].node_id;
         let root_key = canonical_classes[root_position];
@@ -164,7 +175,9 @@ pub(super) fn checked_use_locations(
             if excludes_region(excluded_regions, &region, budget, locus)? {
                 continue;
             }
-            let class = order.class(selected.application, budget, locus).map_err(super::source_use_refusal)?;
+            let class = order
+                .class(selected.application, budget, locus)
+                .map_err(super::source_use_refusal)?;
             let application_key = canonical_position(&canonical, class, budget, locus)?;
             let application = &nodes[application_key].node_id;
             let occurrence =
@@ -205,7 +218,24 @@ pub(super) fn checked_use_locations(
             let mut member = false;
             for candidate in &source_map[source_entry.original].regions {
                 budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-                member |= candidate == &region;
+                let authority = source_use_text_order(
+                    &candidate.source.authority,
+                    &region.source.authority,
+                    budget,
+                    locus,
+                )
+                .map_err(super::source_use_refusal)?;
+                let same_source = authority.is_eq()
+                    && source_use_text_order(
+                        &candidate.source.identity,
+                        &region.source.identity,
+                        budget,
+                        locus,
+                    )
+                    .map_err(super::source_use_refusal)?
+                    .is_eq();
+                member |=
+                    same_source && candidate.start == region.start && candidate.end == region.end;
             }
             if !member {
                 return Err(EmitRefusal::SourceMapInvariant);
@@ -246,7 +276,9 @@ pub(super) fn checked_use_locations(
     // Final ranks are obtained after all classes, including original timed
     // aliases, have been interned; heap comparisons inspect only these integers.
     for (class, locus) in &mut structural_roots {
-        *class = order.rank(*class, budget, *locus).map_err(super::source_use_refusal)?;
+        *class = order
+            .rank(*class, budget, *locus)
+            .map_err(super::source_use_refusal)?;
     }
     sort_rows(&mut rows, &mut structural_roots, budget)?;
     Ok(rows)
@@ -290,34 +322,34 @@ fn excludes_region(
 /// Retain one native-key correspondence before allocating its map entry.
 #[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn insert_canonical(
-    index: &mut HashMap<usize, usize>,
+    index: &mut Vec<Option<usize>>,
     key: usize,
     position: usize,
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
 ) -> Result<Option<usize>, EmitRefusal> {
     budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-    if index.capacity() == 0 {
-        budget.charge(NativeJoinChargeKind::Storage, 1, locus)?;
+    while index.len() <= key {
+        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        reserve_slot(index, budget, locus)?;
+        index.push(None);
     }
-    budget.charge(NativeJoinChargeKind::Storage, 1, locus)?;
-    index.try_reserve(1).map_err(|source| {
-        super::source_use_refusal(fsl_semantics::check::SourceUseRefusal::EntryAllocation {
-            additional: 1, source, locus,
-        })
-    })?;
-    Ok(index.insert(key, position))
+    Ok(index[key].replace(position))
 }
 
 #[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn canonical_position(
-    index: &HashMap<usize, usize>,
+    index: &[Option<usize>],
     key: usize,
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
 ) -> Result<usize, EmitRefusal> {
     budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-    index.get(&key).copied().ok_or(EmitRefusal::UseLocationInvariant { locus: Some(locus) })
+    index
+        .get(key)
+        .copied()
+        .flatten()
+        .ok_or(EmitRefusal::UseLocationInvariant { locus: Some(locus) })
 }
 
 fn reserve_to<T>(
@@ -347,6 +379,7 @@ fn reserve_to<T>(
 
 /// Admit a container and its initialized entry before any explicit growth.
 #[implements("FR-531-AC-68", "FR-277-AC-16")]
+#[implements("FR-531-AC-68")]
 pub(crate) fn reserve_slot<T>(
     values: &mut Vec<T>,
     budget: &mut impl UseProducerBudget,
@@ -366,6 +399,9 @@ pub(crate) fn reserve_slot<T>(
             .unwrap_or(required)
             .max(required)
             .max(4);
+        if !values.is_empty() {
+            budget.charge(NativeJoinChargeKind::Work, values.len() as u128, locus)?;
+        }
         reserve_to(values, capacity, locus)?;
     }
     Ok(())

@@ -6145,7 +6145,11 @@ fn inspection_source_map(
         if let Some(retained) = use_source_keys.as_deref_mut() {
             let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
             use fsl_semantics::check::SourceUseBudget;
-            use_budget.charge(filament_contract_model::NativeJoinChargeKind::Work, 1, locus)?;
+            use_budget.charge(
+                filament_contract_model::NativeJoinChargeKind::Work,
+                1,
+                locus,
+            )?;
             reserve_metadata_slot(retained, use_budget, locus)?;
             retained.push(node.clone());
         }
