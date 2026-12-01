@@ -4078,12 +4078,10 @@ fn pre_and_post_snapshots_admitted_under_two_reference_pairs_keep_each_identity(
     assert_eq!(first.self_object.object().as_str(), "root");
 }
 
-/// FR-513-AC-14 (TC-1308 row 24), the cases `tc465_row15`, `row16`, `row32`
-/// and `row34` do not assert: a second record with different content under an
-/// existing storage key refuses `conflicting-identity` naming that key
-/// (row 16 repeats an identical record), and a member whose type no model
-/// declares refuses `wrong-role-mapping` naming the object (row 32's type is
-/// declared but not taken by the population).
+/// FR-513-AC-14 (TC-1308 row 24), a repeated object key refuses
+/// `duplicate_object` regardless of the later object's field content. A
+/// member whose type is not admitted by the population still refuses
+/// `wrong-role-mapping` first (row 32, check 6.1 before duplicate check 6.3).
 #[trace("TC-1308", "FR-513-AC-14", "FR-106-AC-3")]
 #[test]
 fn a_second_record_under_one_key_and_a_member_of_an_undeclared_type_each_refuse() {
@@ -4096,7 +4094,7 @@ fn a_second_record_under_one_key_and_a_member_of_an_undeclared_type_each_refuse(
             .unwrap()
             .push(object);
     });
-    let record = assert_tc465_refused(other, "invalid_runtime_input", "conflicting-identity");
+    let record = assert_tc465_refused(other, "duplicate_object", "duplicate-identity");
     assert_eq!(
         record.fields.get("object").map(String::as_str),
         Some("root")

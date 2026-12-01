@@ -1105,18 +1105,6 @@ pub(super) fn raw_field<'a>(
         .map(|(_, value)| value)
 }
 
-/// Whether two records with the same storage key carry the same raw object
-/// content, ignoring JSON field-member order.
-#[implements("FR-106-AC-3")]
-fn same_raw_object(left: &RawObject, right: &RawObject) -> bool {
-    left.type_identity == right.type_identity
-        && left.fields.len() == right.fields.len()
-        && left.fields.iter().all(|(name, value)| {
-            raw_field(&right.fields, name)
-                .is_some_and(|other| value.equals_by(other, None, &|_, _| None))
-        })
-}
-
 fn field_kind_matches(raw: &SnapshotValue, value_type: &filament_exact::ValueType) -> bool {
     if matches!(value_type, filament_exact::ValueType::Collection(_)) {
         return true;
@@ -4104,8 +4092,6 @@ pub(super) fn admit_population_values<'t>(
     let mut listed = super::relationships::Listed::new();
     let mut completeness = BTreeMap::new();
     let mut keys_by_population: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut first_object_by_population_key: BTreeMap<(String, String), (usize, usize)> =
-        BTreeMap::new();
     let mut object_owners: BTreeMap<(filament_exact::EffectiveId, String), (String, usize, usize)> =
         BTreeMap::new();
     let record_keys = record_keys(views);
@@ -4210,32 +4196,14 @@ pub(super) fn admit_population_values<'t>(
                         .with("field", field),
                 ));
             }
-            // 6.3: duplicate key. `seen.insert` still runs first (its
-            // result feeds `keys_by_population`, check 8's own input,
-            // whichever way this object's own admission ends), but the
-            // refusal is raised only after 6.1 has already passed for this
-            // object.
+            // 6.3: every repeated object identity has the standard's
+            // duplicate-object refusal, independent of the later object's
+            // type or field contents. Check 6.1 has already admitted its
+            // population/type mapping.
             let is_duplicate = !seen.insert(object.key.clone());
             if is_duplicate {
-                let identity = (entry.population.clone(), object.key.clone());
-                let Some((owner_population_index, owner_object_index)) =
-                    first_object_by_population_key.get(&identity).copied()
-                else {
-                    return Err(fault("duplicate-object-owner-not-retained"));
-                };
-                let Some(owner) = populations
-                    .get(owner_population_index)
-                    .and_then(|population| population.objects.get(owner_object_index))
-                else {
-                    return Err(fault("duplicate-object-owner-already-admitted"));
-                };
-                let (code, cause) = if same_raw_object(owner, object) {
-                    (Code::DuplicateObject, "duplicate-identity")
-                } else {
-                    (Code::InvalidRuntimeInput, "conflicting-identity")
-                };
                 return Err(refuse(
-                    admission_record(code, cause)
+                    admission_record(Code::DuplicateObject, "duplicate-identity")
                         .with("object", object.key.clone())
                         .with("population", entry.population.clone())
                         .with("field", "key")
@@ -4245,10 +4213,6 @@ pub(super) fn admit_population_values<'t>(
                         ),
                 ));
             }
-            first_object_by_population_key.insert(
-                (entry.population.clone(), object.key.clone()),
-                (population_index, object_index),
-            );
             // The shared object closure is keyed by declared type and local
             // key. Retain the first row's position so a same-key occurrence
             // can be compared after its field values have been admitted.
