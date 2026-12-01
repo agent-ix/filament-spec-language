@@ -385,6 +385,7 @@ impl BarePackage<'_> {
         )
     }
 
+    #[implements("FR-940-AC-39", "FR-940-AC-58")]
     fn complete_probability_form(
         &self,
         claim: &OccurrenceKey,

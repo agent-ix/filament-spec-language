@@ -15,6 +15,7 @@ use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 
 /// Preserve the active source or package value owners when writing evidence.
+#[implements("FR-940-AC-39")]
 pub(super) fn value_schema<'a>(
     input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
 ) -> fsl_replay::ProbabilisticValueSchema<'a> {

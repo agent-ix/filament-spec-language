@@ -409,6 +409,7 @@ pub(super) fn reward_subject(
 /// `Unsupported` for an undeclared or non-numeric reward, or a claim whose
 /// model is absent; a scalar/storage ceiling or cancellation cause otherwise.
 #[implements("FR-201-AC-31")]
+#[implements("FR-940-AC-39")]
 pub(super) fn reward_objective(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

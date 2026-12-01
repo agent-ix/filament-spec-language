@@ -23,6 +23,7 @@ use ix_trace_rs::implements;
     "FR-203-AC-31",
     "FR-203-AC-32"
 )]
+#[implements("FR-940-AC-39")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -1013,6 +1014,7 @@ fn induction_failure(error: QualifiedFhError, cancel: &Cancel) -> ProbabilityDoc
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-940-AC-39")]
 fn refute_mean(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,

@@ -631,6 +631,7 @@ impl ModelSystem<'_> {
     }
 
     /// The declared result type of the subject's named source or package reward.
+    #[implements("FR-940-AC-39")]
     pub fn reward_value_type(
         &self,
         subject: &fsl_semantics::check::ModelSubjectRef,

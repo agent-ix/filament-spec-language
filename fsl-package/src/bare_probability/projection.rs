@@ -28,6 +28,7 @@ struct Reader<'a, 'p> {
 }
 
 impl BarePackage<'_> {
+    #[implements("FR-940-AC-39")]
     pub(super) fn additional_probability_form(
         &self,
         claim: &OccurrenceKey,
@@ -188,6 +189,7 @@ impl Reader<'_, '_> {
         }
     }
 
+    #[implements("FR-940-AC-39")]
     fn predicate(&self, id: &CheckedNodeId) -> Result<CheckedPredicate, BareClauseRefusal> {
         let node = self
             .package
@@ -211,6 +213,7 @@ impl Reader<'_, '_> {
         ))
     }
 
+    #[implements("FR-940-AC-39")]
     fn profile(&self, allowed: &[TemporalProfile]) -> Result<DefinitionRef, BareClauseRefusal> {
         let mut profiles = self
             .package
@@ -249,6 +252,7 @@ impl Reader<'_, '_> {
         .map_err(|_| self.pending("probabilistic-exact-value"))
     }
 
+    #[implements("FR-940-AC-39")]
     fn value(
         &self,
         value: &ProbabilisticExact,
@@ -283,6 +287,7 @@ impl Reader<'_, '_> {
         }
     }
 
+    #[implements("FR-940-AC-39")]
     fn bound(
         &self,
         bound: &ProbabilisticBound,
@@ -295,6 +300,7 @@ impl Reader<'_, '_> {
         })
     }
 
+    #[implements("FR-940-AC-39")]
     fn reward(&self) -> Result<(Identifier, Option<NodeKey>), BareClauseRefusal> {
         let mut selected_name = None;
         let mut selected_functions = std::collections::BTreeSet::new();
@@ -369,6 +375,7 @@ impl Reader<'_, '_> {
         Ok((name, unit))
     }
 
+    #[implements("FR-940-AC-39")]
     fn weight(
         &self,
         weighting: ProbabilisticWeighting,
@@ -380,6 +387,7 @@ impl Reader<'_, '_> {
         })
     }
 
+    #[implements("FR-940-AC-39")]
     fn measure_unit(
         &self,
         measure: &ProbabilisticMeasure,
@@ -401,6 +409,7 @@ impl Reader<'_, '_> {
         }
     }
 
+    #[implements("FR-940-AC-39")]
     fn horizon(
         &self,
         exact: &ProbabilisticExact,
@@ -427,6 +436,7 @@ impl Reader<'_, '_> {
         Ok((0, Some(value)))
     }
 
+    #[implements("FR-940-AC-39")]
     fn measure(
         &self,
         measure: &ProbabilisticMeasure,

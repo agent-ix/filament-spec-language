@@ -873,6 +873,7 @@ fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineRep
 )]
 #[implements("FR-204-AC-1", "FR-204-AC-21")]
 #[implements("FSpec-FR-421-AC-8")]
+#[implements("FR-940-AC-39")]
 fn run_timed(
     request: ProductRequest<'_>,
     cancel: &Cancel,

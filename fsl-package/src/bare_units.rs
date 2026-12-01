@@ -32,6 +32,7 @@ pub(crate) struct UnitDefinitions {
 
 impl UnitDefinitions {
     /// Normalize a probability bound through admitted nominal unit identities.
+    #[implements("FR-940-AC-39")]
     pub(crate) fn probability_quantity_value(
         &self,
         magnitude: &Rational,

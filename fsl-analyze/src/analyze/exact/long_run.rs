@@ -35,6 +35,7 @@ pub(super) fn run(
 /// Preserve the item's consumed work when a source scan discovers an
 /// undefined read that needs the existing concrete-path replay owner.
 #[implements("FR-203-AC-29", "FR-203-AC-33")]
+#[implements("FR-940-AC-39")]
 pub(super) fn run_in_scope(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,

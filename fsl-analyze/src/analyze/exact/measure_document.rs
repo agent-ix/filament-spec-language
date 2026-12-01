@@ -205,6 +205,7 @@ enum Measured<'a> {
 }
 
 /// FR-196's `[model_node, identifier]` and unit of the claim's reward.
+#[implements("FR-940-AC-39")]
 fn reward_objective(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

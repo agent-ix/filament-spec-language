@@ -434,6 +434,7 @@ fn claim_objective(scheduler: &ProbScheduler, bound: &Bound) -> ProbabilityObjec
 /// checker derives the same base from its own graph and compares them.
 #[implements("FR-203-AC-31", "FR-203-AC-38")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-940-AC-39")]
 fn subsystem_base(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,

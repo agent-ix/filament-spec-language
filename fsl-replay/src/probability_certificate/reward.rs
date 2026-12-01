@@ -81,6 +81,7 @@ pub(super) struct RewardGraph {
 }
 
 /// Resolve the actual checked model reward and selected numeric unit.
+#[implements("FR-940-AC-39")]
 pub(super) fn objective(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
