@@ -1944,7 +1944,7 @@ pub(super) fn protocol_reduction_precheck<M: MemoryModel>(
 
 /// An outcome the reduction pre-check settles, with no state explored.
 #[implements("FR-159-AC-3")]
-fn settled<T>(cause: ReductionCause) -> ModelCheckOutcome<T> {
+fn settled<T: SubjectTransition>(cause: ReductionCause) -> ModelCheckOutcome<T> {
     ModelCheckOutcome::Reduction {
         cause,
         stats: RunStats::default(),

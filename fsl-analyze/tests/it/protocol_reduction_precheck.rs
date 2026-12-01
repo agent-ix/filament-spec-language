@@ -9,7 +9,13 @@ use crate::litmus::{sb_unit, NO_BOTH_ZERO};
 
 /// Preserving safety/liveness and deadlock requests name the unoffered
 /// reduction; intervals are refused by the preservation table first.
-#[trace("FR-159-AC-2", "FR-159-AC-3", "FR-159-AC-4", "FR-162-AC-1", "FR-940-AC-6")]
+#[trace(
+    "FR-159-AC-2",
+    "FR-159-AC-3",
+    "FR-159-AC-4",
+    "FR-162-AC-1",
+    "FR-940-AC-6"
+)]
 #[test]
 fn public_protocol_reduction_prechecks_match_on_source_and_package() {
     for (name, formula, bounded, deadlock, expected_label, expected_form) in [
@@ -151,7 +157,10 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
                 );
                 assert_eq!(run.exit, 21, "{item}");
             }
-            assert!(item["exploration"].is_null(), "the precheck expands no state: {item}");
+            assert!(
+                item["exploration"].is_null(),
+                "the precheck expands no state: {item}"
+            );
             assert!(item["counterexample"].is_null(), "{item}");
         }
         assert_eq!(package.item(0), source.item(0), "{name}");
