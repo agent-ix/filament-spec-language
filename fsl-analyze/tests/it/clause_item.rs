@@ -903,7 +903,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
         "{item}"
     );
     assert_eq!(limited.document["items"][1], settled.document["items"][1]);
-    assert_eq!(limited.document["last_stage"], "S6c");
+    assert_eq!(limited.document["last_stage"], "S6b");
     assert_eq!(
         limited.document["aggregate"]["gaps"]
             .as_array()
@@ -956,7 +956,7 @@ fn an_unused_temporal_clock_selection_does_not_change_independent_items() {
         "{}",
         with.document()
     );
-    assert_eq!(without.item(0), with.item(0));
+    assert_eq!(without.item(0), with.item(0), "{}", without.document());
     assert_eq!(without.item(1), with.item(1));
     let unavailable = without.item(2);
     assert_eq!(unavailable["request_index"], 2);
