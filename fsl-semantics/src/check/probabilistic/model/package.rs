@@ -322,12 +322,11 @@ impl StateModel {
 
     /// The admitted selected-package view whose `model_root` is `node`.
     fn model_root_view(&self, node: &NodeKey) -> Option<&crate::model::observation::ModelView> {
-        self.views.iter().find_map(|view| {
-            (crate::check::model_root_key(&view.view.domain_package().model_selection)
+        self.views.iter().find(|view| {
+            crate::check::model_root_key(&view.view.domain_package().model_selection)
                 .ok()
                 .as_ref()
-                == Some(node))
-            .then_some(view)
+                == Some(node)
         })
     }
 
