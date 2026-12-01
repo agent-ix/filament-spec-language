@@ -3333,7 +3333,7 @@ fn add_exact_integration(
     package: &str,
     filter: &str,
 ) -> Result<()> {
-    let targets = integration_targets_for_filter(workspace_root, package, filter)?;
+    let targets = integration_targets_for_exact_filter(workspace_root, package, filter)?;
     for target in targets {
         add_target_filter(
             recipe,
@@ -3373,6 +3373,31 @@ fn integration_targets_for_filter(
     if targets.is_empty() {
         return Err(Error::MergeGateRecipe(format!(
             "test filter {filter:?} matches no test in any {package} integration target; refusing to print a recipe that would run nothing"
+        )));
+    }
+    Ok(targets.into_iter().collect())
+}
+
+fn integration_targets_for_exact_filter(
+    workspace_root: &Path,
+    package: &str,
+    filter: &str,
+) -> Result<Vec<String>> {
+    let mut targets = BTreeSet::new();
+    for (target, root) in integration_roots(package) {
+        if !workspace_root.join(&root).is_file() {
+            continue;
+        }
+        if modules_in_root(workspace_root, package, &target, &root)?
+            .into_iter()
+            .any(|(_, tests)| tests.iter().any(|test| test == filter))
+        {
+            targets.insert(target);
+        }
+    }
+    if targets.is_empty() {
+        return Err(Error::MergeGateRecipe(format!(
+            "exact test filter {filter:?} matches no test in any {package} integration target; refusing to print a recipe that would run nothing"
         )));
     }
     Ok(targets.into_iter().collect())
@@ -4721,6 +4746,24 @@ mod tests {
 
     #[test]
     fn churn_regression_paths_select_their_exact_tagged_guards() {
+        assert!(
+            integration_targets_for_filter(
+                workspace_root(),
+                "fsl-analyze",
+                "echo_cycle_keys_preserve_read_delivery_labels",
+            )
+            .is_ok(),
+            "non-exact integration filters retain substring matching"
+        );
+        assert!(
+            integration_targets_for_exact_filter(
+                workspace_root(),
+                "fsl-analyze",
+                "echo_cycle_keys_preserve_read_delivery_labels",
+            )
+            .is_err(),
+            "an exact integration filter must reject a substring-only match"
+        );
         let replay = plan(workspace_root(), &["fsl-replay/src/lib.rs"]);
         assert!(replay.selectors.iter().any(|selector| {
             selector.package == "xtask"
