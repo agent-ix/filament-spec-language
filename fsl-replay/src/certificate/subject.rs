@@ -11,19 +11,33 @@
 //! and the tables it evaluates are always the checked package's, never a
 //! value the producer built and paired.
 
-use filament_exact::ScalarLimits;
+use std::collections::BTreeSet;
+
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_exact::{Meter, NodeKey, ScalarLimits};
+use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{
-    CapacityBinding, ModelInstance, ModelSubject, ProtocolSubject, RoleBinding,
+    AtomStop, CapacityBinding, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject,
+    RoleBinding,
 };
 use fsl_eval::simulation::model::{
-    ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PackageModelInput, PopulationUniverse,
+    ClauseLetters, ExpansionLimits, LettersRefusal, ModelCheckInput, ModelSimState,
+    ModelSimulationRequest, ModelSystem, PackageModelInput, PopulationUniverse,
 };
 use fsl_eval::simulation::protocol::ResolvedMemory;
+use fsl_eval::temporal::AtomReading;
 use fsl_foundation::bound::ProofBound;
 use fsl_package::{CheckedPackage, EmitLimits, SourceRead};
+use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::check::{CheckedTemporalClause, TemporalClauseNode};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
+
+use crate::model_check::identity::{node_occurrence, ClauseRootRefusal};
+use crate::model_check::item::{CheckItem, InvariantClause, ItemRefusal, ModelCheckItem};
 
 /// FR-120's caller-supplied subject members other than the checked package.
 ///
@@ -172,6 +186,213 @@ impl<'a> ProtocolCheckSubject<'a> {
     }
 }
 
+/// The temporal clause a [`CheckItem::Clause`] names, read by the checker
+/// from its own package: the source graph's listed node, or the package
+/// route's clause read back at its claim occurrence.
+#[allow(
+    dead_code,
+    reason = "QSL-3501: the closure, protocol and zone entries take it in their commits"
+)]
+pub(crate) enum OwnClause<'p> {
+    /// A node of the source package's graph.
+    Source(&'p TemporalClauseNode),
+    /// A clause the package route read at `node`'s claim occurrence.
+    Package {
+        /// The clause.
+        clause: CheckedTemporalClause,
+        /// The clause's node.
+        node: NodeKey,
+    },
+}
+
+#[allow(
+    dead_code,
+    reason = "QSL-3501: the closure, protocol and zone entries take it in their commits"
+)]
+impl<'p> OwnClause<'p> {
+    /// The checked clause.
+    pub(crate) fn clause(&self) -> &CheckedTemporalClause {
+        match self {
+            Self::Source(node) => node.clause(),
+            Self::Package { clause, .. } => clause,
+        }
+    }
+
+    /// The clause's letters over `system`: the one clause evaluator's
+    /// readings of its `holds` atoms in the checked package (B-6).
+    ///
+    /// # Errors
+    ///
+    /// [`LettersRefusal`] as the letters' preparation gives it.
+    pub(crate) fn letters<'s, 'a>(
+        &'s self,
+        system: &'s ModelSystem<'a>,
+    ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
+        match self {
+            Self::Source(node) => system.clause_letters(node),
+            Self::Package { clause, node } => system.package_clause_letters(clause, node),
+        }
+    }
+}
+
+/// The clause `package` lists at `claim`. A claim the package lists no
+/// clause at is refused: the checker settles only clauses of its own
+/// package.
+///
+/// # Errors
+///
+/// [`ItemRefusal::ClauseRoot`] (`Undeclared`) for an unlisted claim, or the
+/// package route's refusal to read the clause.
+#[allow(
+    dead_code,
+    reason = "QSL-3501: the closure, protocol and zone entries take it in their commits"
+)]
+pub(crate) fn own_clause<'p>(
+    package: &SubjectPackage<'p>,
+    claim: &OccurrenceKey,
+) -> Result<OwnClause<'p>, ItemRefusal> {
+    match *package {
+        SubjectPackage::Source { package, .. } => package
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .find(|node| node_occurrence(node) == *claim)
+            .map(OwnClause::Source)
+            .ok_or_else(|| unlisted(claim)),
+        SubjectPackage::Package(owner) => owner
+            .temporal_clause_with_source(claim, CheckingLimits::default().nodes())
+            .map(|(clause, _)| OwnClause::Package {
+                clause,
+                node: claim.node().clone(),
+            })
+            .map_err(|_| unlisted(claim)),
+    }
+}
+
+fn unlisted(claim: &OccurrenceKey) -> ItemRefusal {
+    ItemRefusal::ClauseRoot(ClauseRootRefusal::Undeclared {
+        name: format!("{claim:?}"),
+    })
+}
+
+/// FR-951: the `invariant` state clause of the checker's own `input` at
+/// `claim` (its node and `claim` occurrence), with its declared name read
+/// from the same entry. One rule for both routes: the source route's input
+/// lists the graph's state clauses, the package route's the owner's.
+///
+/// # Errors
+///
+/// [`ItemRefusal::ClauseRoot`] (`Undeclared`) when no `invariant` entry, or
+/// more than one, stands at `claim`.
+#[allow(
+    dead_code,
+    reason = "QSL-3501: the closure entries take it in the closure commit"
+)]
+pub(crate) fn own_invariant<'i>(
+    input: &'i ModelCheckInput<'_>,
+    claim: &'i OccurrenceKey,
+) -> Result<InvariantClause<'i>, ItemRefusal> {
+    let mut matching = input.state_clauses.iter().filter(|entry| {
+        entry.invariant && entry.identity == *claim.node() && entry.claim == *claim.origin()
+    });
+    match (matching.next(), matching.next()) {
+        (Some(entry), None) => Ok(InvariantClause {
+            name: &entry.name,
+            node: &entry.identity,
+            claim: &entry.claim,
+        }),
+        _ => Err(unlisted(claim)),
+    }
+}
+
+/// The checker's own [`ModelCheckItem`] for `item`: a clause item reads
+/// `clause` through `letters`, both built by the checker; an invariant item
+/// is named from `input`; a derived item carries nothing.
+///
+/// # Errors
+///
+/// As [`own_invariant`], or a fault when a clause item comes without its
+/// clause.
+#[allow(
+    dead_code,
+    reason = "QSL-3501: the closure, protocol and zone entries take it in their commits"
+)]
+pub(crate) fn own_item<'s>(
+    item: &CheckItem<'s>,
+    clause: Option<(&'s CheckedTemporalClause, &'s dyn ModelLetters)>,
+    input: &'s ModelCheckInput<'_>,
+) -> Result<ModelCheckItem<'s>, ItemRefusal> {
+    Ok(match *item {
+        CheckItem::Clause { .. } => {
+            let (clause, letters) = clause.ok_or_else(|| {
+                ItemRefusal::Fault(InternalFault::new(
+                    "check-item",
+                    "a-clause-item-has-its-clause",
+                ))
+            })?;
+            ModelCheckItem::Clause { clause, letters }
+        }
+        CheckItem::DeadlockFreedom => ModelCheckItem::DeadlockFreedom,
+        CheckItem::RaceFreedom => ModelCheckItem::RaceFreedom,
+        CheckItem::Invariant { claim } => ModelCheckItem::Invariant {
+            clause: own_invariant(input, claim)?,
+        },
+        CheckItem::LoopInvariant { repeat } => ModelCheckItem::LoopInvariant { repeat },
+        CheckItem::LoopTermination { repeat } => ModelCheckItem::LoopTermination { repeat },
+    })
+}
+
+/// The letters of a derived item, which reads no `holds` atom: checker code
+/// (FR-1051), standing in for the producer's letters where a
+/// [`ModelCheckItem`] needs some. Any read is an invariant fault.
+#[allow(
+    dead_code,
+    reason = "QSL-3501: the closure and protocol entries take it in their commits"
+)]
+pub(crate) struct NoAtoms;
+
+#[allow(
+    dead_code,
+    reason = "QSL-3501: the closure and protocol entries take it in their commits"
+)]
+impl NoAtoms {
+    fn fault() -> AtomStop {
+        AtomStop::Fault(InternalFault::new(
+            "check-item",
+            "a-derived-item-reads-no-atom",
+        ))
+    }
+}
+
+impl ModelLetters for NoAtoms {
+    fn atom(
+        &self,
+        _atom: FormulaNodeId,
+        _instance: &ModelInstance,
+        _state: &ModelSimState,
+        _meter: &mut Meter,
+    ) -> Result<AtomReading, AtomStop> {
+        Err(Self::fault())
+    }
+
+    fn activation(
+        &self,
+        _instance: &ModelInstance,
+        _state: &ModelSimState,
+        _meter: &mut Meter,
+    ) -> Result<AtomReading, AtomStop> {
+        Err(Self::fault())
+    }
+
+    fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+        Ok(BTreeSet::new())
+    }
+
+    fn reads(&self, _atom: FormulaNodeId) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+        Ok(BTreeSet::new())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -219,7 +440,6 @@ mod tests {
     /// QSL-3501 hand vector 3: the source handle's input evaluates with the
     /// package it names and reads its tables from it, whichever package a
     /// caller holds beside it.
-    #[trace("FR-1051-AC-4")]
     #[test]
     fn the_source_input_is_the_named_package_s_own() {
         let a = package();
@@ -234,5 +454,125 @@ mod tests {
         assert!(input.source.is_some_and(|source| std::ptr::eq(source, &a)));
         assert!(input.source_read.is_none());
         assert!(input.package_owner().is_none());
+    }
+
+    fn node(name: &str) -> NodeKey {
+        NodeKey::new(
+            "fixture",
+            vec![filament_exact::PathSegment::Text(name.to_owned())],
+            0,
+        )
+        .expect("a fixture node")
+    }
+
+    fn claim(ordinal: u64) -> filament_exact::Origin {
+        filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal)
+    }
+
+    fn entry(
+        name: &str,
+        node_name: &str,
+        invariant: bool,
+    ) -> fsl_eval::simulation::model::StateClauseEntry {
+        fsl_eval::simulation::model::StateClauseEntry {
+            name: name.to_owned(),
+            identity: node(node_name),
+            claim: claim(0),
+            context: filament_exact::EffectiveId::new(
+                None,
+                filament_exact::OriginalDeclarationKey::new("model", "T"),
+            ),
+            operation: None,
+            observation: fsl_semantics::model::clause_observation::Observation::Current,
+            invariant,
+        }
+    }
+
+    fn named<'i>(
+        input: &'i ModelCheckInput<'_>,
+        at: &'i OccurrenceKey,
+    ) -> Result<&'i str, ItemRefusal> {
+        own_invariant(input, at).map(|clause| clause.name)
+    }
+
+    /// QSL-3501 FND-002/FND-011 hand vectors: the checker names an invariant
+    /// item from its own input's entry at the item's node and claim. Entries
+    /// `A` (invariant at `nA`), `B` (invariant at `nB`) and `C` (a
+    /// constraint at `nC`), all at claim 0: `nA` is `A`, `nB` is `B`; `nC`
+    /// is no invariant, `nA` at claim 1 and an unknown node are unlisted;
+    /// two invariant entries at `nA` are ambiguous. Each refusal is
+    /// `Undeclared`. The rule reads only `state_clauses`, which both routes
+    /// fill, so it is one rule for the source and the package route.
+    #[trace("FR-951-AC-1")]
+    #[test]
+    fn the_invariant_is_named_from_the_checker_s_own_entry() {
+        let a = package();
+        let mut input = SubjectPackage::Source {
+            package: &a,
+            read: None,
+        }
+        .input();
+        input.state_clauses = vec![
+            entry("A", "nA", true),
+            entry("B", "nB", true),
+            entry("C", "nC", false),
+        ];
+        let at = |name: &str, ordinal| OccurrenceKey::new(node(name), claim(ordinal));
+        let (na, nb, nc, na1, nz) = (
+            at("nA", 0),
+            at("nB", 0),
+            at("nC", 0),
+            at("nA", 1),
+            at("nZ", 0),
+        );
+        assert_eq!(named(&input, &na).ok(), Some("A"));
+        assert_eq!(named(&input, &nb).ok(), Some("B"));
+        for refused in [&nc, &na1, &nz] {
+            assert!(
+                matches!(
+                    named(&input, refused),
+                    Err(ItemRefusal::ClauseRoot(
+                        ClauseRootRefusal::Undeclared { .. }
+                    ))
+                ),
+                "{refused:?}"
+            );
+        }
+        let item = own_item(&CheckItem::Invariant { claim: &na }, None, &input)
+            .expect("the item is the checker's");
+        assert!(matches!(
+            item,
+            ModelCheckItem::Invariant { clause } if clause.name == "A" && *clause.node == node("nA")
+        ));
+        assert!(matches!(
+            own_item(&CheckItem::DeadlockFreedom, None, &input),
+            Ok(ModelCheckItem::DeadlockFreedom)
+        ));
+
+        input.state_clauses.push(entry("A2", "nA", true));
+        assert!(matches!(
+            named(&input, &na),
+            Err(ItemRefusal::ClauseRoot(
+                ClauseRootRefusal::Undeclared { .. }
+            ))
+        ));
+    }
+
+    /// A clause item names a claim the package lists, or is refused: the
+    /// fixture package lists no temporal clause.
+    #[test]
+    fn an_unlisted_clause_claim_is_refused() {
+        let a = package();
+        let handle = SubjectPackage::Source {
+            package: &a,
+            read: None,
+        };
+        let claim = OccurrenceKey::new(node("nA"), claim(0));
+        assert!(matches!(
+            own_clause(&handle, &claim),
+            Err(ItemRefusal::ClauseRoot(
+                ClauseRootRefusal::Undeclared { .. }
+            ))
+        ));
     }
 }

@@ -218,7 +218,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         1,
     ),
     shared("S-6", "fsl_eval::temporal::input::TemporalTrace", 8),
-    shared("S-6", "fsl_eval::temporal::letters::AtomReading", 33),
+    shared("S-6", "fsl_eval::temporal::letters::AtomReading", 36),
     shared("S-6", "fsl_eval::temporal::letters::CaptureReading", 10),
     shared("S-6", "fsl_eval::temporal::letters::LetterStop", 23),
     shared("S-6", "fsl_eval::temporal::letters::TemporalLetters", 2),
