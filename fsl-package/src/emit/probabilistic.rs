@@ -298,6 +298,7 @@ fn random_parameter_node(
     })
 }
 
+#[implements("FR-740-AC-9")]
 fn workload_node(
     ids: &StructuralIds,
     graph: &CheckedGraph,
@@ -317,12 +318,13 @@ fn workload_node(
     let region = region_of(graph, &location)?;
     let text = scalar_type(ids, graph, nodes, source_map, "text", &region)?;
     let rational = scalar_type(ids, graph, nodes, source_map, "rational", &region)?;
-    // A workload whose operations no single model type's lineage declares
-    // has no model node to hang from; QSL-2444 tracks emitting it.
-    let (_, model) = workload
-        .model_key()
-        .and_then(|declaration| model_node(ids, graph.package_name(), nodes, declaration))
+    let model_key = workload
+        .model_node_key(graph.package_name())
         .ok_or_else(unwritable)?;
+    let model = node_id(ids, model_key);
+    if !nodes.iter().any(|node| node.node_id == model) {
+        return Err(unwritable());
+    }
     let key = workload
         .node_key(graph.package_name())
         .ok_or_else(unwritable)?;

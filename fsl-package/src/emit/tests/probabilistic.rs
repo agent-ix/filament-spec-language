@@ -1087,13 +1087,11 @@ fn a_workload_over_two_types_with_a_shared_supertype_names_the_lineage_type() {
     assert_reads_back_equal(&package, &document, &BTreeMap::new());
 }
 
-/// FSpec FR-640 (FSL FR-740): a workload whose model has two unrelated types
-/// (`Base` and `ConfigVersion`) has no model node whose lineage covers both,
-/// so emission refuses it with the workload's locus rather than writing a
-/// node the reader refuses (QSL-2444 tracks emitting such a workload).
-#[trace("TC-2062", "FR-185-AC-12")]
+/// FSpec FR-640 (FSL FR-740-AC-9): a workload over unrelated selected-package
+/// types references the package root and reads back as S3's checked record.
+#[trace("TC-2062", "FR-740-AC-9")]
 #[test]
-fn a_workload_over_unrelated_types_refuses_with_its_locus_qsl_2444() {
+fn a_workload_over_unrelated_types_uses_the_selected_model_root() {
     use super::abstraction::fixture;
     let document = crate::emit::tests::wire_bytes(&fixture::document()).expect("serializes");
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
@@ -1112,16 +1110,31 @@ fn a_workload_over_unrelated_types_refuses_with_its_locus_qsl_2444() {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    let refusal = emit_checked(&CheckedPackage::link(graph)).expect_err("emission refuses");
-    assert!(matches!(
-        &refusal,
-        EmitRefusal::ProbabilisticModelNotEmitted {
-            declaration,
-            feature: fsl_semantics::check::ProbabilisticFeature::Workload,
-            region,
-            ..
-        } if declaration == "Both" && region.start() < region.end()
-    ));
+    let package = CheckedPackage::link(graph);
+    let (wire, read) = emit_and_read(&package, &document);
+    assert!(matches!(read, Read::Verified { .. }), "{read:?}");
+    assert_reads_back_equal(&package, &document, &BTreeMap::new());
+
+    let [workload] = super::owners::node_where(&wire, "probabilistic", "workload")[..] else {
+        panic!("one workload node");
+    };
+    let [root] = super::owners::node_where(&wire, "model", "model_root")[..] else {
+        panic!("one selected model root");
+    };
+    assert_eq!(
+        workload["body"]["members"][0]["value"]["target"],
+        root["node_id"]
+    );
+    let rows = workload["body"]["members"][2]["value"]["members"]
+        .as_array()
+        .expect("the workload rows");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["members"][1]["value"]["value"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["op", "attemptUpdate"]
+    );
 }
 
 /// TC-2062 (FR-740-AC-3, FSpec FR-640-AC-3): writing `Steady`'s weight
@@ -2418,18 +2431,16 @@ fn refusal_of(
     )
 }
 
-/// TC-2062 (FR-185-AC-12): the S4 refusal of a random parameter and a
-/// workload is located at the declaration (its label span in
-/// the unit's text) and names the declaration in words, with no debug
-/// rendering of a span or source reference.
+/// TC-2062 (FR-185-AC-12): the S4 refusal of a random parameter is located at
+/// the declaration (its label span in the unit's text) and names the
+/// declaration in words, with no debug rendering of a span or source
+/// reference.
 #[trace("TC-2062", "FR-185-AC-12")]
 #[test]
 fn probabilistic_refusals_have_locus() {
     use super::abstraction::fixture as abstraction;
     use fsl_semantics::check::ProbabilisticFeature;
     let head = "language \"ix:native\" edition \"1-draft\";\n";
-    let abstraction_document =
-        crate::emit::tests::wire_bytes(&abstraction::document()).expect("serializes");
     // A random parameter over a `String`, which has no support literal kind,
     // is the refusal a random parameter still gets.
     let mut string_model = abstraction::document();
@@ -2444,28 +2455,16 @@ fn probabilistic_refusals_have_locus() {
         })
         .expect("the first parameter of attemptUpdate");
     let string_document = crate::emit::tests::wire_bytes(&string_model).expect("serializes");
-    let cases: [(String, Vec<u8>, ProbabilisticFeature, &str); 2] = [
-        (
-            format!(
-                "{head}profile v = \"filament.model.complete/v1\";\nmodel M = {:?};\n\
+    let cases: [(String, Vec<u8>, ProbabilisticFeature, &str); 1] = [(
+        format!(
+            "{head}profile v = \"filament.model.complete/v1\";\nmodel M = {:?};\n\
                  random ConfigVersion::attemptUpdate(n) ~ {{ \"a\": 1, \"b\": 1 }};\n",
-                abstraction::PACKAGE
-            ),
-            string_document,
-            ProbabilisticFeature::RandomParameter,
-            "attemptUpdate(n)",
+            abstraction::PACKAGE
         ),
-        (
-            format!(
-                "{head}profile v = \"filament.model.complete/v1\";\nmodel M = {:?};\n\
-                 workload Both on M {{ weight Base::op = 1; weight ConfigVersion::attemptUpdate = 1; }}\n",
-                abstraction::PACKAGE
-            ),
-            abstraction_document,
-            ProbabilisticFeature::Workload,
-            "Both",
-        ),
-    ];
+        string_document,
+        ProbabilisticFeature::RandomParameter,
+        "attemptUpdate(n)",
+    )];
     for (source, document, expected, name) in cases {
         let documents: Vec<&[u8]> = if document.is_empty() {
             Vec::new()

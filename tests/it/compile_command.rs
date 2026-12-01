@@ -603,8 +603,6 @@ fn each_spine_stage_refusal_reports_its_stage_and_code() {
         "model M = {:?};\n{workload}\n",
         crate::support::probabilistic_model::PACKAGE
     );
-    let emit_model = serde_json::to_vec(&crate::support::probabilistic_model::document())
-        .expect("the unrelated-type workload model serializes");
     for (body, stage, code, exit, located) in [
         (
             "function f using v(): Int[0, 9] pure { 7\n",
@@ -627,18 +625,19 @@ fn each_spine_stage_refusal_reports_its_stage_and_code() {
             20,
             Some("true"),
         ),
-        (
-            emit_body.as_str(),
-            "emit",
-            "unsupported_construct",
-            21,
-            Some(workload),
-        ),
+        (emit_body.as_str(), "emit", "stage_limit_exceeded", 22, None),
     ] {
         let text = format!("{SPINE_HEADER}{body}");
         let directory = tempfile::tempdir().unwrap();
         if stage == "emit" {
+            let emit_model = serde_json::to_vec(&crate::support::probabilistic_model::document())
+                .expect("the selected model serializes");
             spine_model_request(directory.path(), text.as_bytes(), &emit_model);
+            let path = directory.path().join("compile.json");
+            let mut request: Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            request["request"]["limits"] = json!({"emit.output_bytes": 1});
+            std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         } else {
             spine_request(directory.path(), text.as_bytes());
         }
@@ -652,6 +651,9 @@ fn each_spine_stage_refusal_reports_its_stage_and_code() {
         assert_eq!(failure["details"]["path"], "program.native", "{failure}");
         let message = failure["message"].as_str().unwrap();
         assert!(!message.contains('{'), "a Debug dump: {message}");
+        if stage == "emit" {
+            assert!(message.contains("emit.output_bytes"), "{message}");
+        }
         let span = &failure["details"]["span"];
         match located {
             Some(located) => {

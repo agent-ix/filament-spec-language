@@ -21,7 +21,9 @@ const AUTHORITY: &str = "agent-ix";
 const IDENTITY: &str = "ix://example/config-version/spine/unit";
 /// The ConfigVersion domain package, named in place by its repository path.
 const PACKAGE: &str = "repo:examples/config-version/model.semantic-ir.json";
-const MIXED_WORKLOAD_PACKAGE: &str = "repo:fsl-conformance/cases/mixed-workload-package.json";
+const REPEAT_NO_PROGRESS_PACKAGE: &str = "repo:fsl-conformance/cases/counter-package.json";
+const REPEAT_NO_PROGRESS: &str =
+    include_str!("../../fsl-conformance/cases/repeat-no-progress.native");
 const POPULATION: &str = "ix://example/config-version/config_history";
 const PARENT_ORDER: &str = "deref(value(self.parent)).versionNumber < self.versionNumber";
 
@@ -71,16 +73,10 @@ fn broken() -> String {
     broken
 }
 
-/// The unit with a workload over two unrelated operation owners, which S4
-/// refuses without changing the ConfigVersion clauses (TC-865 step 1).
+/// A distinct compile-time unsupported construct used to keep the versioning
+/// gate's unsupported outcome covered after mixed workloads become emit-able.
 fn unsupported() -> String {
-    unit().replace(
-        &format!("model Config = {:?};\n", config_version::PACKAGE_IDENTITY),
-        &format!(
-            "model Config = {:?};\nmodel Unemittable = \"test/mixed-workload\";\n",
-            config_version::PACKAGE_IDENTITY,
-        ),
-    ) + "workload Both on Unemittable { weight A::step = 1; weight B::step = 1; }\n"
+    REPEAT_NO_PROGRESS.to_owned()
 }
 
 /// The unit with more work in `ParentOrder` and the same meaning.
@@ -193,8 +189,8 @@ impl<'a> Pair<'a> {
         }
     }
 
-    fn with_mixed_workload(mut self) -> Self {
-        self.packages.push(MIXED_WORKLOAD_PACKAGE);
+    fn with_repeat_no_progress(mut self) -> Self {
+        self.packages.push(REPEAT_NO_PROGRESS_PACKAGE);
         self
     }
 
@@ -758,7 +754,7 @@ fn an_unsupported_compile_on_either_side_is_unresolved() {
         let corpus = corpus(&[(
             "pair",
             Pair::new(prior, superseding, vec![clause_case("healthy-parent")])
-                .with_mixed_workload(),
+                .with_repeat_no_progress(),
         )]);
         let report = versioning::run(corpus.path(), &repository());
         assert_eq!(

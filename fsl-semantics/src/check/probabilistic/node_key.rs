@@ -9,8 +9,10 @@
 //! segments, so the claim's key changes with each of them. Lowering keys the
 //! claim and S4 writes each node under the same keys, so both read this module.
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{NodeKey, PathSegment, Rational, Value};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use ix_trace_rs::implements;
 
 use super::claim::{BoundedMeasure, Event, ProbForm, Weighting};
 use super::{
@@ -87,13 +89,39 @@ impl RandomParameter {
 }
 
 impl Workload {
+    /// The model node a workload refers to in `package`. A single object-type
+    /// lineage uses its `model` node; a selected package with unrelated
+    /// operation owners uses the package's `model_root`.
+    #[implements("FR-740-AC-9")]
+    #[must_use]
+    pub fn model_node_key(&self, package: &str) -> Option<NodeKey> {
+        if let Some(model) = self.model_key() {
+            return declaring_node_key(model, package);
+        }
+
+        let mut selected_package = None;
+        for (operation, _) in self.weights() {
+            let owner = &operation.declaring_key()?.package;
+            if selected_package.is_some_and(|selected| selected != owner) {
+                return None;
+            }
+            selected_package = Some(owner);
+        }
+        let identity = selected_package?;
+        super::super::model_root_key(&DomainPackageRef {
+            identity: identity.clone(),
+        })
+        .ok()
+    }
+
     /// The key of the workload's `workload` node in `package`, or `None` when
-    /// no model type declares its operations. Its weights are spelled in
+    /// it has no model node or root to reference. Its weights are spelled in
     /// ascending (declaring node, operation name) order, so the order they are
     /// written in changes nothing.
+    #[implements("FR-740-AC-9")]
     #[must_use]
     pub fn node_key(&self, package: &str) -> Option<NodeKey> {
-        let model = declaring_node_key(self.model_key()?, package)?;
+        let model = self.model_node_key(package)?;
         let mut weights = Vec::with_capacity(self.weights().len());
         for (operation, weight) in self.weights() {
             let declaring = declaring_node_key(operation.declaring_key()?, package)?;
