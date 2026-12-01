@@ -1108,16 +1108,32 @@ fn imported_dimensions_from_two_packages_match_u35() {
         "invalid_model_binding",
         "U35 conflict cause"
     );
-    // Deviation owned by QSL-3833: preserve TC-187's literal expected cell
-    // above, while recording the current malformed-declaration intake result.
     assert_eq!(
         conflict
             .cause
             .catalog_code()
             .expect("catalog cause")
             .cause(),
-        "malformed-declaration",
-        "QSL-3833 U35 observed intake cause"
+        "conflicting-binding",
+        "U35 conflict cause detail"
+    );
+    let fsl_semantics::model::intake::UnitIntakeCause::Refused(refusals) = &conflict.cause else {
+        panic!("U35 expects a refusal: {:?}", conflict.cause);
+    };
+    let first = refusals.iter().next().expect("one refusal");
+    let fsl_semantics::model::normalize::ModelRefusalCause::ConflictingBinding { key, member } =
+        &first.cause
+    else {
+        panic!("U35 expects a conflicting binding: {:?}", first.cause);
+    };
+    assert_eq!(
+        member.as_ref().map(ToString::to_string).as_deref(),
+        Some("Dimension.identity"),
+        "U35 refuses at the later Dimension.identity"
+    );
+    assert!(
+        format!("{key:?}").contains("dimension/Time"),
+        "U35 names the repeated dimension identity: {key:?}"
     );
 }
 

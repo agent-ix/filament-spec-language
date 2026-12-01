@@ -93,6 +93,8 @@ pub enum MemberRoot {
     Variant,
     /// A field member.
     Field,
+    /// A package `dimensions[]` row.
+    Dimension,
 }
 
 /// One step below a [`MemberPath`]'s root.
@@ -209,6 +211,7 @@ impl MemberPath {
                 "types" => Some(MemberRoot::TypeDefinition),
                 "populations" => Some(MemberRoot::PopulationDefinition),
                 "constructs" => Some(MemberRoot::Constructs),
+                "dimensions" => Some(MemberRoot::Dimension),
                 _ => None,
             },
             _ => None,
@@ -279,6 +282,7 @@ impl std::str::FromStr for MemberPath {
             ("Relationship", MemberRoot::Relationship),
             ("Variant", MemberRoot::Variant),
             ("Field", MemberRoot::Field),
+            ("Dimension", MemberRoot::Dimension),
             ("constructs[]", MemberRoot::Constructs),
         ] {
             if let Some(rest) = text.strip_prefix(spelling) {
@@ -304,6 +308,7 @@ impl std::fmt::Display for MemberPath {
             MemberRoot::Relationship => "Relationship",
             MemberRoot::Variant => "Variant",
             MemberRoot::Field => "Field",
+            MemberRoot::Dimension => "Dimension",
             MemberRoot::Constructs => "constructs[]",
         })?;
         for segment in &self.segments {
