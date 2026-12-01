@@ -86,6 +86,7 @@ pub fn replay_model_graph_with_cancel(
 /// [`replay_model_graph_with_temporal_selections`] with the caller's
 /// cancellation handle.
 #[implements("FR-170-AC-5", "FR-170-AC-7")]
+#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 pub fn replay_model_graph_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -331,6 +332,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
 ///
 /// [`ReplayRefusal`] as [`replay_model_graph`] refuses, and a fault when the
 /// bytes or supply the analysis admitted do not admit again.
+#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 pub fn replay_model_graph_from_package(
     wire: ReplayRequestWire,
     supply: crate::HandoffSupply<'_>,
@@ -536,6 +538,7 @@ pub(super) type Position = (ModelSimState, StateKey);
 /// derived here from the replay's own input, apart from the producer's
 /// derivation (FR-1051); proof bounds are no replay input.
 #[implements("FR-170-AC-11")]
+#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 fn admit_subject_part(
     envelope: &GraphEvidenceEnvelope,
     simulation: &ModelSimulationRequest<'_>,
@@ -575,6 +578,7 @@ fn admit_subject_part(
 /// from source and from package bytes. A timed subject is read with its
 /// clocks, and a zone reading with its certificate.
 #[implements("FR-170-AC-9")]
+#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 fn admit_graph_reading(
     timed_subject: bool,
     reading: Option<&TimedReplay>,
@@ -1004,6 +1008,7 @@ fn graph_over(
 }
 
 #[implements("FR-170-AC-10")]
+#[implements("FR-1051-AC-20", "FR-1051-AC-21", "FR-1051-AC-22")]
 fn admit_digital_state_graph(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedStateGraphClaim,
@@ -1019,6 +1024,7 @@ fn admit_digital_state_graph(
     Ok(())
 }
 
+#[implements("FR-170-AC-10", "FR-1051-AC-20")]
 fn digital_state_graph_truth(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1131,6 +1137,7 @@ fn claim_predicates(claim: &CheckedStateGraphClaim) -> Vec<(PredicateRole, Slot<
         .collect()
 }
 
+#[implements("FR-940-AC-11")]
 fn read_predicate(
     system: &ModelSystem<'_>,
     slot: Slot<'_>,
@@ -1140,6 +1147,7 @@ fn read_predicate(
     read_predicate_in_scope(system, slot, state, over, None)
 }
 
+#[implements("FR-940-AC-11", "FR-1051-AC-20")]
 fn read_predicate_in_scope(
     system: &ModelSystem<'_>,
     slot: Slot<'_>,

@@ -658,6 +658,7 @@ pub(super) fn references(index: &Index, wanted: impl Fn(usize) -> bool) -> Vec<R
 
 /// Actual free/associated calls, including local functions and import aliases.
 /// A function imported or mentioned without invocation contributes no edge.
+#[implements("FR-1051-AC-20", "FR-1051-AC-22")]
 pub(super) fn calls(index: &Index) -> Vec<Reference> {
     let mut calls = Vec::new();
     let mut seen = BTreeSet::new();

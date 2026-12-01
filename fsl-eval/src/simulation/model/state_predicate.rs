@@ -108,6 +108,7 @@ impl ModelSystem<'_> {
     ///
     /// As [`Self::state_predicates`]; a claim with no occurrence, or no
     /// written predicate of the role, is `runtime_invariant`.
+    #[implements("FR-940-AC-11")]
     pub fn state_graph_predicates(
         &self,
         state: &ModelSimState,
@@ -125,6 +126,7 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     /// As [`Self::state_graph_predicates`], including cancellation.
+    #[implements("FR-940-AC-11")]
     pub fn state_graph_predicates_with_cancel(
         &self,
         state: &ModelSimState,
@@ -138,6 +140,7 @@ impl ModelSystem<'_> {
         self.state_graph_predicates_impl(state, predicates, Some(cancel))
     }
 
+    #[implements("FR-940-AC-11")]
     fn state_graph_predicates_impl(
         &self,
         state: &ModelSimState,

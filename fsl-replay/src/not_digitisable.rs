@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 /// The first strict constraint excluded by the digital closed-subject theorem,
 /// in the core's guard, family and invariant order. Timing admission handles a
 /// subject without a timed model separately.
+#[implements("FR-1051-AC-21", "FR-1051-AC-22")]
 pub fn digital_closed_constraint(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
 ) -> Option<fsl_semantics::check::TimedSite> {

@@ -44,6 +44,7 @@ impl Check<'_> {
 
     /// Enforce function ownership without comparing source spellings or
     /// accepting an import/reference as evidence of an actual call.
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     pub(super) fn route_rule_results(&self) -> (Vec<String>, Vec<String>) {
         if self.policy.route_rules.is_empty() {
             return (Vec::new(), Vec::new());

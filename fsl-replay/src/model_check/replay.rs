@@ -1304,6 +1304,7 @@ mod host_allocation_admission_tests {
 ///
 /// [`ReplayRefusal`] as [`replay_model_trace`] refuses, and a fault when the
 /// bytes or supply the analysis admitted do not admit again.
+#[implements("FR-1051-AC-20")]
 pub fn replay_model_trace_from_package(
     wire: ReplayRequestWire,
     supply: HandoffSupply<'_>,
@@ -1499,6 +1500,7 @@ pub fn replay_model_trace_from_package(
 }
 
 /// Replay a model trace while recompiling with explicit temporal clock selections.
+#[implements("FR-1051-AC-20")]
 pub fn replay_model_trace_with_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -1569,6 +1571,7 @@ pub fn replay_model_trace_with_temporal_selections(
 ///
 /// [`ReplayRefusal`] when the envelope names another clause, its fairness
 /// differs, or witness re-execution refuses.
+#[implements("FR-1051-AC-20")]
 pub fn replay_checked_source_model_trace(
     package: &CheckedPackage,
     system: &ModelSystem<'_>,
@@ -1681,6 +1684,7 @@ pub fn replay_protocol_trace(
 }
 
 /// Replay a protocol trace while recompiling with explicit temporal clock selections.
+#[implements("FR-1051-AC-20")]
 pub fn replay_protocol_trace_with_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ProtocolTraceSubject,
@@ -1790,6 +1794,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
 /// and its temporal clause are read from the package-native execution views.
 /// This follows the same protocol transition engine as source replay without
 /// rebuilding a source `CheckedProtocol`.
+#[implements("FR-1051-AC-20")]
 pub fn replay_protocol_trace_from_package(
     wire: ReplayRequestWire,
     supply: HandoffSupply<'_>,
@@ -2042,6 +2047,7 @@ pub fn replay_protocol_trace_from_package(
 
 /// What a protocol replay settles over its rebuilt system.
 /// The same authored fairness set must be authenticated on either route.
+#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 fn admit_replay_fairness(
     payload: &[FairnessConstraint],
     declared: &[FairnessConstraint],
