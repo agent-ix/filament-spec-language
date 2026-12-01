@@ -1415,6 +1415,7 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         // wrongly, or the race-freedom item over a model subject.
         ModelCheckRefusal::RaceOverModel
         | ModelCheckRefusal::Workers
+        | ModelCheckRefusal::SpillMemoryCeiling
         | ModelCheckRefusal::LoopProofOverModel
         | ModelCheckRefusal::InvariantOverProtocol
         | ModelCheckRefusal::Liveness(LivenessRefusal::UnknownOperation { .. })

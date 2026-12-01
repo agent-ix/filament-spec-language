@@ -21,7 +21,7 @@ use fsl_eval::simulation::{
 use ix_trace_rs::implements;
 use quire_canonical::Encode;
 
-use super::fingerprint::{fingerprint, FingerprintOptions, FingerprintSeed};
+use super::fingerprint::{fingerprint, FingerprintOptions};
 use super::ModelCheckRefusal;
 
 /// The successors a state is expanded through under partial-order reduction.

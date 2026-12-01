@@ -115,10 +115,6 @@ pub struct ModelRelationInput<'a> {
     pub fingerprint: Option<super::FingerprintOptions>,
     /// Positive resident frontier and seen-set ceiling.
     pub spill_memory_ceiling_bytes: Option<u64>,
-    /// Opt-in inexact identity for each subject search (FR-126-AC-33).
-    pub fingerprint: Option<super::FingerprintOptions>,
-    /// Positive resident frontier and seen-set ceiling.
-    pub spill_memory_ceiling_bytes: Option<u64>,
     /// Optional per-subject breadth-first search horizon.
     pub max_depth: Option<usize>,
     /// A fresh S6a budget for each body evaluation.

@@ -897,6 +897,7 @@ fn check_model_with_probe<'a>(
 /// the later refutation already found, and a cancelled one stops the item
 /// ([`combine_with_earlier`]).
 #[implements("FR-161-AC-5")]
+#[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
 fn first_refuted_instance<'a>(
     mut limits: ModelCheckLimits,
@@ -916,7 +917,8 @@ fn first_refuted_instance<'a>(
                 .over_binding
                 .as_ref()
                 .and_then(|found| listed.iter().position(|binding| binding == found)),
-            ModelCheckOutcome::Holds { .. }
+            ModelCheckOutcome::FingerprintComplete { .. }
+            | ModelCheckOutcome::Holds { .. }
             | ModelCheckOutcome::HoldsReduced { .. }
             | ModelCheckOutcome::Reduction { .. }
             | ModelCheckOutcome::Memory { .. }
@@ -1000,7 +1002,8 @@ fn combine_runs_with_earlier<'a>(
         },
         // A limit here is not a run stop: the later refutation is already
         // found.
-        ModelCheckOutcome::Reduction { .. }
+        ModelCheckOutcome::FingerprintComplete { .. }
+        | ModelCheckOutcome::Reduction { .. }
         | ModelCheckOutcome::Memory { .. }
         | ModelCheckOutcome::RecoveryView { .. }
         | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
@@ -1031,6 +1034,7 @@ fn combine_runs_with_earlier<'a>(
 }
 
 /// `outcome` with its stats replaced by `change` of them.
+#[implements("FR-126-AC-33")]
 fn restat(
     outcome: ModelCheckOutcome,
     change: impl FnOnce(RunStats) -> RunStats,
@@ -1042,6 +1046,17 @@ fn restat(
         },
         ModelCheckOutcome::HoldsReduced { reductions, stats } => ModelCheckOutcome::HoldsReduced {
             reductions,
+            stats: change(stats),
+        },
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            stats,
+        } => ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
             stats: change(stats),
         },
         ModelCheckOutcome::Reduction { cause, stats } => ModelCheckOutcome::Reduction {
@@ -1862,7 +1877,6 @@ impl ProtocolRun<'_> {
             limits: self.limits,
             max_depth: self.max_depth,
             fingerprint: self.fingerprint,
-            spill_memory_ceiling_bytes: self.spill_memory_ceiling_bytes,
             fingerprint_key_inputs: 0,
             meter: self.meter,
             max_candidates: self.max_candidates,
