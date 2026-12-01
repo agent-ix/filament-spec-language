@@ -350,18 +350,17 @@ fn default_deadlock_items_follow_the_read_model_and_its_opt_out() {
 #[trace("FR-124-AC-12", "FSpec-FR-368-AC-22", "FR-173-AC-4", "FR-620-AC-5")]
 #[test]
 fn hyper_claims_keep_their_per_alias_deadlock_item() {
-    let claims = format!(
-        "{}\n{}",
-        hyper_world::non_interference(hyper_world::EQUAL_INPUTS),
-        hyper_world::opaque("")
-    );
-    let items = json!([{"claim": "NonInterference"}, {"claim": "Opaque"}]);
+    let claims = "hyper Same using inf over behaviours (v: V::Vault) \
+        forall trace a of V forall trace b of V { always holds(v.h @ a = v.h @ b) }\n\
+        hyper Different using inf over behaviours (v: V::Vault) \
+        forall trace a of V forall trace b of V { always holds(v.h @ a != v.h @ b) }";
+    let items = json!([{"claim": "Same"}, {"claim": "Different"}]);
     for explicit in [false, true] {
         let world = world_with_items(
             &format!("deadlock-hyper-alias-{explicit}"),
             Vault::Secure,
             Reads::Both,
-            &claims,
+            claims,
             explicit.then_some(&items),
         );
         let package = world.package_run();
@@ -373,9 +372,9 @@ fn hyper_claims_keep_their_per_alias_deadlock_item() {
             .map(|item| item["claim_name"].as_str().expect("claim name"))
             .collect();
         let expected = if explicit {
-            vec!["NonInterference", "Opaque", ""]
+            vec!["Same", "Different", ""]
         } else {
-            vec!["Step", "NonInterference", "Opaque", ""]
+            vec!["Step", "Same", "Different", ""]
         };
         assert_eq!(package_claims, expected, "{document}");
         let first = usize::from(!explicit);
