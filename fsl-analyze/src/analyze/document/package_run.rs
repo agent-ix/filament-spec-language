@@ -538,7 +538,7 @@ fn settle_package_run_inner(
             })
             .collect()
     } else {
-        resolve_names(package, items, defaults.is_some())?
+        resolve_names(package, items)?
     };
     let runnable = named
         .iter()
@@ -1329,15 +1329,15 @@ fn unresolved_reason(refusal: &PendingPackageForm) -> Option<String> {
 /// package holds no claim whose name it does not carry (an `invariant`
 /// state clause, a refinement, a state-graph claim) and no component
 /// composition, which only the default items select over a package yet: the
-/// name could be that claim's or composition's. A default item selecting a
-/// composition (`defaults`) resolves to it (FR-1044-AC-10).
+/// name could be that claim's or composition's. A named composition resolves
+/// through the same admitted facts as a default composition (FR-1044).
 #[ix_trace_rs::string_edge]
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-57")]
+#[implements("FR-940-AC-64")]
 fn resolve_names<'s>(
     view: &BarePackage<'_>,
     selections: &'s [ItemSelection],
-    defaults: bool,
 ) -> Result<Vec<Named<'s>>, PackageRunError> {
     let pending = |request_index, family| {
         PackageRunError::Pending(PendingPackageFamily {
@@ -1349,7 +1349,7 @@ fn resolve_names<'s>(
     };
     let clauses = view.clause_names();
     let declared = view.declared_names();
-    let unnamed = !view.unnamed_claims().is_empty() || admitted_composition(view).is_some();
+    let unnamed = !view.unnamed_claims().is_empty();
     let models: Vec<String> = view
         .model_selections()
         .into_iter()
@@ -1506,11 +1506,10 @@ fn resolve_names<'s>(
             // row. An `invariant` state clause runs over the package route's
             // input; a claim of another family has no package form yet.
             if let Some(found) = view.claim_name(name) {
-                // FR-1044-AC-10: a default item selecting a component
-                // composition runs the source route's composition analysis
-                // over the package's admitted composition facts.
-                if defaults
-                    && !derived
+                // FR-1044: a named component composition runs the source
+                // route's composition analysis over the package's admitted
+                // composition facts, whether selected or defaulted.
+                if !derived
                     && selection.kind.as_deref() == Some(Capability::Composition.to_wire())
                     && is_component_composition(view, &found.declaration)
                 {
@@ -4483,16 +4482,6 @@ fn is_component_composition(view: &dyn AnalysisView, node: &CheckedNodeId) -> bo
         .is_some_and(|candidate| {
             crate::claim_family::is_component_composition(&candidate.semantic_form)
         })
-}
-
-/// The first component-composition declaration in package graph order.
-fn admitted_composition(view: &dyn AnalysisView) -> Option<CheckedNodeId> {
-    view.package()
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|node| crate::claim_family::is_component_composition(&node.semantic_form))
-        .map(|node| node.node_id.clone())
 }
 
 /// FR-620 "Subject, compilation and default items" over a package, as the
