@@ -20,7 +20,7 @@ use std::cmp::Ordering;
 use std::hash::{BuildHasherDefault, Hasher};
 
 use filament_contract_model::NativeJoinChargeKind;
-use filament_exact::{NodeKey, PathSegmentView};
+use filament_exact::{NodeKey, NodeKeyView, PathSegmentView};
 use ix_trace_rs::implements;
 
 use super::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
@@ -28,19 +28,19 @@ use super::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
 /// The existing structural-key ranking under one caller-owned use allowance.
 /// Classes are invocation-local indices; they are not structural identities.
 /// A failed operation fuses the owner; recovery requires a new owner and allowance.
-pub struct SourceUseKeyOrder {
-    ranking: Ranking,
+pub struct SourceUseKeyOrder<'k> {
+    ranking: Ranking<'k>,
     failed: Option<SourceUseLocus>,
 }
 
-impl Default for SourceUseKeyOrder {
+impl Default for SourceUseKeyOrder<'_> {
     #[implements("FR-531-AC-68")]
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl SourceUseKeyOrder {
+impl<'k> SourceUseKeyOrder<'k> {
     /// Start an empty ranking without allocating storage.
     #[implements("FR-531-AC-68")]
     pub fn new() -> Self {
@@ -54,7 +54,7 @@ impl SourceUseKeyOrder {
     #[implements("FR-531-AC-67", "FR-531-AC-68")]
     pub fn class<B: SourceUseBudget>(
         &mut self,
-        key: &NodeKey,
+        key: &'k NodeKey,
         budget: &mut B,
         locus: SourceUseLocus,
     ) -> Result<usize, SourceUseRefusal<B::Error>> {
@@ -62,7 +62,7 @@ impl SourceUseKeyOrder {
             return Err(SourceUseRefusal::Inconsistent(first));
         }
         let result = self.ranking.class_using(
-            key,
+            key.view(),
             &mut Payment {
                 budget: Some(budget),
                 locus,
@@ -223,6 +223,7 @@ pub(crate) fn sorted_by_key<T>(items: Vec<T>, key: impl Fn(&T) -> &NodeKey) -> V
     let mut ranking = Ranking::new();
     let classes: Vec<usize> = items.iter().map(|item| ranking.class(key(item))).collect();
     let positions = ranking.positions();
+    drop(ranking);
     let mut keyed: Vec<(usize, T)> = classes
         .into_iter()
         .map(|class| positions[class])
@@ -254,18 +255,18 @@ const NIL: usize = usize::MAX;
 
 /// One distinct key reached: the key, and the shape id of each nested key in
 /// path order.
-struct Shape {
-    key: NodeKey,
+struct Shape<'k> {
+    key: NodeKeyView<'k>,
     children: Vec<usize>,
 }
 
 /// The distinct keys reached so far, each in an equality class, and the
 /// classes in a treap ordered by `NodeKey` order. A class's in-order
 /// position is its rank; two classes are ordered by walking each to the root.
-struct Ranking {
+struct Ranking<'k> {
     /// Each key allocation reached, by [`identity`], and its shape.
     ids: Addresses,
-    shapes: Vec<Shape>,
+    shapes: Vec<Shape<'k>>,
     /// Each shape's class.
     class_of: Vec<usize>,
     /// Each class's representative shape.
@@ -279,9 +280,9 @@ struct Ranking {
 }
 
 /// One key being reached: its nested keys, and how many are done.
-struct Frame {
-    key: NodeKey,
-    children: Vec<NodeKey>,
+struct Frame<'k> {
+    key: NodeKeyView<'k>,
+    children: Vec<NodeKeyView<'k>>,
     next: usize,
     /// The shape of each nested key already done, in path order.
     built: Vec<usize>,
@@ -291,7 +292,7 @@ struct Frame {
 /// name, which clones of a key share and distinct allocations do not. A key
 /// never has an empty package name (`NodeKey` refuses one), so the name is
 /// always a heap allocation of its own.
-fn identity(key: &NodeKey) -> usize {
+fn identity(key: NodeKeyView<'_>) -> usize {
     key.package().as_ptr() as usize
 }
 
@@ -419,7 +420,7 @@ impl Addresses {
     }
 }
 
-impl Ranking {
+impl<'k> Ranking<'k> {
     fn new() -> Self {
         Self {
             ids: Addresses::default(),
@@ -442,16 +443,16 @@ impl Ranking {
     #[implements("FR-531-AC-67", "FR-531-AC-68")]
     fn built_using<B: SourceUseBudget>(
         &self,
-        key: &NodeKey,
+        key: NodeKeyView<'k>,
         payment: &mut Payment<'_, B>,
     ) -> Result<Option<usize>, SourceUseRefusal<B::Error>> {
         self.ids.get(identity(key), payment)
     }
 
     /// The class of `key`, retaining the existing unmetered helper contract.
-    fn class(&mut self, key: &NodeKey) -> usize {
+    fn class(&mut self, key: &'k NodeKey) -> usize {
         self.class_using(
-            key,
+            key.view(),
             &mut Payment::<Unmetered> {
                 budget: None,
                 locus: SourceUseLocus::Root(0),
@@ -463,7 +464,7 @@ impl Ranking {
     #[implements("FR-531-AC-67", "FR-531-AC-68")]
     fn class_using<B: SourceUseBudget>(
         &mut self,
-        key: &NodeKey,
+        key: NodeKeyView<'k>,
         payment: &mut Payment<'_, B>,
     ) -> Result<usize, SourceUseRefusal<B::Error>> {
         payment.work(1)?;
@@ -471,7 +472,7 @@ impl Ranking {
             return Ok(self.class_of[id]);
         }
         let mut stack = Vec::new();
-        let first = Frame::new_using(key.clone(), payment)?;
+        let first = Frame::new_using(key, payment)?;
         payment.reserve(&mut stack)?;
         stack.push(first);
         loop {
@@ -482,13 +483,13 @@ impl Ranking {
             if let Some(child) = frame.children.get(frame.next) {
                 frame.next += 1;
                 payment.work(1)?;
-                match self.built_using(child, payment)? {
+                match self.built_using(*child, payment)? {
                     Some(id) => {
                         payment.reserve(&mut frame.built)?;
                         frame.built.push(id);
                     }
                     None => {
-                        let child = Frame::new_using(child.clone(), payment)?;
+                        let child = Frame::new_using(*child, payment)?;
                         payment.reserve(&mut stack)?;
                         stack.push(child);
                     }
@@ -501,10 +502,10 @@ impl Ranking {
             let id = self.shapes.len();
             payment.reserve(&mut self.shapes)?;
             self.shapes.push(Shape {
-                key: frame.key.clone(),
+                key: frame.key,
                 children: frame.built,
             });
-            self.ids.insert(identity(&frame.key), id, payment)?;
+            self.ids.insert(identity(frame.key), id, payment)?;
             let class = self.insert_using(id, payment)?;
             payment.reserve(&mut self.class_of)?;
             self.class_of.push(class);
@@ -652,7 +653,7 @@ impl Ranking {
         payment: &mut Payment<'_, B>,
     ) -> Result<Ordering, SourceUseRefusal<B::Error>> {
         let (left, right) = (&self.shapes[id], &self.shapes[other]);
-        let (left_view, right_view) = (left.key.view(), right.key.view());
+        let (left_view, right_view) = (left.key, right.key);
         let order = payment.compare_text(left_view.package(), right_view.package())?;
         if !order.is_eq() {
             return Ok(order);
@@ -729,19 +730,19 @@ impl Ranking {
     }
 }
 
-impl Frame {
+impl<'k> Frame<'k> {
     #[implements("FR-531-AC-67", "FR-531-AC-68")]
     fn new_using<B: SourceUseBudget>(
-        key: NodeKey,
+        key: NodeKeyView<'k>,
         payment: &mut Payment<'_, B>,
     ) -> Result<Self, SourceUseRefusal<B::Error>> {
         let mut children = Vec::new();
-        for segment in key.view().path() {
+        for segment in key.path() {
             payment.work(1)?;
             match segment {
                 PathSegmentView::Node(child) => {
                     payment.reserve(&mut children)?;
-                    children.push(child.clone());
+                    children.push(child);
                 }
                 PathSegmentView::Text(_) => {}
             }
@@ -978,20 +979,23 @@ mod tests {
         let parent =
             |ordinal| NodeKey::new("p", vec![PathSegment::Node(shared.clone())], ordinal).unwrap();
         let parents: Vec<NodeKey> = [3, 1, 2].into_iter().map(parent).collect();
+        let shared_clone = shared.clone();
+        let parent_clone = parents[0].clone();
         let mut ranking = Ranking::new();
         let child = ranking.class(&shared);
         assert_eq!(
-            ranking.class(&shared.clone()),
+            ranking.class(&shared_clone),
             child,
             "a clone is its key's class"
         );
         let classes: Vec<usize> = parents.iter().map(|key| ranking.class(key)).collect();
-        assert_eq!(ranking.class(&parents[0].clone()), classes[0]);
+        assert_eq!(ranking.class(&parent_clone), classes[0]);
         assert_eq!(
             ranking.class(&shared),
             child,
             "the shared child is ranked once"
         );
+        drop(ranking);
         let sorted = sorted_by_key(parents.clone(), |key| key);
         let mut expected = parents;
         expected.sort();
