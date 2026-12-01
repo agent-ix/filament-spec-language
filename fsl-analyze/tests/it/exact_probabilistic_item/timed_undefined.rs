@@ -983,6 +983,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         draw: Some(returning.random),
         post: returning.post,
         post_key: workload.path.initial_key.clone(),
+        resolved: None,
         elapsed: ratio(0, 1),
     };
     workload.path.paths[0].steps.insert(0, repeated);

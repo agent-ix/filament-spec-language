@@ -31,6 +31,7 @@ pub use general_long_run::{
     read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
     GeneralLongRunControl, GeneralLongRunDocument, ProbabilityLimitReading,
 };
+pub(super) use key::{same_model_state_key, same_product_key};
 mod mdp;
 mod scheduler_choice;
 #[cfg(feature = "test-support")]

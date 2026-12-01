@@ -197,6 +197,80 @@ pub(crate) fn model_product_key_with_storage(
     result
 }
 
+pub(crate) fn same_model_state_key(
+    left: &ProbabilityProductKey,
+    right: &ProbabilityProductKey,
+    limits: ProbabilityDocumentIoLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
+    let admission = RefCell::new(writer::Admission::with_used(
+        limits.storage_bytes,
+        cancel,
+        *storage,
+    ));
+    let result = (|| {
+        let left = read(left.as_bytes(), limits.bytes, &admission)?;
+        let right = read(right.as_bytes(), limits.bytes, &admission)?;
+        let left = model_member(left.root())?;
+        let right = model_member(right.root())?;
+        let left = writer::encode_reserved(&left, limits.bytes, &admission)?;
+        let right = writer::encode_reserved(&right, limits.bytes, &admission)?;
+        Ok(left == right)
+    })();
+    *storage = admission.borrow().used();
+    result
+}
+
+pub(crate) fn same_product_key(
+    left: &ProbabilityProductKey,
+    right: &ProbabilityProductKey,
+    limits: ProbabilityDocumentIoLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
+    let admission = RefCell::new(writer::Admission::with_used(
+        limits.storage_bytes,
+        cancel,
+        *storage,
+    ));
+    let result = (|| {
+        read(left.as_bytes(), limits.bytes, &admission)?;
+        read(right.as_bytes(), limits.bytes, &admission)?;
+        Ok(left.as_bytes() == right.as_bytes())
+    })();
+    *storage = admission.borrow().used();
+    result
+}
+
+fn model_member(key: NodeRef<'_>) -> Result<NodeRef<'_>, ProbabilityDocumentError> {
+    let Node::Array(parts) = key.node() else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let parts: Vec<_> = parts.collect();
+    if parts.len() != 8
+        || !matches!(
+            parts[0].node(),
+            Node::String("filament.probability-product-key/v1")
+        )
+    {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let Node::Array(model) = parts[4].node() else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let model: Vec<_> = model.collect();
+    if model.len() != 2
+        || !matches!(
+            model[0].node(),
+            Node::String("filament.simulation.state-key/v1")
+        )
+    {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    Ok(model[1])
+}
+
 fn encode_product(
     binding: Option<&ObjectReference>,
     model_bytes: &[u8],
