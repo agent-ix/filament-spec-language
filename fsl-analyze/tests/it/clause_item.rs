@@ -71,6 +71,48 @@ fn run(world: &World, limits: ClauseLimits) -> fsl_analyze::analyze::AnalyzeReco
     records.remove(0)
 }
 
+/// A source invocation with its caller-owned ledger, matching the package
+/// fixture's retained output context while keeping the two admissions separate.
+fn subject_with_native_budget(world: &World, limits: ClauseLimits) -> ClauseSubject<'_> {
+    let mut input = fsl_analyze::analyze::RunInput::source(&world.package);
+    input.model = input.model.with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(
+            fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        )),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
+    let node = &world.package.graph().temporal_clauses()[0];
+    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    ClauseSubject::new(
+        &input,
+        world.binding(&["c"]),
+        AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        &world.provision,
+        &key,
+        limits,
+    )
+    .expect("the source holds the clause")
+}
+
+fn run_with_native_budget(
+    world: &World,
+    limits: ClauseLimits,
+) -> fsl_analyze::analyze::AnalyzeRecord {
+    let subject = subject_with_native_budget(world, limits);
+    let mut engines = Engines::default();
+    engines
+        .with(Engine::model_check().expect("EN-1's manifest admits"))
+        .expect("one engine");
+    let mut records = analyze_items(
+        &engines,
+        vec![subject.item(RequestIndex::new(0))],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    assert_eq!(records.len(), 1);
+    records.remove(0)
+}
+
 /// FR-281-AC-2: the invariant a transition breaks settles `refuted`, the
 /// record carries the counterexample, and the production replay reproduced
 /// it before the item settled (a replay that disagreed or refused would not
@@ -523,7 +565,7 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         }],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
-    let source = run(&world, ClauseLimits::default());
+    let source = run_with_native_budget(&world, ClauseLimits::default());
     assert_eq!(
         source.terminal().expect("a terminal record").value(),
         &TerminalValue::Refuted
@@ -672,7 +714,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
         }],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
-    let source = run(&world, ClauseLimits::default());
+    let source = run_with_native_budget(&world, ClauseLimits::default());
     let terminal = source.terminal().expect("the source clause settles");
     assert_eq!(terminal.value(), &TerminalValue::Refuted);
     assert_eq!(terminal.value().category().exit_code(), 10);
@@ -731,7 +773,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
             clause.identity(),
             clause.claim().clone(),
         );
-        let source = run(&world, ClauseLimits::default());
+        let source = run_with_native_budget(&world, ClauseLimits::default());
         assert_eq!(
             source
                 .terminal()
@@ -1165,7 +1207,7 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
     };
 
     let source = |selected: bool| {
-        subject(&world, ClauseLimits::default())
+        subject_with_native_budget(&world, ClauseLimits::default())
             .configured(temporal(selected))
             .replay_counterexample(&payload)
     };
@@ -1255,7 +1297,8 @@ fn closure_round_trip(formula: &str, stem: usize) {
         .remove(0)
     }
 
-    let source_subject = subject(&world, ClauseLimits::default()).configured(temporal());
+    let source_subject =
+        subject_with_native_budget(&world, ClauseLimits::default()).configured(temporal());
     let source = settle(source_subject.item(RequestIndex::new(0)));
     assert_eq!(
         source.terminal().expect("a terminal record").value(),
