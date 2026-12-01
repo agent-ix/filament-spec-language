@@ -1144,6 +1144,16 @@ mod tests {
         let corpus_path = corpus_root.path().join("complete-v1.json");
         let mut corpus: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&corpus_path).unwrap()).unwrap();
+        // This fixture intentionally models only the original monitor vector.
+        // Additional published language vectors belong to the full corpus.
+        corpus["coverage"]["primary"]
+            .as_array_mut()
+            .expect("primary coverage rows")
+            .truncate(1);
+        corpus["vectors"]
+            .as_array_mut()
+            .expect("published vectors")
+            .truncate(1);
         corpus["coverage"]["primary"][0]["capability_id"] = serde_json::json!("CAP-F");
         corpus["coverage"]["primary"][0]["applicability"]["consumer_types"] =
             serde_json::json!(["monitor"]);
