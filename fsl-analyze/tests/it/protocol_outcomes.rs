@@ -127,9 +127,7 @@ fn an_untriggered_compensation_is_reported() {
     });
 }
 
-#[trace("TC-2527", "FR-893-AC-3")]
-#[test]
-fn a_partially_recovered_saga_is_reported() {
+pub(crate) fn partial_recovery_unit() -> String {
     let first = refund("Main::Paid", "dec", 1, "false", "never", "true")
         .replace("compensate Refund", "compensate RefundA");
     let second = refund("Main::Paid", "touch", 1, "false", "never", "false")
@@ -141,7 +139,13 @@ fn a_partially_recovered_saga_is_reported() {
         .replace(", l: M::Attempt", ", lB: M::Attempt")
         .replace("(r: M::Attempt", "(rB: M::Attempt");
     let template = format!("{first}\n{second}");
-    let body = contracts("self.v = 0") + REFUND + &protocol("Pay", &template, &pay_run(""), "d");
+    contracts("self.v = 0") + REFUND + &protocol("Pay", &template, &pay_run(""), "d")
+}
+
+#[trace("TC-2527", "FR-893-AC-3")]
+#[test]
+fn a_partially_recovered_saga_is_reported() {
+    let body = partial_recovery_unit();
     explore(&body, |system, explored| {
         assert!(summaries(system, &explored.reached).contains("partially-recovered"));
         assert!(explored.reached.iter().any(|state| {

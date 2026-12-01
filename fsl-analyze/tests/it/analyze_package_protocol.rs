@@ -395,6 +395,7 @@ fn package_workflow_roles_runs_the_complete_body_and_tears_down() {
 /// identity in both graphs, and a blocked continuation replays without source.
 #[trace("TC-2958", "FR-940-AC-6", "FR-208", "FR-208-AC-2", "FR-206", "FR-850")]
 #[test]
+#[trace("FR-1048-AC-5")]
 fn package_workflow_roles_bounds_instances_and_executes_owned_attempts() {
     use fsl_eval::simulation::protocol::StepKind;
     let controls = repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker");
@@ -425,6 +426,7 @@ fn package_workflow_roles_bounds_instances_and_executes_owned_attempts() {
 /// role bindings retain the source route's typed refusal before exploration.
 #[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-5", "FR-531", "FR-850")]
 #[test]
+#[trace("FR-1048-AC-5")]
 fn package_workflow_roles_empty_universe_and_binding_refusal() {
     let ws = Workspace::new("package-workflow-role-empty");
     let controls = channel_send("Released", "order", "order.n = k.v")
@@ -702,10 +704,10 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     }
 }
 
-/// Other declared lifetimes remain an explicit package capability boundary.
-#[trace("TC-2958", "FR-940-AC-6", "FR-531", "FR-208")]
+/// Scope and until lifetimes retain the source route's settlement and replay.
+#[trace("TC-2958", "FR-940-AC-6", "FR-531", "FR-208", "FR-1048-AC-5")]
 #[test]
-fn package_workflow_roles_other_lifetimes_remain_named_refusals() {
+fn package_role_scope_and_until_lifetimes_preserve_source_settlement() {
     for lifetime in ["scope", "until(true)"] {
         let ws = Workspace::new(&format!("package-workflow-role-lifetime-{lifetime}"));
         let controls =
@@ -725,20 +727,8 @@ fn package_workflow_roles_other_lifetimes_remain_named_refusals() {
         let (path, _) = package_request(&ws, &path);
         std::fs::remove_file(ws.path("program.fsl")).expect("remove source");
         let package = analyze(&path);
-        let item = package.item(0);
-        let diagnostic = &item["record"]["diagnostic"];
-        assert_eq!(diagnostic["code"], "unsupported_construct", "{item}");
-        assert_eq!(diagnostic["cause"], "not-yet-implemented", "{item}");
-        assert_eq!(
-            diagnostic["detail"]["fact"], "replicated-role-lifetime",
-            "{item}"
-        );
-        assert_eq!(
-            diagnostic["detail"]["lifetime"],
-            lifetime.split('(').next().expect("lifetime name"),
-            "{item}"
-        );
-        assert!(item.get("exploration").is_none(), "{item}");
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert_eq!(package.document()["items"], source.document()["items"]);
     }
 }
 
@@ -1957,6 +1947,7 @@ fn symbolic_capacity_request(
     "FSpec-FR-785-AC-3"
 )]
 #[test]
+#[trace("FR-1048-AC-6")]
 fn package_symbolic_capacity_steps_at_zero_one_and_two() {
     for (capacity, second) in [(0, false), (1, false), (2, false), (2, true)] {
         let ws = Workspace::new(&format!("package-symbolic-capacity-{capacity}-{second}"));
@@ -2142,6 +2133,7 @@ fn capacity_outcome(
     "FSpec-FR-785-AC-3"
 )]
 #[test]
+#[trace("FR-1048-AC-6")]
 fn package_symbolic_capacity_precheck_retains_typed_roots_and_binding_refusals() {
     use fsl_analyze::model_check::ModelCheckRefusal;
     use fsl_eval::model_subject::CapacityBinding;
@@ -2253,6 +2245,7 @@ fn package_symbolic_capacity_precheck_retains_typed_roots_and_binding_refusals()
 /// another capacity and refuses missing, unknown and duplicate bindings by type.
 #[trace("TC-2958", "FR-940-AC-6", "FSpec-TC-1911", "FSpec-FR-785-AC-5")]
 #[test]
+#[trace("FR-1048-AC-6")]
 fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
     use fsl_eval::model_subject::CapacityBinding;
     use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal};
@@ -4184,13 +4177,12 @@ fn every_reference_of_a_protocol_analysis_step_validates_against_the_typed_value
         }
     }
 
-    let hidden = include_str!(
-        "../fixtures/hidden-choice-source/rules/protocols/handover-hidden-choice.fsl"
-    )
-    .replace(
-        "role Holder on L::Lock;",
-        "role Holder each L::Lock from locks max 18446744073709551615 lifetime workflow;",
-    );
+    let hidden =
+        include_str!("../fixtures/hidden-choice-source/rules/protocols/handover-hidden-choice.fsl")
+            .replace(
+                "role Holder on L::Lock;",
+                "role Holder each L::Lock from locks max 18446744073709551615 lifetime workflow;",
+            );
     let typed_value = crate::provider_schema_support::provider_definition("TypedValue");
     for (name, source, kind) in [
         ("histories", hidden.clone(), "indistinguishable-histories"),
@@ -4224,8 +4216,11 @@ fn every_reference_of_a_protocol_analysis_step_validates_against_the_typed_value
             .as_str()
             .expect("single-unit source identity")
             .to_owned();
-        let (selected, _) =
-            crate::analyze_cli_support::package_selection_named(&ws, &request["request"], &namespace);
+        let (selected, _) = crate::analyze_cli_support::package_selection_named(
+            &ws,
+            &request["request"],
+            &namespace,
+        );
         let package_path = ws.write(
             "package.json",
             json!({"format": "native-analyze/1", "request": selected})
@@ -4254,7 +4249,10 @@ fn every_reference_of_a_protocol_analysis_step_validates_against_the_typed_value
             for play in plays {
                 references(&play["steps"], &mut found);
             }
-            assert!(!found.is_empty(), "{name} {route}: a step names an object: {body}");
+            assert!(
+                !found.is_empty(),
+                "{name} {route}: a step names an object: {body}"
+            );
             for reference in found {
                 crate::provider_schema_support::assert_valid(
                     &typed_value,

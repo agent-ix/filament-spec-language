@@ -92,6 +92,20 @@ impl Fixture {
             .as_array_mut()
             .expect("operations")
             .retain(|operation| matches!(operation["name"].as_str(), Some("touch" | "flag")));
+        let mut choose = cell["operations"][0].clone();
+        choose["identity"] = json!("ix://test/fill/Cell/choose");
+        choose["name"] = json!("choose");
+        choose["params"] = json!([{
+            "identity": "ix://test/fill/Cell/choose/n", "name": "n",
+            "typeRef": "ix://test/fill/Level", "presence": "required",
+            "nullable": false, "defaultKind": "none",
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "origin": choose["origin"].clone()
+        }]);
+        cell["operations"]
+            .as_array_mut()
+            .expect("operations")
+            .push(choose);
         let mut other = cell["relationships"][0].clone();
         other["identity"] = json!("ix://test/fill/relationship/other");
         cell["relationships"]
@@ -325,7 +339,11 @@ fn package_protocol_forms_correlated_recommendations_execute_and_filter() {
     }
 }
 
-fn weak_correlation_routes<M: fill::Explored + Clone>(fixture: &Fixture, memory: M) {
+fn weak_correlation_routes<M: fill::Explored + Clone>(
+    fixture: &Fixture,
+    memory: M,
+    expected_actions: (bool, bool, bool),
+) {
     fixture.with_routes(true, |source, package| {
         let source = ProtocolSystem::new(
             ModelSystem::new(source.model.simulation.clone()).expect("source model"),
@@ -345,12 +363,26 @@ fn weak_correlation_routes<M: fill::Explored + Clone>(fixture: &Fixture, memory:
         assert_eq!(source_states.len(), package_states.len());
         let mut sent = false;
         let mut received = false;
+        let mut undefined = false;
         for state in &source_states {
             let counterpart = package_states
                 .iter()
                 .find(|other| other.key == state.key)
                 .expect("each source state has the same package state, queues and memory");
             assert_eq!(state.steps.len(), counterpart.steps.len());
+            let (source_expansion, _) = source
+                .successors_bounded(&state.state)
+                .expect("source expansion");
+            let (package_expansion, _) = package
+                .successors_bounded(&counterpart.state)
+                .expect("package expansion");
+            assert_eq!(source_expansion.findings, package_expansion.findings);
+            undefined |= source_expansion.findings.iter().any(|finding| {
+                matches!(
+                    finding,
+                    fsl_eval::simulation::model::ModelFinding::ProtocolExpressionUndetermined { .. }
+                )
+            });
             for (step, next) in &state.steps {
                 sent |= step.kind() == StepKind::Send;
                 received |= step.kind() == StepKind::Receive;
@@ -370,7 +402,7 @@ fn weak_correlation_routes<M: fill::Explored + Clone>(fixture: &Fixture, memory:
                 );
             }
         }
-        assert!(sent && received, "both channel actions really execute");
+        assert_eq!((sent, received, undefined), expected_actions);
     });
 }
 
@@ -402,9 +434,58 @@ fn package_protocol_forms_weak_channel_correlation_inside_outside_and_beside_par
             };
             let fixture = Fixture::new("capture saved: Reference<M::Cell> = k;", &run, true);
             match model {
-                "tso" => weak_correlation_routes(&fixture, Tso::default()),
-                "ra" => weak_correlation_routes(&fixture, Ra::default()),
-                _ => weak_correlation_routes(&fixture, Sc),
+                "tso" => weak_correlation_routes(&fixture, Tso::default(), (true, true, false)),
+                "ra" => weak_correlation_routes(&fixture, Ra::default(), (true, true, false)),
+                _ => weak_correlation_routes(&fixture, Sc, (true, true, false)),
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-8")]
+fn package_protocol_forms_weak_correlations_filter_false_and_undefined_candidates() {
+    use fsl_eval::simulation::protocol::{Ra, Tso};
+    for model in ["sc", "tso", "ra"] {
+        for (send, receive, owns, expected) in [
+            (
+                "related by Owns (k, k)",
+                "related by Owns (k, k)",
+                false,
+                (false, false, false),
+            ),
+            (
+                "related by Owns (k, k)",
+                "related by Other (k, k)",
+                true,
+                (true, false, false),
+            ),
+            (
+                "related by Owns ((if q(if tx then 0 else 1) >= 0 then k else k), k)",
+                "related by Owns (k, k)",
+                true,
+                (false, false, true),
+            ),
+        ] {
+            let correlated = controls(send, receive);
+            let run = format!(
+                "parallel Both memory {model} {{
+                 branch work sequence Work {{ {correlated} }}
+                 branch idle sequence Idle {{ check OK using v {{ true }}; }}
+                 }} join all [work, idle];"
+            );
+            let fixture = Fixture::with_prelude(
+                "",
+                "",
+                &run,
+                owns,
+                "function q using v(x: Integer): Integer pure { 6 mod x }\n",
+                filament_semantic_value::checking::CheckMode::Kernel,
+            );
+            match model {
+                "tso" => weak_correlation_routes(&fixture, Tso::default(), expected),
+                "ra" => weak_correlation_routes(&fixture, Ra::default(), expected),
+                _ => weak_correlation_routes(&fixture, Sc, expected),
             }
         }
     }
@@ -727,21 +808,16 @@ fn missing_authored_carrier_is_typed_unavailable_but_empty_legacy_group_executes
     );
 }
 
-#[trace("FR-940-AC-6", "FR-731-AC-1")]
+#[trace("FR-940-AC-6", "FR-731-AC-1", "FR-1048-AC-1")]
 #[test]
-fn correlated_recommend_remains_named_unsupported() {
+fn a_false_recommendation_premise_filters_the_call_without_refusing_the_form() {
     let fixture = Fixture::new("", "recommend Work by w on M::Cell::touch contracts [] as (advice: Boolean) related by Other (k, k) { true };", true);
-    fixture.with_routes(true, |_, native| {
-        assert!(matches!(
-            PackageProtocolProgram::new(&native.model.simulation.input, "P", &[]),
-            Err(PackageProgramRefusal::Correlation { .. })
-        ));
-    });
+    assert!(!has_step(&fixture.graph(), StepKind::Recommend));
 }
 
-#[trace("FR-940-AC-6", "FR-731-AC-1")]
+#[trace("FR-940-AC-6", "FR-731-AC-1", "FR-1048-AC-8")]
 #[test]
-fn weak_package_profile_refuses_correlation_outside_parallel_and_sc_override_executes() {
+fn an_unrelated_weak_parallel_does_not_refuse_correlation_and_sc_override_executes() {
     for control in [controls("related by Owns (k, k)", ""), "attempt Tx by w on M::Cell::touch contracts [] as (worked: Boolean) related by Owns (k, k) { true };".to_owned()] {
     let run = format!("{control} parallel Background memory sc {{ branch idle sequence Idle {{ check OK using v {{ true }}; }} branch other sequence Other {{ check AlsoOK using v {{ true }}; }} }} join all [idle, other];");
     let fixture = Fixture::new("", &run, true);
@@ -760,10 +836,8 @@ fn weak_package_profile_refuses_correlation_outside_parallel_and_sc_override_exe
                 parallel: "P::Main::Background".to_owned(),
                 model,
             }];
-            assert!(matches!(
-                PackageProtocolProgram::new(&native.model.simulation.input, "P", &selection),
-                Err(PackageProgramRefusal::Correlation { .. })
-            ));
+            PackageProtocolProgram::new(&native.model.simulation.input, "P", &selection)
+                .expect("an unrelated weak parallel does not change the control's eligibility");
         }
         let sc = ResolvedMemory::resolve_package(
             &form,
@@ -905,6 +979,52 @@ fn replay_both(
         &letters,
         ReplayLimits::default(),
     ));
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-1")]
+fn package_protocol_forms_recommendation_replay_refuses_altered_arguments() {
+    let run = "recommend Advice by w on M::Cell::choose contracts [Chosen]
+        as (advice: Boolean) related by Owns (k, k) { true };";
+    let fixture = |argument| {
+        Fixture::with_prelude(
+            "",
+            "",
+            run,
+            true,
+            &format!("pre Chosen using v on M::Cell::choose {{ n = {argument} }}\n"),
+            filament_semantic_value::checking::CheckMode::Linked,
+        )
+    };
+    let original = fixture(0);
+    let valid = witness(&original);
+    let original_step = &valid.prefix[0].transition;
+    assert_eq!(original_step.kind(), StepKind::Recommend);
+    let original_record = original_step.recommendation().expect("recommendation");
+    assert_eq!(original_record.arguments.len(), 1);
+    replay_both(&original, valid.clone(), ReplayExpectation::Reproduced);
+
+    let foreign = fixture(1);
+    let alternate = witness(&foreign);
+    let foreign_step = &alternate.prefix[0].transition;
+    let foreign_record = foreign_step
+        .recommendation()
+        .expect("foreign recommendation");
+    assert_ne!(original_record.arguments, foreign_record.arguments);
+    let mut forged = valid;
+    forged.prefix[0].transition = forged.prefix[0]
+        .transition
+        .clone()
+        .with_recommendation_arguments_from(foreign_step);
+    let altered = forged.prefix[0]
+        .transition
+        .recommendation()
+        .expect("altered recommendation");
+    assert_eq!(altered.arguments, foreign_record.arguments);
+    assert_eq!(altered.node, original_record.node);
+    assert_eq!(altered.operation, original_record.operation);
+    assert_eq!(altered.receiver, original_record.receiver);
+    replay_both(&original, forged, ReplayExpectation::NotEnabled);
 }
 
 #[trace("FR-731-AC-2", "FR-731-AC-3", "FR-940-AC-6", "FSpec-FR-831")]

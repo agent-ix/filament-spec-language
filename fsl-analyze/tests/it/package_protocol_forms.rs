@@ -1,30 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-3215: protocol forms execute from their admitted handoff alone.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use fsl_foundation::source::SourceLabel;
+use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
+use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc, StepKind};
+use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, label, package_selection_named, request_over, Run, Workspace, HANDOFF,
+    analyze, label, package_selection, request_over, Run, Workspace, HANDOFF,
 };
 
 pub(crate) fn package_without_sources(ws: &Workspace, path: &Path) -> Run {
-    let input =
-        fsl_command::command::prepare_analyze(path, fsl_command::command::RunLimits::default())
-            .expect("the source fixture admits")
-            .into_input();
-    let package_name = input
-        .source
-        .source()
-        .identity()
-        .label(SourceLabel::Identity);
     let document: Value =
         serde_json::from_slice(&std::fs::read(path).expect("source request")).expect("JSON");
-    let (members, _) = package_selection_named(ws, &document["request"], package_name);
-    drop(input);
+    let (members, _) = package_selection(ws, &document["request"]);
     ws.write(
         "program.fsl",
         b"these bytes are deliberately not native FSL",
@@ -77,6 +70,142 @@ fn assert_parity(ws: &Workspace, path: &Path, expected: &str) -> Value {
     package.item(0)
 }
 
+fn with_case_routes(
+    case: &crate::protocol_system::Case,
+    protocol: &str,
+    inspect: impl FnOnce(
+        &fsl_eval::model_subject::ProtocolSubject<'_>,
+        &fsl_eval::model_subject::ProtocolSubject<'_>,
+    ),
+) {
+    let source = case.subject(protocol);
+    let emission = fsl_package::emit_checked(&case.checked, EmitLimits::fixture())
+        .expect("the checked protocol emits");
+    let admitted = crate::protocol_projection::admitted(
+        &case.checked,
+        crate::fill::PACKAGE,
+        &crate::fill::document(),
+    );
+    let identities = emission
+        .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
+        .expect("identity rows");
+    let equality = emission
+        .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
+        .expect("equality witness");
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("admitted supply");
+    let input = PackageModelInput::of(
+        &bare,
+        source.model.simulation.packages,
+        source.model.simulation.normalization,
+    )
+    .expect("package model input");
+    let mut package = case.subject(protocol);
+    package.model.simulation.input = input.input();
+    package.memory = ResolvedMemory::resolve_package(
+        &bare
+            .protocol_execution_named(protocol)
+            .expect("protocol selection")
+            .expect("protocol"),
+        &[],
+    )
+    .expect("package memory");
+    assert!(package.model.simulation.source_package().is_none());
+    inspect(&source, &package);
+}
+
+fn with_graphs(
+    body: &str,
+    protocol: &str,
+    inspect: impl FnOnce(
+        &ProtocolSystem<'_, Sc>,
+        &[crate::fill::Reached],
+        &ProtocolSystem<'_, Sc>,
+        &[crate::fill::Reached],
+    ),
+) {
+    let case = crate::protocol_system::Case::new(body, &[0]);
+    with_case_routes(&case, protocol, |source, package| {
+        let source_system = ProtocolSystem::new(
+            ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+            &source,
+            Sc,
+        )
+        .expect("source protocol")
+        .with_max_live_instances(2);
+        let package_system = ProtocolSystem::new_package(
+            ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+            &package,
+            Sc,
+        )
+        .expect("package protocol")
+        .with_max_live_instances(2);
+        let source_states = crate::fill::reachable(&source_system);
+        let package_states = crate::fill::reachable(&package_system);
+        let canonical = |states: &[crate::fill::Reached]| {
+            let mut rows = states
+                .iter()
+                .map(|state| {
+                    let mut steps = state
+                        .steps
+                        .iter()
+                        .map(|(step, next)| {
+                            (
+                                quire_canonical::to_vec(
+                                    step,
+                                    quire_canonical::Limits::new(u64::MAX),
+                                )
+                                .expect("transition identity"),
+                                states[*next].key.as_bytes().to_vec(),
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    steps.sort();
+                    (state.key.as_bytes().to_vec(), steps)
+                })
+                .collect::<Vec<_>>();
+            rows.sort();
+            rows
+        };
+        assert_eq!(canonical(&package_states), canonical(&source_states));
+        for state in &source_states {
+            let other = package_states
+                .iter()
+                .find(|other| other.key == state.key)
+                .expect("matching package state");
+            for (step, _) in &state.steps {
+                assert_eq!(
+                    source_system
+                        .footprint(&state.state, step)
+                        .expect("source footprint"),
+                    package_system
+                        .footprint(&other.state, step)
+                        .expect("package footprint")
+                );
+                assert_eq!(
+                    source_system.binders(&state.state).expect("source binders"),
+                    package_system
+                        .binders(&other.state)
+                        .expect("package binders")
+                );
+            }
+        }
+        inspect(
+            &source_system,
+            &source_states,
+            &package_system,
+            &package_states,
+        );
+    });
+}
+
 #[test]
 #[trace("TC-3215", "FR-1048-AC-2")]
 fn effects_events_commits_and_fences_execute_across_loop_iterations() {
@@ -90,6 +219,23 @@ fn effects_events_commits_and_fences_execute_across_loop_iterations() {
         crate::fill::attempt("T", "touch", "TouchPre", "t", "true")
     );
     let body = crate::fill::contracts("false") + &crate::fill::protocol("P", "", &run, "false");
+    with_graphs(&body, "P", |_, _, _, states| {
+        let ordinals = states
+            .iter()
+            .flat_map(|state| &state.steps)
+            .filter_map(|(step, _)| step.business_effect().map(|effect| effect.ordinal()))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(ordinals, BTreeSet::from([0, 1]));
+        for kind in [StepKind::Attempt, StepKind::Event, StepKind::Fence] {
+            assert!(
+                states
+                    .iter()
+                    .flat_map(|state| &state.steps)
+                    .any(|(step, _)| step.kind() == kind),
+                "missing {kind:?}"
+            );
+        }
+    });
     let path = request(&ws, &body, "P", &["w"]);
     let item = assert_parity(&ws, &path, "refuted");
     let prefix = item["counterexample"]["prefix"].as_array().expect("prefix");
@@ -109,7 +255,127 @@ fn compensation_with_two_attempts_executes_from_the_handoff() {
     let ws = Workspace::new("protocol-forms-compensation");
     let body = crate::protocol_compensation::pay("true").replace("attempts 1 of", "attempts 2 of");
     let path = request(&ws, &body, "Pay", &["w"]);
+    let unit = crate::fill::unit_text_with(
+        "profile t0 = \"filament.temporal.event-position.false-extension/v1\";\n",
+        &body,
+    );
+    ws.write("program.fsl", unit.as_bytes());
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
+    document["request"]["clocks"] = json!({"c": {
+        "kind": "event_position", "sequence_authority": "compensation-events"
+    }});
+    ws.write("analyze.json", document.to_string().as_bytes());
     assert_parity(&ws, &path, "proved");
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-3")]
+fn compensation_graphs_preserve_attempt_facts_and_all_instance_summaries() {
+    let mut attempt_outcomes = BTreeSet::new();
+    let mut aggregate_facts = BTreeSet::new();
+    let mut summaries = BTreeSet::new();
+    let mut failed_then_successful = false;
+    let mut closed_without_fact = false;
+    let bodies = [
+        crate::protocol_compensation::pay("true"),
+        crate::protocol_compensation::pay("false").replace(
+            "retry (e: M::Attempt, l: M::Attempt) { false }",
+            "retry (e: M::Attempt, l: M::Attempt) { true }",
+        ),
+        crate::protocol_outcomes::partial_recovery_unit(),
+    ];
+    for body in bodies {
+        let body = body.replace("attempts 1 of", "attempts 2 of");
+        with_graphs(&body, "Pay", |_, _, system, states| {
+            for state in states {
+                for (step, _) in &state.steps {
+                    if let Some(outcome) = step.compensation_outcome() {
+                        attempt_outcomes.insert(outcome.to_owned());
+                    }
+                }
+                let key = crate::protocol_compensation::key_json(system, state);
+                let entries = crate::protocol_compensation::entries(&key, "control");
+                let registrations = entries
+                    .iter()
+                    .filter(|(identity, _)| identity["type"] == "registration")
+                    .map(|(_, value)| value)
+                    .collect::<Vec<_>>();
+                for registration in &registrations {
+                    let attempts = registration["attempts"]
+                        .as_array()
+                        .expect("attempt records");
+                    assert!(
+                        attempts.len() <= 2,
+                        "third attempt admitted: {registration}"
+                    );
+                    if let Some(fact) = registration["recovery"].as_str() {
+                        aggregate_facts.insert(fact.to_owned());
+                    }
+                    failed_then_successful |= attempts
+                        .iter()
+                        .any(|attempt| attempt["outcome"] == "failed")
+                        && attempts.iter().any(|attempt| {
+                            attempt["outcome"] == "successful" && attempt["retry_of"] == "1"
+                        });
+                }
+                closed_without_fact |= state
+                    .steps
+                    .iter()
+                    .any(|(step, _)| step.kind() == StepKind::Finish)
+                    && !registrations.is_empty()
+                    && registrations.iter().all(|registration| {
+                        registration.get("recovery").is_none()
+                            && registration["attempts"]
+                                .as_array()
+                                .expect("attempts")
+                                .is_empty()
+                    });
+                for (identity, value) in &entries {
+                    if identity["type"] == "protocol-instance" {
+                        if let Some(summary) = value["recovery_summary"].as_str() {
+                            summaries.insert(summary.to_owned());
+                        }
+                    }
+                }
+            }
+        });
+    }
+    assert_eq!(
+        attempt_outcomes,
+        BTreeSet::from([
+            "failed".to_owned(),
+            "successful".to_owned(),
+            "timed-out".to_owned(),
+        ])
+    );
+    assert_eq!(
+        aggregate_facts,
+        BTreeSet::from([
+            "pending".to_owned(),
+            "successful".to_owned(),
+            "failed".to_owned(),
+            "timed-out".to_owned(),
+        ])
+    );
+    assert_eq!(
+        summaries,
+        BTreeSet::from([
+            "partially-recovered".to_owned(),
+            "recovered".to_owned(),
+            "unrecovered".to_owned(),
+            "untriggered".to_owned(),
+            "pending".to_owned(),
+        ])
+    );
+    assert!(
+        failed_then_successful,
+        "a successful retry retains its failed predecessor"
+    );
+    assert!(
+        closed_without_fact,
+        "an untriggered registration closes without an aggregate fact"
+    );
 }
 
 #[test]
@@ -128,6 +394,205 @@ fn scope_and_until_lifetimes_execute_from_the_handoff() {
         let path = request(&ws, &body, "R", &["w"]);
         assert_parity(&ws, &path, "proved");
     }
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-5")]
+fn scoped_role_retirement_and_actor_identities_match_at_each_control_boundary() {
+    let work = "event Work by r as (worked: Boolean) { worked };";
+    for run in [
+        format!("sequence Main {{ {work} }}"),
+        format!("sequence Main {{ repeat Twice by w visible () max 2 while {{ true }}
+            sequence Body {{ {work} }} exhausted sequence Done {{ }} }}"),
+        format!("parallel Main {{ branch worker sequence Body {{ {work} }}
+            branch idle sequence Other {{ check OK using v {{ true }}; }} }} join all [worker, idle];"),
+    ] {
+        let body = crate::protocol_roles::unit(crate::protocol_roles::ORIGIN,
+            &crate::protocol_roles::role(1, "scope"), "", &run);
+        with_graphs(&body, "R", |_, _, system, states| {
+            assert!(states.iter().any(|state| crate::protocol_roles::statuses(system, state)
+                .values().any(|status| status == "retired")), "scope must retire before finish");
+            let actors = states.iter().flat_map(|state| &state.steps)
+                .filter(|(step, _)| step.kind() == StepKind::Event)
+                .map(|(step, _)| step.actor().expect("the role's event has an actor"))
+                .collect::<Vec<_>>();
+            assert!(!actors.is_empty());
+            assert!(actors.iter().all(|actor| actor.role == "r" && actor.object.key == "c"));
+            assert!(states.iter().flat_map(|state| &state.steps)
+                .all(|(step, _)| step.kind() != StepKind::Retire), "scope retirement is part of the ending step");
+        });
+    }
+    let body = crate::protocol_roles::unit(
+        crate::protocol_roles::ORIGIN,
+        &crate::protocol_roles::role(1, "until(r.v >= 1)"),
+        "",
+        "sequence Main { attempt Work by r on M::Cell::inc contracts [IncPre, IncPost]
+         as (worked: Boolean) { true }; }",
+    );
+    with_graphs(&body, "R", |_, _, system, states| {
+        assert!(states
+            .iter()
+            .flat_map(|state| &state.steps)
+            .any(|(step, _)| step.kind() == StepKind::Retire));
+        for state in states {
+            if crate::protocol_roles::statuses(system, state)
+                .get("c")
+                .is_some_and(|status| status == "retired")
+            {
+                assert!(
+                    state
+                        .steps
+                        .iter()
+                        .all(|(step, _)| step.kind() != StepKind::Spawn),
+                    "the retired object cannot be spawned again"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-5")]
+fn on_each_instance_bounds_preserve_counts_and_one_obligation_identity() {
+    let body = crate::protocol_roles::unit(crate::protocol_roles::EACH, "", "",
+        "sequence Main { attempt Work by w on M::Cell::touch contracts [TouchPre]
+         as (worked: Boolean) { true }; }")
+        + "\ntemporal Safe using t0 over (k: M::Cell) clock \"model-steps\" on origin { always holds(k.v <= 3) }\n";
+    let mut identity = None;
+    let mut reached = Vec::new();
+    for maximum in [1, 2] {
+        let ws = Workspace::new(&format!("package-on-each-bound-{maximum}"));
+        let path = request(&ws, &body, "R", &["w"]);
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
+        document["request"]["items"] = json!([{"claim": "Safe", "temporal": {
+            "limits": {"max_live_instances": maximum}
+        }}]);
+        ws.write("analyze.json", document.to_string().as_bytes());
+        let item = assert_parity(&ws, &path, "inconclusive");
+        assert_eq!(
+            item["record"]["cause"]["type"], "instance-bound-reached",
+            "{item}"
+        );
+        assert_eq!(
+            item["record"]["cause"]["limit"], "max_live_instances",
+            "{item}"
+        );
+        assert_eq!(item["record"]["cause"]["value"], maximum, "{item}");
+        let mut obligation = item["request"].clone();
+        assert!(
+            !obligation["claim"].is_null(),
+            "the request names its obligation: {item}"
+        );
+        obligation["temporal"]
+            .as_object_mut()
+            .expect("temporal request")
+            .remove("limits");
+        if let Some(expected) = &identity {
+            assert_eq!(
+                &obligation, expected,
+                "a method bound is outside the obligation identity"
+            );
+        } else {
+            identity = Some(obligation);
+        }
+        let states = item["record"]["cause"]["states"]
+            .as_u64()
+            .expect("reached states");
+        assert!(states > 0);
+        reached.push(states);
+    }
+    assert_ne!(
+        reached[0], reached[1],
+        "different live bounds change the reachable state count"
+    );
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-5")]
+fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus() {
+    use filament_exact::Cancel;
+    use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
+    use fsl_replay::{
+        CounterexampleKind, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, UndefinedLocus,
+    };
+
+    let run = "sequence Main { repeat Retry by w visible () invariant { true }
+        variant { 1 } while { true } sequence Body {
+        attempt Work by r on M::Cell::touch contracts [TouchPre] as (worked: Boolean) { true };
+        } }";
+    let body = crate::protocol_roles::unit(
+        crate::protocol_roles::ORIGIN,
+        &crate::protocol_roles::role(1, "until(q(0) = 0)"),
+        "",
+        run,
+    );
+    let case = crate::protocol_system::Case::with_kernel_remainder(&body, &[0]);
+    let repeat = case
+        .checked
+        .graph()
+        .protocol("R")
+        .expect("R")
+        .controls
+        .controls
+        .iter()
+        .find(|control| control.name == "Retry")
+        .expect("Retry")
+        .node;
+    with_case_routes(&case, "R", |source, package| {
+        for item in [
+            ModelCheckItem::DeadlockFreedom,
+            ModelCheckItem::LoopInvariant { repeat },
+            ModelCheckItem::LoopTermination { repeat },
+        ] {
+            let mut expected = None;
+            for route in [source, package] {
+                let subject = fsl_eval::model_subject::ProtocolSubject {
+                    model: fsl_eval::model_subject::ModelSubject {
+                        simulation: route.model.simulation.clone(),
+                        proof_bounds: route.model.proof_bounds.clone(),
+                    },
+                    protocol: route.protocol.clone(),
+                    over: route.over.clone(),
+                    roles: route.roles.clone(),
+                    capacities: route.capacities.clone(),
+                    memory: route.memory.clone(),
+                };
+                let outcome = check_protocol(
+                    ProtocolCheckRequest {
+                        workers: 1,
+                        temporal_clock_selections: &[],
+                        subject,
+                        item,
+                        max_depth: None,
+                        max_store_buffer: None,
+                        max_messages: None,
+                        max_live_instances: Some(2),
+                        limits: ModelCheckLimits::default(),
+                        ignore_memory_constraints: false,
+                    },
+                    &Cancel::new(),
+                )
+                .expect("the protocol check runs");
+                let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
+                    panic!("an undefined lifetime predicate must refute: {outcome:?}");
+                };
+                let CounterexampleKind::UndefinedEvaluation(undefined) = &counterexample.kind
+                else {
+                    panic!("the cause retains undefined evaluation: {counterexample:?}");
+                };
+                assert!(
+                    matches!(&undefined.site.locus, UndefinedLocus::Protocol(node) if node == "r"),
+                    "the undefined lifetime names its role predicate: {undefined:?}"
+                );
+                if let Some(expected) = &expected {
+                    assert_eq!(&outcome, expected);
+                } else {
+                    expected = Some(outcome);
+                }
+            }
+        }
+    });
 }
 
 #[test]
@@ -151,6 +616,11 @@ fn symbolic_capacity_binding_survives_overwritten_source_and_deleted_handoff_sou
             json!({"Bound": capacity.to_string()});
         ws.write("analyze.json", document.to_string().as_bytes());
         let item = assert_parity(&ws, &path, expected);
+        assert_eq!(
+            item["request"]["temporal"]["subject"]["protocol"]["capacities"]["Bound"],
+            capacity.to_string(),
+            "the obligation retains the capacity binding: {item}"
+        );
         if capacity == 1 {
             assert_eq!(
                 item["counterexample"]["blocked"][0]["cause"]["type"],
@@ -161,6 +631,41 @@ fn symbolic_capacity_binding_survives_overwritten_source_and_deleted_handoff_sou
                 "P::Order"
             );
         }
+    }
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-6")]
+fn malformed_capacity_text_refuses_the_same_item_before_exploration() {
+    for value in ["01", "-1", "1.0", ""] {
+        let ws = Workspace::new("package-malformed-capacity");
+        let body = crate::fill::protocol(
+            "P",
+            "channel Order from w to w carries Boolean ordering unordered
+             delivery exactly-once-premise capacity symbolic(Bound) overflow block;",
+            "sequence Main { send First via Order as (first: Boolean) { first }; }",
+            "true",
+        );
+        let path = request(&ws, &body, "P", &["w"]);
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
+        document["request"]["subject"]["protocol"]["capacities"] = json!({"Bound": value});
+        ws.write("analyze.json", document.to_string().as_bytes());
+        let source = analyze(&path);
+        let package = package_without_sources(&ws, &path);
+        assert_eq!(package.exit, source.exit);
+        assert_eq!(package.document()["items"], source.document()["items"]);
+        let item = package.item(0);
+        assert_eq!(item["category"], "refusal", "{item}");
+        assert_eq!(
+            item["record"]["diagnostic"]["code"], "invalid_runtime_input",
+            "{item}"
+        );
+        assert_eq!(
+            item["record"]["diagnostic"]["cause"], "invalid-value",
+            "{item}"
+        );
+        assert!(item.get("exploration").is_none(), "{item}");
     }
 }
 
@@ -180,4 +685,105 @@ fn quorum_two_cancels_or_continues_the_outstanding_third_branch() {
         let path = request(&ws, &body, "P", &["w"]);
         assert_parity(&ws, &path, expected);
     }
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-7")]
+fn quorum_joins_at_the_second_distinct_completion_and_applies_its_outstanding_rule() {
+    use fsl_eval::simulation::protocol::{Disposition, ThreadPath};
+    for outstanding in ["cancel", "continue"] {
+        let run = format!(
+            "parallel Main {{ branch a {} branch b {} branch c {} }}
+            join quorum(2) [a, b, c] outstanding {outstanding};",
+            crate::fill::attempt("A", "touch", "TouchPre", "a", "true"),
+            crate::fill::attempt("B", "touch", "TouchPre", "b", "true"),
+            crate::fill::attempt("C", "touch", "TouchPre", "c", "true")
+        );
+        let body = crate::fill::contracts("false") + &crate::fill::protocol("P", "", &run, "true");
+        with_graphs(&body, "P", |_, _, system, states| {
+            let mut second_completion = false;
+            for state in states {
+                let threads = system.threads(&state.state).expect("threads");
+                let completed = threads
+                    .iter()
+                    .filter(|thread| {
+                        thread.path != ThreadPath::root(0)
+                            && thread.disposition == Disposition::Completed
+                    })
+                    .count();
+                if completed < 2 {
+                    assert!(state
+                        .steps
+                        .iter()
+                        .all(|(step, _)| step.kind() != StepKind::Join));
+                }
+                for (_, next) in state
+                    .steps
+                    .iter()
+                    .filter(|(step, _)| step.kind() == StepKind::Join)
+                {
+                    assert!(completed >= 2);
+                    if completed != 2 {
+                        continue;
+                    }
+                    second_completion = true;
+                    let threads = system
+                        .threads(&states[*next].state)
+                        .expect("joined threads");
+                    let cancelled = threads
+                        .iter()
+                        .filter(|thread| thread.disposition == Disposition::Cancelled)
+                        .count();
+                    let can_attempt = states[*next]
+                        .steps
+                        .iter()
+                        .any(|(step, _)| step.kind() == StepKind::Attempt);
+                    if outstanding == "cancel" {
+                        assert_eq!(cancelled, 1);
+                        assert!(!can_attempt, "a cancelled branch cannot take another step");
+                    } else {
+                        assert_eq!(cancelled, 0);
+                        assert!(
+                            can_attempt,
+                            "the outstanding branch still takes its attempt"
+                        );
+                    }
+                }
+            }
+            assert!(
+                second_completion,
+                "the join is reachable at exactly the second completion"
+            );
+        });
+    }
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-7", "FR-895-AC-36")]
+fn predicate_join_retains_its_typed_package_capability_boundary() {
+    let ws = Workspace::new("package-predicate-boundary");
+    let run = format!(
+        "parallel Main {{ branch a {} branch b {} }}
+        join predicate(enough) [a, b] outstanding cancel;",
+        crate::fill::attempt("A", "touch", "TouchPre", "a", "true"),
+        crate::fill::attempt("B", "touch", "TouchPre", "b", "true")
+    );
+    let body = crate::fill::contracts("false")
+        + "function enough using v(a: Boolean, b: Boolean): Boolean pure { a or b }\n"
+        + &crate::fill::protocol("P", "", &run, "true");
+    let path = request(&ws, &body, "P", &["w"]);
+    let source = analyze(&path);
+    assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
+    let package = package_without_sources(&ws, &path);
+    let item = package.item(0);
+    assert_eq!(item["category"], "unsupported", "{item}");
+    assert_eq!(
+        item["record"]["diagnostic"]["code"], "unsupported_construct",
+        "{item}"
+    );
+    assert_eq!(
+        item["record"]["diagnostic"]["cause"], "not-yet-implemented",
+        "{item}"
+    );
+    assert!(item.get("exploration").is_none(), "{item}");
 }

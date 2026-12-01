@@ -436,7 +436,7 @@ fn after(
 
 /// The status of each instance of role `r` in the key of `state`, by the
 /// cell's key.
-fn statuses(system: &System<'_>, state: &Reached) -> BTreeMap<String, String> {
+pub(crate) fn statuses(system: &System<'_>, state: &Reached) -> BTreeMap<String, String> {
     let (bytes, _) = SubjectSystem::state_key(system, &state.state).expect("a key");
     let key = json_of(&bytes);
     key["roles"]["entries"]
