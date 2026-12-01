@@ -622,7 +622,7 @@ fn observed_limits_refuse_whole_expansion_and_preserve_legacy_small_budget() {
 )]
 #[test]
 fn observed_source_and_admitted_package_share_native_recording() {
-    let body = "forall(n in M::all_nodes: n = self implies true)";
+    let body = "let q: Sequence<Integer>[1, 1] = sequence[0] in forall(n in q: n = 0 implies true)";
     let request = request_with_body(body, &[("a", None)]);
     let text = event_unit(body);
     let compiled = compose(
