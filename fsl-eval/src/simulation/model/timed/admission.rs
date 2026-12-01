@@ -395,8 +395,8 @@ pub enum RouteChoice {
 /// built for the deadline event, and a single window not opening at zero over
 /// free or given delays. A nested window (FR-196's window monitor, QSL-3324) is
 /// built over free or given delays. An `and`/`or` combination of bounded
-/// windows (QSL-3693) is built only over free delays. Neither is built under a
-/// workload scheduler unless the single window has only given delays. Free-delay elapsed
+/// windows (QSL-3693) is built only over free delays. A workload window is
+/// built only when it is a single window with given delays. Free-delay elapsed
 /// quantiles use the symbolic region quotient, including later activation and
 /// source time-locks. Workload and fairness capabilities remain distinct. A
 /// claim named and not built stays `incomplete`.
@@ -752,8 +752,8 @@ mod tests {
 
     /// One window not opening at zero, by hand from the table: closed, no row
     /// admits it, so the cause is `SingleWindow`, built over free delays with
-    /// no workload and given delays under either scheduler; strict, `STRICT_GRID_WALK`
-    /// reads `Region(Strict)`, built under either delay class.
+    /// no workload and given delays under either scheduler; strict,
+    /// `STRICT_GRID_WALK` reads `Region(Strict)` under either delay class.
     #[trace("FSpec-FR-421-AC-8", "FSpec-FR-421-AC-10", "FR-204-AC-47")]
     #[test]
     fn a_single_window_is_built_over_free_delays_and_strict_keeps_the_grid_walk() {

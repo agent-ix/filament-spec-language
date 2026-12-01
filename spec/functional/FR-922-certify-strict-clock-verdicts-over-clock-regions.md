@@ -114,7 +114,8 @@ unsound, and the checker rejects a certificate that states it.
   window not opening at zero is additionally built over given delays under a
   workload, with the same actual-position semantics (FR-204-AC-47). A given
   race advances once by its least drawn delay and orders minimum ties by the
-  scheduler or workload; delay passage is no predicate position. On the walk every bounded-window formula other
+  scheduler or workload; delay passage is no predicate position. On the walk
+  every bounded-window formula other
   than a plain deadline event is read by FR-196's window monitor: a delay of
   one grid tick advances each obligation clock and reads no predicate. The
   walk represents a window state's region only while its live clocks, model
