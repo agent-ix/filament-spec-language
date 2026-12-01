@@ -424,7 +424,8 @@ fn the_strict_reader_decodes_the_shared_contract_counterexample() {
         "violated": {"node": record["clause"],
             "occurrence": {"role": "claim", "ordinal": 0}},
         "bound": false,
-        "executions": [{"operation": record["clause"], "pre_state": state,
+        "executions": [{"operation": record["clause"], "context_object": null,
+            "pre_state": state,
             "arguments": [{"parameter": "p", "value": {"type": "boolean", "value": true}}],
             "result": null, "post_state": null}]
     });
@@ -437,6 +438,12 @@ fn the_strict_reader_decodes_the_shared_contract_counterexample() {
                 .expect("an execution")
                 .remove("post_state");
         }) as &dyn Fn(&mut Value),
+        &(|c: &mut Value| {
+            c["executions"][0]
+                .as_object_mut()
+                .expect("an execution")
+                .remove("context_object");
+        }),
         &|c: &mut Value| c["executions"][0]["x"] = json!(1),
         &|c: &mut Value| c["obligation"] = json!("other"),
         &|c: &mut Value| c["executions"][0]["arguments"][0]["parameter"] = json!(0),
