@@ -3954,6 +3954,29 @@ fn tc465_row16_duplicate_key_refuses_duplicate_object() {
     assert_tc465_refused(result, "duplicate_object", "duplicate-identity");
 }
 
+/// FR-106-AC-3: a repeated population key is a duplicate even when the two
+/// valid objects have different member type identities.
+#[trace("TC-465", "FR-106-AC-3")]
+#[test]
+fn duplicate_key_across_two_valid_member_types_refuses_duplicate_object() {
+    let document = tc465_document_with_tag_type_sharing_a_field_name();
+    let result = run_tc465_current(&document, |value| {
+        value["populations"][0]["objects"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "key": "root",
+                "type": "ix://example/config-version/Tag",
+                "fields": {"versionNumber": {"integer": "9"}},
+            }));
+    });
+    let record = assert_tc465_refused(result, "duplicate_object", "duplicate-identity");
+    assert_eq!(
+        record.fields.get("object").map(String::as_str),
+        Some("root")
+    );
+}
+
 /// FR-106-AC-70 (FR-513-AC-14, TC-1308 row 24): the occurrence identity of an
 /// admitted observation is its document reference, the authority and identity
 /// labels of FR-001 (FSpec FR-207's authority-qualified observation identity;
