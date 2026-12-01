@@ -1398,6 +1398,29 @@ original tie set and conditioned given vector through every subsequent tied
 step. Operation retains the physical pre-state and existing current-draw
 pending form. None of these accounting stages creates a predicate position.
 
+### General free-source idle transitions
+
+The General Every/free source graph SHALL distinguish starting an idle wait
+plan from taking a positive physical delay. At a quiescent source with no
+eligible Given race, use the following canonical transitions. `Ready` at tail
+entry annotates the same last actual position; it does not reread P or create
+an observation. The original instance and activation phase are unchanged.
+
+| Source | Action | Target and effect |
+| --- | --- | --- |
+| Ready/running | EnterIdleTail | Ready/idle-ready; same physical frame and held P, no COMMIT, no observation |
+| Ready/idle-ready | PostState | Free/idle-ready referring to that complete Ready key; add COMMIT0 once, no observation |
+| Free/running | EnterIdleTail | Free/idle-delayed; preserve the original Ready reference, held P and existing COMMIT |
+| Free in either idle mode | PostState | The legal immediate actual-region successor at the shared corner; retain the plan and set idle-delayed |
+| Free in either idle mode | IdleDelay | The legal unit-corner primitive; retain the plan, charge its elapsed unit and set idle-delayed |
+| Free/idle-delayed with COMMIT strictly positive | IdleObserve | Ready/idle-ready; remove COMMIT and read actual-position P at the advanced clocks |
+
+An initial COMMIT0 cannot authorize IdleObserve. An idle tail takes no authored
+operation. Running unit primitives use UnitDelay. EnterIdleTail and plan-start
+PostState have no elapsed reward; neither is a positive-delay alias. No such
+transition may interrupt an eligible or committed Given race. The held letter
+is charged during delay and changes only at the actual observation edge.
+
 The native claim-clock owner SHALL distinguish `COMMIT` from both deadline
 and elapsed roles. It encodes `["commit",B,integer,fractionClass]` using
 canonical decimal strings, cap `B+1`, and the last corner coordinate. `B` is
@@ -1439,6 +1462,7 @@ identity, without treating these fields as evidence of source-law validity.
 | FR-196-AC-27 | In the reset two-phase ratio fixture with an initially empty Timer sequence, an unreachable operation assigning a fresh Timer clock 4500 us contributes 9/2 ms to the static constants. The canonical LCD is 2 although all guards, invariants and direct resets use whole milliseconds; the exact upper ratio remains 3/4 with independently accepted evidence. | Test |
 | FR-196-AC-28 | All seven General controls round trip through the shared typed owner, preserving original activation, complete key references, Schedule identities and conditioned delay/tie order. Wrong arity, role, noncanonical delay, duplicate or unordered schedule, foreign clock identity shape and invalid joint fraction/corner order reject; existing ordinary and reset-position key bytes are unchanged. | Test |
 | FR-196-AC-29 | The General planner first rejects an empty strict whole-law DBM cell, then takes closure using the existing matrix owner and retains the original immutable Fire label. The impossible simultaneous guard from 0<x<y<1 never becomes feasible by relaxing first. A free proposal strictly below Given1 may close at 1 while retaining the original free-only tie law. Cell reconstruction charges the caller's existing work/storage/scalar budget and cancellation before allocation or numerical admission. | Test |
+| FR-196-AC-30 | On a quiescent Every/free source, every running Free row retains its original idle continuation without resetting COMMIT or rereading P. Tail entry and plan start are zero-time non-observations; an initial COMMIT0 cannot observe, while a legal positive wait permits IdleObserve and samples advanced clock-P. A clock-reading no-op preserves physical clocks/data but can replace the held letter. Unit and region accounting edges preserve the held letter and are never observations. Producer and checker reconstruct the same canonical idle-stage relation independently. | Test |
 
 ## Dependencies
 
