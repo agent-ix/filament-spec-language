@@ -367,15 +367,16 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
     }
 }
 
-fn thread_unit(body: &str) -> String {
+fn thread_case(body: &str) -> Case {
     let run = format!(
         "parallel Both {{ branch t sequence T {{ {body} }} \
-         branch s sequence S {{ {} {} {} }} }} join all [t, s];",
-        store("BackingSx", "X"),
-        store("BackingSy", "Y"),
-        store("BackingSz", "Z"),
+         branch s sequence S {{ {} {} }} }} join all [t, s];",
+        attempt("BackingSx", "w", "Cell::set", "relaxed", "StoreOne"),
+        attempt("BackingSy", "w", "Cell::setw", "relaxed", "FlagOne"),
     );
-    contracts() + &protocol("SB", &run) + NO_BOTH_ZERO
+    let mut case = Case::new(&(contracts() + &protocol("SB", &run) + NO_BOTH_ZERO));
+    case.documents = crate::litmus::Documents::with_cells(&["x"]);
+    case
 }
 
 fn assert_source_and_package_shapes(
@@ -406,12 +407,13 @@ fn assert_source_and_package_shapes(
     .expect("source warning pre-check");
     let accesses = case.accesses(&selected);
     let transition = |node: &str| {
-        accesses
+        let attempt = accesses
             .attempt(&format!("Both/t/T/{node}"))
-            .expect("named branch attempt")
-            .instances[0]
-            .transition
-            .clone()
+            .expect("named branch attempt");
+        let [instance] = attempt.instances.as_slice() else {
+            panic!("one receiver and argument vector for {node}");
+        };
+        instance.transition.clone()
     };
     let expected = expected
         .iter()
@@ -488,26 +490,25 @@ fn assert_source_and_package_shapes(
 }
 
 /// Nested branch threads start their own pending-load paths, while the
-/// parent preserves its own pending load until its later store.
+/// parent preserves its own pending load until its later store. The one
+/// cell's distinct v/w fields need no receiver-selecting preconditions.
 #[trace("FR-226-AC-5", "FSpec-FR-439-AC-13")]
 #[test]
 fn load_buffering_keeps_parent_and_sibling_thread_paths_separate() {
+    let lx = |node| attempt(node, "c", "Core::read1", "relaxed", "Read1");
+    let sy = |node| attempt(node, "w", "Cell::setw", "relaxed", "FlagOne");
     let nested = format!(
         "parallel Inner {{ branch a {} branch b {} }} join all [a, b];",
-        store("ChildSy", "Y"),
-        load("ChildLx", "X", "relaxed"),
+        sy("ChildSy"),
+        lx("ChildLx"),
     );
-    let body = format!(
-        "{} {nested} {}",
-        load("Lx", "X", "relaxed"),
-        store("Sy", "Y")
-    );
-    let case = Case::with_three_cells(&thread_unit(&body));
+    let body = format!("{} {nested} {}", lx("Lx"), sy("Sy"));
+    let case = thread_case(&body);
     assert_source_and_package_shapes(&case, Ra, &[("Lx", "Sy")]);
-    let parent_without_later_store = format!("{} {nested}", load("Lx", "X", "relaxed"));
-    let case = Case::with_three_cells(&thread_unit(&parent_without_later_store));
+    let parent_without_later_store = format!("{} {nested}", lx("Lx"));
+    let case = thread_case(&parent_without_later_store);
     assert_source_and_package_shapes(&case, Ra, &[]);
-    let case = Case::with_three_cells(&thread_unit(&nested));
+    let case = thread_case(&nested);
     assert_source_and_package_shapes(&case, Ra, &[]);
 }
 
