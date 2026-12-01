@@ -1228,14 +1228,14 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq>(
             .refinement
             .abstract_timed_model(&refined.abstract_system.input())
             .map(|model| {
-            TimedSystem::in_package(
-                refined.abstract_system,
-                model.model(),
-                model.model_node().package(),
-            )
-            .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))
-        })
-        .transpose()?,
+                TimedSystem::in_package(
+                    refined.abstract_system,
+                    model.model(),
+                    model.model_node().package(),
+                )
+                .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))
+            })
+            .transpose()?,
         None => None,
     };
     let mut live = None;
