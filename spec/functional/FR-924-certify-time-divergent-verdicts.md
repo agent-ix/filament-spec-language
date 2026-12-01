@@ -133,6 +133,7 @@ lock value by the numerical optimizer.
 | FR-924-AC-7 | On the checked R/B/D/R expansion, q=(0,-2*tau/3,-tau/3) gives drift at least tau/3 on every internal edge, with elapsed charged only to R/B. An added zero-duration subdivision self-edge or pending loop fails this construction rather than falsely passing progress. | Test |
 | FR-924-AC-8 | Terminal idle observations are not counted as positive-time operation stages; lock payoffs remain 0. Adding a schedulable zero-time operation prevents the R premise and cannot be hidden as a delay subdivision. | Test |
 | FR-924-AC-9 | FR-199-AC-9's zero-self choices are not selected as sharp elapsed policies, and FR-199-AC-10's zero MEC is routed through its stochastic exit without a stay value. The corresponding closed zero graph retains no-progress nonadmission until independently classified by the source. | Test |
+| FR-924-AC-10 | A General recurrent candidate requires positive elapsed and infinitely recurring actual-operation/qualified-idle observations, in addition to the authored weak/strong fairness obligations. Its transported optimal core may be unfair; an independently established positive full-component cover yields fair finite epsilon controllers approaching its gain, each with a positive elapsed rate established before choosing geometric perturbations. Infinite accounting waits, redraws or zero-only policies cannot stand in for source observations or physical locks. The fair density-zero excursion of FR-204-AC-51 retains envelope1. | Test |
 
 ## Dependencies
 

@@ -634,6 +634,27 @@ truth remain; an omitted age cannot affect their law or a retained age.
 |----|----------|--------------|
 | FR-204-AC-47 | A single window opening after zero over given discrete delays is decided on the region route under every scheduler and under a workload, with an independently accepted certificate. A sole step at 3 ms leaves no position in [1 ms, 2 ms]: eventually and until there have value 0 and always has value 1. A workload completes its committed ordered race even when expiry during the drawn delay has already settled the residual; its decided terminal key retains the actual final post-state, and the draw itself creates no predicate position. An until whose left operand becomes false at a 1 ms operation before its right operand becomes true at a subsequent operation at the same time has value 0. Altering a certified value to its opposite is rejected. | Test |
 
+### General initial-envelope construction
+
+Outside the two reset reductions, EN-5 SHALL reconstruct FSpec FR-725's
+`region-corner-envelope/v1` source product and certify the original initial
+lower expected liminf or upper expected limsup through `corner-limit/v1`.
+Rows describe the exact finite abstract product; they SHALL NOT assert a
+constant concrete continuation value throughout an actual region. The source
+construction retains every actual operation, complete current draw and causal
+post choice, all live authenticated clock slots, original activation and
+fairness, and the held actual-position predicate. Its closure follows only
+nonempty strict source-law cells with original min/tie labels; endpoint ties
+never replace the original race law. The full static LCD and backward carry
+caps precede this construction. Accounting transitions introduce no source
+position. FR-924 supplies independent elapsed and actual-observation progress.
+
+| ID | Criteria | Verification |
+|----|----------|--------------|
+| FR-204-AC-49 | From initial x=y=0, a setup after delta in (0,1) resets x alone and enters the alternating cycle down at y=1 resetting y, then up at x=1 resetting x. True residence is 1-delta and false residence delta, so concrete continuation values vary inside one ordinary region while the original initial lower/upper envelopes are exactly 0 and 1. Honest General certificates are independently accepted; forged bounds or missing reachable rows reject. | Test |
+| FR-204-AC-50 | A cycle spends exactly 1 ms true before constructing a Timer at 4500 us, then exactly 1/2 ms false until its clock equals 5 ms and the sequence is cleared. Its exact lower and upper delay fractions are 2/3 on LCD2. Both source operations actually execute; the empty collection and fractional fresh reset cannot be treated as the static unreachable-constructor reduction. Altered scale or fresh source constant cannot retain acceptance. | Test |
+| FR-204-AC-51 | At phase0, each 1 ms action a stays true and each b enters a 1 ms false excursion c before returning; strong fairness requires b. The upper fair initial envelope is 1, approached by finite positive-progress fair covers, without requiring a finite fair controller to attain 1. Its General certificate is accepted, and altered fairness or numerical rows reject. | Test |
+
 ## Worked example: given delays racing under weights
 
 `Trio` (`time dense unit ms`) has `phase` (`Idle` or `Done`) and the flags
