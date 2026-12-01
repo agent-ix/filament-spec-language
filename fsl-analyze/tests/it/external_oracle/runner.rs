@@ -262,6 +262,9 @@ fn exact_storm_value(value: &str) -> Option<&str> {
     if is_exact_value(value) {
         return Some(value);
     }
+    if value == "inf. Exact solution." {
+        return Some("Infinity");
+    }
     let (exact, annotation) = value.split_once(" (approx. ")?;
     let approximate = annotation.strip_suffix("). Exact solution.")?;
     if !is_exact_value(exact) || !approximate.parse::<f64>().is_ok_and(f64::is_finite) {
@@ -294,6 +297,21 @@ fn storm_summary_requires_one_exact_value_and_both_counts() {
             .value,
         "Infinity"
     );
+    assert_eq!(
+        parse_storm_output(
+            b"States: 3\nTransitions: 3\nResult (for initial states): inf. Exact solution.\n"
+        )
+        .expect("Storm's exact infinity marker is recognized")
+        .value,
+        "Infinity"
+    );
+    for invalid in [
+        b"States: 3\nTransitions: 3\nResult (for initial states): inf\n".as_slice(),
+        b"States: 3\nTransitions: 3\nResult (for initial states): inf. Approximate solution.\n",
+        b"States: 3\nTransitions: 3\nResult (for initial states): inf (approx. Infinity). Exact solution.\n",
+    ] {
+        assert!(parse_storm_output(invalid).is_err());
+    }
 }
 
 #[trace("FR-1051-AC-31")]
