@@ -13,6 +13,7 @@ use fsl_semantics::check::{
     AbstractSide, AbstractStepClass, CheckedRefinement, CheckedRow, FieldRow, HistoryRow,
     ObjectRow, PopulationRow, StepClass, StepRow, StepTarget,
 };
+use ix_trace_rs::implements;
 
 pub(crate) mod sealed {
     pub trait Sealed {}
@@ -234,6 +235,28 @@ pub trait RefinementRead: sealed::Sealed {
     fn concrete_model(&self) -> &str;
     /// Canonical concrete and abstract model identities, when the rows name them.
     fn subject_models(&self) -> Option<(&str, &str)>;
+    /// The abstract side's timed model, selected by its alias and package
+    /// identity on the source route, or by unique package identity on the
+    /// package route.
+    #[implements("FR-480-AC-22")]
+    fn abstract_timed_model<'a>(
+        &self,
+        input: &ModelCheckInput<'a>,
+    ) -> Option<&'a fsl_semantics::check::TimedModel> {
+        let (_, package) = self.subject_models()?;
+        refinement_timed_model(input, self.abstract_model(), package)
+    }
+    /// The concrete side's timed model, selected by its alias and package
+    /// identity on the source route, or by unique package identity on the
+    /// package route.
+    #[implements("FR-480-AC-22")]
+    fn concrete_timed_model<'a>(
+        &self,
+        input: &ModelCheckInput<'a>,
+    ) -> Option<&'a fsl_semantics::check::TimedModel> {
+        let (package, _) = self.subject_models()?;
+        refinement_timed_model(input, self.concrete_model(), package)
+    }
     /// The original abstract subject kind.
     fn abstract_side(&self) -> &AbstractSide;
     /// The original selected concrete protocol, if any.
@@ -318,4 +341,26 @@ impl RefinementRead for CheckedRefinement {
     fn abstract_operation_fairness(&self) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
         Box::new(self.abstract_operation_fairness())
     }
+}
+
+/// Resolve a timed model when a refinement retains an alias, or when the
+/// package route's identity selects exactly one root.
+#[implements("FR-480-AC-22")]
+fn refinement_timed_model<'a>(
+    input: &ModelCheckInput<'a>,
+    alias: &str,
+    package: &str,
+) -> Option<&'a fsl_semantics::check::TimedModel> {
+    if let Some(model) = input.timed_model_in(alias, package) {
+        return Some(model);
+    }
+    if alias != package {
+        return None;
+    }
+    let mut models = input
+        .timed_models
+        .iter()
+        .filter(|model| model.model_node().package() == package);
+    let model = models.next()?;
+    models.next().is_none().then_some(model)
 }
