@@ -1482,9 +1482,10 @@ impl FslCheckedGraph {
             .into_iter()
             .map(filament_exact::PathSegment::Node)
             .collect();
-        // No declaration exists for a relation, so FR-322's derived path
-        // `[node_tag, semantic_form, ...operands]` over the target nodes
-        // keys it (FSpec FR-451).
+        // The package's abstraction-decls merge into this one node with
+        // `declaration: None`, so FR-322 keys it by the derived path
+        // `[node_tag, semantic_form, ...operands]` over the target nodes.
+        // The FSpec FR-451 wording is tracked in QSL-3960.
         let key = super::derived_node_key(
             self.package_name(),
             NodeTag::Correspondence,

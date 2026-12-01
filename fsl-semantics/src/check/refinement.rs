@@ -936,6 +936,7 @@ impl CheckedRefinement {
     /// and the derived path `["relation", "refinement", name]` over the
     /// refinement's authored name. A declaration has one node, so its
     /// ordinal is zero.
+    #[implements("FSpec-FR-322-AC-200")]
     fn v2_identity(
         &self,
         concrete_subject: &NodeKey,
