@@ -151,11 +151,28 @@ fn analyze_source_wire(
     extra: serde_json::Value,
     cancel: &filament_exact::Cancel,
 ) -> Result<(serde_json::Value, u8), serde_json::Value> {
+    analyze_source_wire_with_model(
+        source,
+        include_bytes!("../../cases/counter-step-package.json"),
+        items,
+        extra,
+        cancel,
+    )
+}
+
+/// [`analyze_source_wire`] with a caller-supplied semantic model package.
+fn analyze_source_wire_with_model(
+    source: &str,
+    model: &[u8],
+    items: serde_json::Value,
+    extra: serde_json::Value,
+    cancel: &filament_exact::Cancel,
+) -> Result<(serde_json::Value, u8), serde_json::Value> {
     let dir = tempfile::tempdir().expect("a scratch directory");
     std::fs::write(dir.path().join("unit.native"), source).expect("the unit");
     std::fs::write(
         dir.path().join("package.json"),
-        include_bytes!("../../cases/counter-step-package.json"),
+        model,
     )
     .expect("the package");
     std::fs::write(
@@ -183,11 +200,45 @@ fn analyze_source_wire(
     .expect("the request");
     match fsl_command::command::analyze(&path, &OneCandidate, cancel) {
         Ok(result) => Ok((result.value.as_value().clone(), result.exit_code)),
-        Err(error) => Err(serde_json::to_value(error.outcome_document(
-            fsl_replay::Operation::Analyze,
-        ))
+        Err(error) => Err(serde_json::to_value(
+            error.outcome_document(fsl_replay::Operation::Analyze),
+        )
         .expect("a typed analyze refusal is JSON")),
     }
+}
+
+/// The Counter fixture with the bounded `setTo(n)` operation used to make
+/// strong fairness observably different from weak fairness.
+fn counter_with_set_to() -> Vec<u8> {
+    let mut model: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../cases/counter-step-package.json"
+    ))
+    .expect("the Counter package is JSON");
+    let counter = model["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == "ix://test/counter-step/Counter")
+        .expect("the Counter type");
+    let mut operation = counter["operations"][0].clone();
+    operation["identity"] = serde_json::json!("ix://test/counter-step/Counter/setTo");
+    operation["name"] = serde_json::json!("setTo");
+    operation["params"] = serde_json::json!([{
+        "identity": "ix://test/counter-step/Counter/setTo/n",
+        "name": "n",
+        "typeRef": "ix://test/counter-step/Level",
+        "presence": "required",
+        "nullable": false,
+        "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"source": {"sourceIdentity": "ix://test/counter-step/spec",
+            "path": "spec.fspec", "startLine": 1, "startColumn": 1}}
+    }]);
+    counter["operations"]
+        .as_array_mut()
+        .expect("operations")
+        .push(operation);
+    serde_json::to_vec(&model).expect("the extended Counter package is JSON")
 }
 
 /// FR-628-AC-1 (TC-1391): source compilation reaches the state-graph engine;
@@ -228,6 +279,122 @@ fn state_graph_cell() {
         &filament_exact::Cancel::new(),
     )
     .expect_err("an ill-typed source is refused before the engine runs");
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(refusal["diagnostics"][0]["code"], "ill_typed", "{refusal}");
+}
+
+/// FR-631-AC-1 (TC-1391): the source hyper route proves equality over every
+/// pair of traces and refutes an always-zero property with both trace
+/// witnesses. The Counter transitions make the compared values diverge.
+#[trace("TC-1391", "FR-631-AC-1")]
+#[test]
+fn hyper_cell() {
+    let source = format!(
+        "{}\nprofile inf = \"filament.temporal.infinite-trace/v1\";\n\
+         hyper Equal using inf over behaviours (c: M::Counter) \
+         forall trace a of M forall trace b of M {{ \
+             always holds(c.value @ a = c.value @ b) }}\n\
+         hyper AlwaysZero using inf over behaviours (c: M::Counter) \
+         forall trace a of M forall trace b of M {{ \
+             always holds(c.value @ a = 0 and c.value @ b = 0) }}\n",
+        std::str::from_utf8(include_bytes!("../../cases/counter-step.native")).expect("UTF-8")
+    )
+    .replace(
+        "profile v = \"filament.value.complete/v1\";",
+        "profile v = \"filament.model.complete/v1\";",
+    );
+    let (document, exit) = analyze_source_wire(
+        &source,
+        serde_json::json!([{"claim": "Equal"}, {"claim": "AlwaysZero"}]),
+        serde_json::json!({}),
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap_or_else(|refusal| panic!("source hyper items are admitted: {refusal}"));
+    let items = document["items"].as_array().expect("two items");
+    assert_eq!(items.len(), 2, "{document}");
+    assert_eq!(items[0]["record"]["result"], "proved", "{document}");
+    assert_eq!(items[1]["record"]["result"], "refuted", "{document}");
+    assert_eq!(
+        items[1]["counterexample"]["traces"]
+            .as_array()
+            .map(Vec::len),
+        Some(2),
+        "{document}"
+    );
+    assert_eq!(items[1]["replay"]["reproduced"], true, "{document}");
+    assert_eq!(exit, 10);
+
+    let ill_typed = source.replace("c.value @ a = c.value @ b", "c.missing @ a = c.value @ b");
+    let refusal = analyze_source_wire(
+        &ill_typed,
+        serde_json::json!([{"claim": "Equal"}]),
+        serde_json::json!({}),
+        &filament_exact::Cancel::new(),
+    )
+    .expect_err("an ill-typed hyper source is refused before the engine runs");
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(refusal["diagnostics"][0]["code"], "ill_typed", "{refusal}");
+}
+
+/// FR-627-AC-2, AC-3 (TC-1391): source analysis refutes the liveness claim
+/// without fairness and under weak fairness, while strong fairness proves
+/// the same claim. The counterexample is a replayed lasso.
+#[trace("TC-1391", "FR-627-AC-2")]
+#[trace("TC-1391", "FR-627-AC-3")]
+#[test]
+fn strong_fairness_cell() {
+    let source = format!(
+        "{}\n\
+         pre Free using v on M::Counter::setTo {{ self.value = 0 and n >= 1 and n <= 2 }}\n\
+         post Takes using v on M::Counter::setTo {{ self.value = n }}\n\
+         pre Held using v on M::Counter::inc {{ self.value != 0 }}\n\
+         post Frees using v on M::Counter::inc {{ self.value = 0 }}\n\
+         temporal NoFair using t0 over (c: M::Counter) clock \"model-steps\" \
+         on origin {{ always eventually holds(c.value = 1) }}\n\
+         temporal WeakEach using t0 over (c: M::Counter) clock \"model-steps\" \
+         on origin {{ fair weak each M::Counter::setTo; \
+         always eventually holds(c.value = 1) }}\n\
+         temporal StrongEach using t0 over (c: M::Counter) clock \"model-steps\" \
+         on origin {{ fair strong each M::Counter::setTo; \
+         always eventually holds(c.value = 1) }}\n",
+        std::str::from_utf8(include_bytes!("../../cases/counter-step.native")).expect("UTF-8")
+    )
+    .replace(
+        "profile v = \"filament.value.complete/v1\";",
+        "profile v = \"filament.model.complete/v1\";",
+    );
+    let (document, exit) = analyze_source_wire_with_model(
+        &source,
+        &counter_with_set_to(),
+        serde_json::json!([
+            {"claim": "NoFair"},
+            {"claim": "WeakEach"},
+            {"claim": "StrongEach"}
+        ]),
+        serde_json::json!({}),
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap_or_else(|refusal| panic!("source fairness items are admitted: {refusal}"));
+    let items = document["items"].as_array().expect("three items");
+    assert_eq!(items.len(), 3, "{document}");
+    for refuted in [&items[0], &items[1]] {
+        assert_eq!(refuted["record"]["result"], "refuted", "{document}");
+        assert_eq!(refuted["counterexample"]["kind"], "lasso", "{document}");
+        assert_eq!(refuted["replay"]["reproduced"], true, "{document}");
+    }
+    assert_eq!(items[2]["record"]["result"], "proved", "{document}");
+    assert_eq!(items[2]["record"]["certification"], "certified", "{document}");
+    assert_eq!(exit, 10);
+
+    let ill_typed = source.replace("c.value = 1", "c.value = true");
+    let refusal = analyze_source_wire_with_model(
+        &ill_typed,
+        &counter_with_set_to(),
+        serde_json::json!([{"claim": "StrongEach"}]),
+        serde_json::json!({}),
+        &filament_exact::Cancel::new(),
+    )
+    .expect_err("an ill-typed fairness source is refused before the engine runs");
     assert_eq!(refusal["category"], "refusal", "{refusal}");
     assert_eq!(refusal["diagnostics"][0]["code"], "ill_typed", "{refusal}");
 }
