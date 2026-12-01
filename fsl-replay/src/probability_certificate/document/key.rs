@@ -222,6 +222,27 @@ pub(crate) fn same_model_state_key(
     result
 }
 
+pub(crate) fn same_product_key(
+    left: &ProbabilityProductKey,
+    right: &ProbabilityProductKey,
+    limits: ProbabilityDocumentIoLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
+    let admission = RefCell::new(writer::Admission::with_used(
+        limits.storage_bytes,
+        cancel,
+        *storage,
+    ));
+    let result = (|| {
+        read(left.as_bytes(), limits.bytes, &admission)?;
+        read(right.as_bytes(), limits.bytes, &admission)?;
+        Ok(left.as_bytes() == right.as_bytes())
+    })();
+    *storage = admission.borrow().used();
+    result
+}
+
 fn model_member(key: NodeRef<'_>) -> Result<NodeRef<'_>, ProbabilityDocumentError> {
     let Node::Array(parts) = key.node() else {
         return Err(ProbabilityDocumentError::Malformed);

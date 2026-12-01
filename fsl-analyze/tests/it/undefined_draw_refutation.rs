@@ -90,4 +90,37 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
         1,
         "the post-state taken by the scheduler deletes the referenced coin"
     );
+
+    let mut forged_evidence = evidence.clone();
+    let [forged_path] = forged_evidence.paths.as_mut_slice() else {
+        panic!("forged undefined evidence retains one path")
+    };
+    let [forged_step] = forged_path.steps.as_mut_slice() else {
+        panic!("forged undefined evidence retains one step")
+    };
+    let mut forged_key: serde_json::Value =
+        serde_json::from_slice(forged_step.post_key.as_bytes()).expect("post key is JSON");
+    let fields = forged_key.as_array_mut().expect("product key is an array");
+    let binding = fields[1]
+        .as_object_mut()
+        .expect("the checked claim has a model binding");
+    let identity = binding
+        .get_mut("identity")
+        .expect("reference key carries its object identity");
+    *identity = json!("forged-object");
+    let forged_key = fsl_replay::ProbabilityProductKey::from_canonical_bytes(
+        serde_json::to_vec(&forged_key).expect("forged product key remains canonical JSON"),
+    );
+    forged_step.post_key = forged_key.clone();
+    forged_step.resolved = Some(forged_key);
+
+    assert!(matches!(
+        world.checker().replay_witness(
+            &forged_evidence.item,
+            &forged_evidence,
+            &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            &Cancel::new(),
+        ),
+        Err(fsl_replay::ProbabilityWitnessError::Refused)
+    ));
 }

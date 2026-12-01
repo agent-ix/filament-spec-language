@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Semantic step replay shared by finite path sets and undefined paths.
 use super::*;
+use ix_trace_rs::implements;
 
 pub(super) fn same_model_state(
     left: &ProbabilityProductKey,
@@ -10,6 +11,21 @@ pub(super) fn same_model_state(
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityWitnessError> {
     left.same_model_state_with_limits(right, limits.document, cancel, storage)
+        .map_err(bounded::document_error)
+}
+
+/// Full byte equality is a schema check here because `right` is a canonical
+/// product key generated from the replayed model state. Account for both
+/// retained encodings before comparing the untrusted selected key.
+#[implements("FR-202-AC-5")]
+pub(super) fn same_product_key(
+    left: &ProbabilityProductKey,
+    right: &ProbabilityProductKey,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityWitnessError> {
+    left.same_product_key_with_limits(right, limits.document, cancel, storage)
         .map_err(bounded::document_error)
 }
 

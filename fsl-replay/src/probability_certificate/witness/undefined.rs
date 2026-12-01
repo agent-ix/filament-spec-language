@@ -446,11 +446,52 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             cancel,
             step::ActionRefusal::UnsupportedDraw,
             |post, _, _, storage| {
-                let candidate = key_of(system, reference, post, limits, cancel)?;
-                Ok(
+                let candidate = if let Some(monitor) = monitor.as_ref() {
+                    let monitor_key = if swept {
+                        let Some(control) = control else {
+                            return Err(ProbabilityWitnessError::Refused);
+                        };
+                        let accepted = match monitor
+                            .state(control)
+                            .map_err(bounded::monitor_error)?
+                        {
+                            Verdict::Accept => true,
+                            Verdict::Reject => false,
+                            Verdict::Open { .. } => {
+                                return Err(ProbabilityWitnessError::Refused);
+                            }
+                        };
+                        monitor
+                            .decision_key(accepted)
+                            .map_err(bounded::monitor_error)?
+                    } else if let Some(control) = control {
+                        monitor.key(control).map_err(bounded::monitor_error)?
+                    } else {
+                        monitor.unread_key().map_err(bounded::monitor_error)?
+                    };
+                    let (raw, _) = system
+                        .state_key(
+                            post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+                    ProbabilityProductKey::for_formula_state(
+                        reference,
+                        &raw,
+                        &monitor_key,
+                        limits.document,
+                        cancel,
+                    )
+                    .map_err(bounded::document_error)?
+                } else {
+                    key_of(system, reference, post, limits, cancel)?
+                };
+                let matches = if step.resolved.is_some() {
+                    step::same_product_key(selected, &candidate, limits, cancel, storage)?
+                } else {
                     step::same_model_state(selected, &candidate, limits, storage, cancel)?
-                        .then_some(()),
-                )
+                };
+                Ok(matches.then_some(()))
             },
         )?;
         mass = bounded::arithmetic(
