@@ -164,15 +164,17 @@ impl Lowering<'_> {
             .zip(&checked.resolved_anchors)
         {
             match anchor.site {
-                AnchorSite::ReceiveOf | AnchorSite::EffectOf | AnchorSite::AwaitAfter => {
+                AnchorSite::ReceiveOf
+                | AnchorSite::EffectOf
+                | AnchorSite::AwaitAfter
+                | AnchorSite::EventFor => {
                     controls
                         .anchored
                         .insert(ProtocolNodeId(anchor.owner), *target);
                 }
                 // These anchors name a `compensate` template's own members,
                 // which the protocol clause carries.
-                AnchorSite::EventFor | AnchorSite::CompensateFor | AnchorSite::CompensateCommit => {
-                }
+                AnchorSite::CompensateFor | AnchorSite::CompensateCommit => {}
             }
         }
 
@@ -470,11 +472,18 @@ impl Lowering<'_> {
             }
             ProtocolNodeKind::Event => {
                 let constraint = self.control_body(controls, node, entry, true, location)?;
+                let compensation = match controls.template_of(node) {
+                    Some(index) => BindingValue::Group(GroupTerm::references([compensations
+                        .get(&index)
+                        .cloned()
+                        .ok_or_else(unchecked)?])),
+                    None => empty_group(),
+                };
                 (
                     "event",
                     vec![
                         role(declaration.role.as_ref().map(|role| role.name.as_str()))?,
-                        MemberTerm::binding("compensation", empty_group()),
+                        MemberTerm::binding("compensation", compensation),
                         binder()?,
                         related,
                         MemberTerm::bound("constraint", constraint),
@@ -1151,7 +1160,7 @@ impl AwaitParts {
 }
 
 impl Controls<'_, '_> {
-    /// The index of the compensation template the `await` `node` is anchored
+    /// The index of the compensation template the event or `await` `node` is anchored
     /// at, if its anchor is a template rather than a control.
     fn template_of(&self, node: ProtocolNodeId) -> Option<usize> {
         let target = self.anchored.get(&node)?;

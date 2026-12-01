@@ -64,6 +64,15 @@ fn fixture_with_recovery_predicate(bound: u64, recovery_predicate: Option<&str>)
 }
 
 fn fixture_for_template(bound: u64, recovery_predicate: Option<&str>, template: &str) -> Fixture {
+    fixture_for_template_with_event(bound, recovery_predicate, template, false)
+}
+
+fn fixture_for_template_with_event(
+    bound: u64,
+    recovery_predicate: Option<&str>,
+    template: &str,
+    targeted_event: bool,
+) -> Fixture {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let recovery_view = recovery_predicate.is_some();
     let mut domain = tc1070::document();
@@ -241,6 +250,11 @@ fn fixture_for_template(bound: u64, recovery_predicate: Option<&str>, template: 
         "Partial" => source.replace_range(refund..partial, ""),
         _ => panic!("unknown fixture template {template}"),
     }
+    if targeted_event {
+        source = source.replace("    commit Committed by Service", &format!(
+            "    event Targeted by Service for {template} as (signal: Boolean) {{ true }};\n    commit Committed by Service"
+        ));
+    }
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("qsl-1757", "unit.native"),
@@ -369,7 +383,7 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 
-    let fixture = fixture(2);
+    let fixture = fixture_for_template_with_event(2, None, "Refund", true);
     let source = system(&fixture);
     let emission = fsl_package::emit_checked(&fixture.package, EmitLimits::fixture())
         .expect("the checked protocol emits");
@@ -421,6 +435,9 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
         ProtocolSystem::new_package(model, &native, Sc).expect("package protocol subject");
     let expected = complete_fixture_graph(&source);
     let actual = complete_fixture_graph(&package);
+    assert!(actual.states.iter().flat_map(|state| &state.steps)
+        .any(|(step, _)| step.kind() == StepKind::Event && step.node() == Some("Main/Targeted")),
+        "the ordinary non-observe event-for executes against its retained template target");
     assert_eq!(
         maximum_attempts(&actual, "Refunds::Refund"),
         2,

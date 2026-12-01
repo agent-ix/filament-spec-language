@@ -494,6 +494,37 @@ fn package_protocol_forms_invalid_quorum_counts_are_not_admitted() {
     );
 }
 
+/// Legacy declaration-metadata absence keeps the established physical ids;
+/// it does not make an otherwise admitted control form unavailable.
+#[trace("FR-1048-AC-2", "FR-1048-AC-4", "TC-3215")]
+#[test]
+fn package_protocol_forms_missing_declaration_regions_keep_legacy_physical_ids() {
+    let lowered = emitted(&flow("sequence Main { parallel Par { branch z sequence Z {} branch a sequence A {} } join all [z,a]; choice Decide by Buyer visible () { case z when { false } sequence Zed {} case a when { true } sequence Ay {} } }"));
+    let mut wire = lowered.wire;
+    wire["source_map"] = json!([]);
+    let Read::Verified { admitted, .. } = read_protocol(&wire) else {
+        panic!("the legacy package without optional source regions remains admitted");
+    };
+    let id = serde_json::from_value(clause(&wire)["node_id"].clone()).expect("the clause identity");
+    let form = crate::protocol_view::protocol_execution_view(&admitted, &id)
+        .expect("the physical execution view remains available");
+    assert_eq!(
+        form.controls
+            .iter()
+            .map(|control| control.id.0)
+            .collect::<Vec<_>>(),
+        (0..form.controls.len()).collect::<Vec<_>>()
+    );
+    assert!(form
+        .controls
+        .iter()
+        .any(|control| control.operation == crate::protocol_view::ControlOperation::Choice));
+    assert!(form
+        .controls
+        .iter()
+        .any(|control| control.operation == crate::protocol_view::ControlOperation::Parallel));
+}
+
 /// Observe boundaries preserve the source eligibility rules, including the
 /// eligible ordinary event and fence cases.
 #[trace("FR-1048-AC-2", "TC-3215", "FSpec-FR-822-AC-2", "FSpec-FR-822-AC-4")]

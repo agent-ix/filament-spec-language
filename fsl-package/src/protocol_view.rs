@@ -254,7 +254,9 @@ pub struct ProtocolView<'p> {
 /// references directly, without borrowing a source `CheckedProtocol`.
 #[derive(Clone, Debug)]
 pub struct ProtocolControlView<'p> {
-    /// The package-local control identity in `controls` tree order.
+    /// The admitted declaration ordinal, including leading compensation
+    /// templates and structural branch/case declarations. Legacy packages
+    /// without declaration regions retain their physical tree position.
     pub id: ProtocolNodeId,
     /// The checked package node for this control.
     pub node: &'p CheckedSemanticNodeV2,
@@ -761,6 +763,7 @@ pub fn protocol_execution_view<'p>(
         .last()
         .cloned()
         .ok_or_else(|| missing(view.clause, "declaration.qualified_name"))?;
+    let ordinals = declaration_ordinals(package, &view, &nodes)?;
     let mut controls = Vec::with_capacity(view.controls.len());
     for (index, id) in view.controls.iter().enumerate() {
         let node = nodes
@@ -768,7 +771,7 @@ pub fn protocol_execution_view<'p>(
             .copied()
             .ok_or_else(|| missing(view.clause, "run"))?;
         controls.push(ProtocolControlView {
-            id: ProtocolNodeId(index),
+            id: ordinals.get(id).copied().unwrap_or(ProtocolNodeId(index)),
             node,
             operation: control_operation(node)?,
             path: control_path(node, &protocol_path),
@@ -785,6 +788,67 @@ pub fn protocol_execution_view<'p>(
         finish,
         controls,
     })
+}
+
+/// Recover the runtime declaration numbering from admitted source regions
+/// and physical topology. Structural labels have no package node, but each
+/// introduces one declaration immediately before its body. No source bytes
+/// or checked source representation participate in this projection.
+fn declaration_ordinals(
+    package: &CheckedPackageV2,
+    view: &ProtocolView<'_>,
+    nodes: &BTreeMap<&CheckedNodeId, &Node>,
+) -> Result<BTreeMap<CheckedNodeId, ProtocolNodeId>, ViewRefusal> {
+    let regions = view
+        .controls
+        .iter()
+        .map(|id| {
+            package
+                .source_map()
+                .iter()
+                .filter(|entry| {
+                    &entry.node_id == *id
+                        && entry.role == filament_contract_model::CheckedOccurrenceRole::Declaration
+                })
+                .flat_map(|entry| &entry.regions)
+                .min_by(|left, right| {
+                    (&left.source, left.start, left.end).cmp(&(
+                        &right.source,
+                        right.start,
+                        right.end,
+                    ))
+                })
+                .map(|region| ((*id).clone(), (region.source.clone(), region.start)))
+        })
+        .collect::<Option<BTreeMap<_, _>>>();
+    let Some(regions) = regions else {
+        return Ok(BTreeMap::new());
+    };
+    let mut declarations = Vec::new();
+    for id in &view.controls {
+        let (source, start) = regions.get(*id).ok_or_else(|| missing(id, "source_map"))?;
+        declarations.push((source.clone(), *start, true, Some((*id).clone())));
+        let node = nodes.get(id).copied().ok_or_else(|| missing(id, "run"))?;
+        let labels = match control_body(node)? {
+            ControlBody::Choice { cases, .. } => cases,
+            ControlBody::Parallel { branches, .. } => branches,
+            _ => Vec::new(),
+        };
+        for (_, body) in labels {
+            let (source, start) = regions
+                .get(body)
+                .ok_or_else(|| missing(body, "source_map"))?;
+            declarations.push((source.clone(), *start, false, None));
+        }
+    }
+    declarations.sort();
+    Ok(declarations
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, (_, _, _, node))| {
+            node.map(|node| (node, ProtocolNodeId(view.compensations.len() + index)))
+        })
+        .collect())
 }
 
 #[ix_trace_rs::string_edge]

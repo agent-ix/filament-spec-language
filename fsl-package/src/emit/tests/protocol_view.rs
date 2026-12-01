@@ -112,10 +112,7 @@ fn package_protocol_forms_checker_proofs_keep_binders_and_application_provenance
     let variant = bare
         .select_protocol_proof(&key, crate::ProtocolProofKind::Variant)
         .expect("the typed checker variant");
-    assert!(matches!(
-        variant.value_type(),
-        filament_exact::ValueType::Int(_)
-    ));
+    assert_eq!(variant.value_type(), &filament_exact::ValueType::Integer);
     assert!(variant
         .sources()
         .iter()
@@ -332,6 +329,67 @@ fn in_process_layout(protocol: &CheckedProtocol) -> Vec<Vec<String>> {
         pending.extend(held.into_iter().rev());
     }
     layout
+}
+
+/// Leading templates and synthetic branch/case declarations remain part of
+/// the runtime identity numbering even though labels have no wire node.
+#[trace("FR-1048-AC-2", "FR-1048-AC-4", "TC-3215")]
+#[test]
+fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_cases() {
+    use filament_semantic_value::protocol::ProtocolNodeKind;
+    let fixture = fixture();
+    let package = &fixture.admitted;
+    let form = protocol_execution_view(package, &clause(package).node_id)
+        .expect("the admitted execution view");
+    assert_eq!(
+        form.protocol.compensations().len(),
+        2,
+        "the fixture exercises leading template declarations"
+    );
+    let expected = fixture
+        .protocol
+        .controls
+        .controls
+        .iter()
+        .filter(|control| {
+            !matches!(
+                control.kind,
+                ProtocolNodeKind::Branch | ProtocolNodeKind::Case
+            )
+        })
+        .map(|control| (emitted_name(&fixture.protocol, control), control.node))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let actual = form
+        .controls
+        .iter()
+        .map(|control| (name(package, &control.node.node_id), control.id))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(
+        actual, expected,
+        "every admitted control retains its source declaration ordinal"
+    );
+    assert_eq!(
+        form.controls
+            .iter()
+            .map(|control| name(package, &control.node.node_id))
+            .collect::<Vec<_>>(),
+        in_process_layout(&fixture.protocol),
+        "the physical control vector keeps its canonical layout order"
+    );
+    let done = form
+        .controls
+        .iter()
+        .find(|control| control.path.last().is_some_and(|name| name == "Done"))
+        .expect("the first authored case");
+    let failed = form
+        .controls
+        .iter()
+        .find(|control| control.path.last().is_some_and(|name| name == "Failed"))
+        .expect("the second authored case");
+    assert!(
+        done.id < failed.id,
+        "source numbering is independent of lexical case order"
+    );
 }
 
 /// FR-519-AC-1, FR-383-AC-16 (TC-1314 row 1; it calls

@@ -147,15 +147,6 @@ pub(super) enum Expression<'a> {
     },
 }
 
-impl Expression<'_> {
-    fn reads_local(&self, index: usize) -> bool {
-        match self {
-            Self::Source(body) => body.reads_local(index),
-            Self::Package { .. } => false,
-        }
-    }
-}
-
 /// One `send` or `receive` (ADR-027 ST-3, ST-4): its record, its channel
 /// and, for a `receive`, the `send` node its `of` names.
 pub(super) struct Message<'a> {
@@ -463,12 +454,22 @@ fn refuse_unsupported(
         }
     }
     // The pre-check (TS-5) has already refused an unbounded record type.
-    if protocol
-        .slots
-        .binders
-        .iter()
-        .any(|binder| binder.ranged && !model.enumerates(&binder.value_type))
-    {
+    refuse_unenumerable_records(
+        model,
+        protocol
+            .slots
+            .binders
+            .iter()
+            .filter(|binder| binder.ranged)
+            .map(|binder| &binder.value_type),
+    )
+}
+
+fn refuse_unenumerable_records<'a>(
+    model: &ModelSystem<'_>,
+    mut records: impl Iterator<Item = &'a ValueType>,
+) -> Result<(), ProtocolRefusal> {
+    if records.any(|value_type| !model.enumerates(value_type)) {
         return Err(unsupported(Unsupported::UnenumerableRecord));
     }
     Ok(())
@@ -530,8 +531,7 @@ fn templates<'p>(
     Ok(templates)
 }
 
-/// The replicated roles of `protocol`, each with its index among the
-/// protocol's roles (ADR-027 RR-1, RR-4).
+/// Project admitted compensation facts and each stage's explicit binder frame.
 pub(super) fn package_templates<'a>(
     package: &super::PackageProtocolProgram<'a>,
     admitted: &fsl_package::CheckedPackageV2,
@@ -735,6 +735,8 @@ pub(super) fn package_templates<'a>(
     Ok(templates)
 }
 
+/// The replicated roles of `protocol`, each with its index among the
+/// protocol's roles (ADR-027 RR-1, RR-4).
 fn replicated_roles(
     protocol: &CheckedProtocol,
 ) -> Result<Vec<(usize, Replicated<'_>)>, ProtocolRefusal> {
@@ -774,6 +776,92 @@ fn replicated_roles(
             ))
         })
         .collect()
+}
+
+/// Resolve an admitted free parameter against the binders readable at its
+/// execution site. Canonical parameter nodes may be shared by disjoint
+/// scopes; ownership comes from control flow, rather than key order.
+fn package_binder_scopes(
+    package: &super::PackageProtocolProgram<'_>,
+    controls: &BTreeMap<ProtocolNodeId, Control>,
+    binder_of: &BTreeMap<ProtocolNodeId, usize>,
+    joins: &BTreeMap<ProtocolNodeId, Join>,
+    clause: &BTreeSet<usize>,
+    finish: (ProtocolNodeId, usize),
+) -> Result<BTreeMap<ProtocolNodeId, BTreeSet<usize>>, ProtocolRefusal> {
+    let control = |node: &ProtocolNodeId| {
+        controls
+            .get(node)
+            .ok_or_else(|| ProtocolRefusal::fault("a-package-binder-scope-has-a-control"))
+    };
+    let mut additions = BTreeMap::<ProtocolNodeId, BTreeSet<usize>>::new();
+    let mut pending = vec![(package.root, false)];
+    while let Some((node, leaving)) = pending.pop() {
+        let held = control(&node)?;
+        if !leaving {
+            pending.push((node, true));
+            pending.extend(held.children.iter().rev().map(|child| (*child, false)));
+            continue;
+        }
+        let propagates = match held.step {
+            ControlStep::Sequence | ControlStep::Branch | ControlStep::Case => true,
+            ControlStep::Parallel => joins
+                .get(&node)
+                .is_some_and(|join| join.policy == CheckedJoinPolicy::All),
+            _ => false,
+        };
+        let mut added = BTreeSet::new();
+        if propagates {
+            for child in &held.children {
+                added.extend(
+                    additions.get(child).ok_or_else(|| {
+                        ProtocolRefusal::fault("a-child-binder-scope-is-projected")
+                    })?,
+                );
+            }
+        }
+        added.extend(binder_of.get(&node).copied());
+        additions.insert(node, added);
+    }
+    let mut scopes = BTreeMap::new();
+    let mut pending = vec![(package.root, clause.clone())];
+    while let Some((node, incoming)) = pending.pop() {
+        let held = control(&node)?;
+        let mut readable = incoming.clone();
+        readable.extend(binder_of.get(&node).copied());
+        if let Some(repeat) = package.loops.get(&node) {
+            // Admission checks the visible facts and distinguishes a guard's
+            // first decision from its back edge. Both checker premises may
+            // retain facts produced by the body at the next decision.
+            readable.extend(additions.get(&repeat.body).into_iter().flatten().copied());
+        }
+        scopes.insert(node, readable);
+        match held.step {
+            ControlStep::Sequence => {
+                let mut incoming = incoming;
+                for child in &held.children {
+                    pending.push((*child, incoming.clone()));
+                    incoming.extend(additions.get(child).into_iter().flatten().copied());
+                }
+            }
+            ControlStep::Await => {
+                let awaited = package.awaits.get(&node).ok_or_else(|| {
+                    ProtocolRefusal::fault("an-await-binder-scope-has-continuations")
+                })?;
+                let mut success = incoming.clone();
+                success.extend(additions.get(&awaited.event).into_iter().flatten().copied());
+                pending.push((awaited.event, incoming.clone()));
+                pending.push((awaited.then, success));
+                pending.push((awaited.timeout, incoming));
+            }
+            _ => pending.extend(held.children.iter().map(|child| (*child, incoming.clone()))),
+        }
+    }
+    let mut terminal = clause.clone();
+    terminal.extend(additions.get(&package.root).into_iter().flatten().copied());
+    terminal.insert(finish.1);
+    scopes.insert(finish.0, terminal);
+    Ok(scopes)
 }
 
 impl<'a> Program<'a> {
@@ -1171,11 +1259,11 @@ impl<'a> Program<'a> {
                 template
                     .registration
                     .iter()
-                    .any(|(_, initializer)| initializer.reads_local(2))
+                    .any(|(_, initializer)| matches!(initializer, Expression::Source(body) if body.reads_local(2)))
             })
                 || readers.get(slot).is_some_and(|readers| !readers.is_empty())
                 || replicated.iter().any(|(_, role)| {
-                    matches!(&role.lifetime, Lifetime::Until(until) if until.reads_local(slot))
+                    matches!(&role.lifetime, Lifetime::Until(Expression::Source(until)) if until.reads_local(slot))
                 })
         });
         let mut program = Self {
@@ -1273,6 +1361,25 @@ impl<'a> Program<'a> {
         package: &super::PackageProtocolProgram<'a>,
         capacities: &super::Capacities,
     ) -> Result<Self, ProtocolRefusal> {
+        use fsl_package::protocol_view::ControlOperation;
+        refuse_unenumerable_records(
+            model,
+            package
+                .controls
+                .values()
+                .filter(|control| {
+                    matches!(
+                        control.operation,
+                        ControlOperation::Effect
+                            | ControlOperation::Event
+                            | ControlOperation::Commit
+                            | ControlOperation::Send
+                            | ControlOperation::Receive
+                    )
+                })
+                .filter_map(|control| control.binder_type.as_ref())
+                .chain(std::iter::once(&package.finish_binder_type)),
+        )?;
         // A control's text includes each structural branch or case label,
         // which the package's declaration path omits.
         let mut by_depth: Vec<_> = package.controls.values().collect();
@@ -1547,11 +1654,6 @@ impl<'a> Program<'a> {
                 .binder_type
                 .clone()
                 .ok_or_else(|| ProtocolRefusal::fault("a-package-send-has-a-payload-type"))?;
-            if !model.enumerates(&record_type) {
-                return Err(ProtocolRefusal::Unsupported(
-                    Unsupported::UnenumerableRecord,
-                ));
-            }
             messages.insert(
                 control.id,
                 Message {
@@ -1605,6 +1707,17 @@ impl<'a> Program<'a> {
             binder: (finish_slot, package.finish_binder_type.clone()),
         };
         let mut readers = vec![BTreeSet::new(); slots.len()];
+        let mut clause_binders = BTreeSet::from([0]);
+        clause_binders.extend(activation_slot);
+        clause_binders.extend(capture_slots.iter().copied());
+        let readable = package_binder_scopes(
+            package,
+            &controls,
+            &binder_of,
+            &joins,
+            &clause_binders,
+            (finish_node, finish_slot),
+        )?;
         let binder_keys = package_binders
             .iter()
             .map(|binder| {
@@ -1634,13 +1747,22 @@ impl<'a> Program<'a> {
                 .slot_binders(slot)
                 .map_err(|_| ProtocolRefusal::fault("a-package-slot-has-admitted-binder-reads"))?
             {
-                let position = binder_keys
-                    .iter()
-                    .position(|key| key.as_ref() == Some(&binder))
-                    .ok_or_else(|| {
-                        ProtocolRefusal::fault("a-package-slot-reads-a-declared-binder")
-                    })?;
-                readers[position].insert(node);
+                let mut found = false;
+                for (position, key) in binder_keys.iter().enumerate() {
+                    if key.as_ref() == Some(&binder)
+                        && readable
+                            .get(&node)
+                            .is_some_and(|scope| scope.contains(&position))
+                    {
+                        readers[position].insert(node);
+                        found = true;
+                    }
+                }
+                if !found {
+                    return Err(ProtocolRefusal::fault(
+                        "a-package-slot-reads-a-declared-binder",
+                    ));
+                }
             }
         }
         for (node, repeat) in &package.loops {
@@ -1651,13 +1773,22 @@ impl<'a> Program<'a> {
                     .iter()
                     .chain(proof.variant.sources())
                 {
-                    let position = binder_keys
-                        .iter()
-                        .position(|key| key.as_ref() == Some(source.binder()))
-                        .ok_or_else(|| {
-                            ProtocolRefusal::fault("a-package-proof-reads-an-admitted-binder")
-                        })?;
-                    readers[position].insert(*node);
+                    let mut found = false;
+                    for (position, key) in binder_keys.iter().enumerate() {
+                        if key.as_ref() == Some(source.binder())
+                            && readable
+                                .get(node)
+                                .is_some_and(|scope| scope.contains(&position))
+                        {
+                            readers[position].insert(*node);
+                            found = true;
+                        }
+                    }
+                    if !found {
+                        return Err(ProtocolRefusal::fault(
+                            "a-package-proof-reads-an-admitted-binder",
+                        ));
+                    }
                 }
             }
         }

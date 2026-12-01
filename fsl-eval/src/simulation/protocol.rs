@@ -3285,31 +3285,19 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         state: &ModelSimState,
     ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
         let package = self.package_program.as_ref().ok_or_else(broken)?;
-        let subject = self.package_subject.ok_or_else(broken)?;
         let observation = self.package_observation(state)?;
         let required: BTreeSet<_> = proof
             .sources()
             .iter()
-            .map(|source| source.binder())
+            .map(|source| source.binder().clone())
             .collect();
-        let binders = self
+        let frame = self
             .program
             .package_binders
             .iter()
             .zip(frame)
-            .filter_map(|(binder, value)| binder.as_ref().map(|binder| (binder, value)))
-            .filter(|(binder, _)| {
-                self.evaluator
-                    .package_node_key(binder)
-                    .is_some_and(|key| required.contains(&key))
-            })
-            .map(|(binder, value)| {
-                Ok((
-                    binder.clone(),
-                    package_binder_value(value, binder, &package.over, &subject.over)?,
-                ))
-            })
-            .collect::<Result<Vec<_>, ExpansionStop>>()?;
+            .filter_map(|(binder, value)| binder.as_ref().map(|binder| (binder, value)));
+        let binders = self.package_binders_for_reads(frame, &observation, &required)?;
         let supply = package
             .supply(binders, Some(&observation))
             .map_err(|_| broken())?;
@@ -3318,7 +3306,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .evaluate_package_protocol_proof(proof, &supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
         let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluated else {
-            return Ok(Err(ProtocolLoopProofFailure::EvaluationRefused));
+            return Err(broken());
         };
         Ok(match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
@@ -3631,29 +3619,63 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         )>,
         ExpansionStop,
     > {
+        let package = self.package_program.as_ref().ok_or_else(broken)?;
+        let required = package
+            .slot_binders(slot)
+            .map_err(|_| broken())?
+            .into_iter()
+            .collect();
+        self.package_binders_for_reads(binders, observation, &required)
+    }
+
+    /// Canonical parameter nodes can be shared by disjoint source scopes.
+    /// The thread frame supplies the single live binding; absent sibling
+    /// slots must not become duplicate caller supplies.
+    fn package_binders_for_reads<'b>(
+        &self,
+        binders: impl IntoIterator<Item = (&'b fsl_package::CheckedNodeId, Option<Value>)>,
+        observation: &filament_semantic_value::admission::ObservationAdmission<
+            fsl_package::AdmittedProtocolObservation<'_>,
+        >,
+        required: &BTreeSet<NodeKey>,
+    ) -> Result<
+        Vec<(
+            fsl_package::CheckedNodeId,
+            crate::value::ProtocolSuppliedValue,
+        )>,
+        ExpansionStop,
+    > {
         let filament_semantic_value::admission::ObservationAdmission::Admitted(_) = observation
         else {
             return Err(broken());
         };
         let subject = self.package_subject.ok_or_else(broken)?;
         let package = self.package_program.as_ref().ok_or_else(broken)?;
-        let required: BTreeSet<_> = package
-            .slot_binders(slot)
-            .map_err(|_| broken())?
-            .into_iter()
-            .collect();
-        binders
-            .into_iter()
-            .filter(|(binder, _)| {
-                self.evaluator
-                    .package_node_key(binder)
-                    .is_some_and(|key| required.contains(&key))
-            })
+        let mut selected = BTreeMap::<NodeKey, (fsl_package::CheckedNodeId, Option<Value>)>::new();
+        for (binder, value) in binders {
+            let key = self.evaluator.package_node_key(binder).ok_or_else(broken)?;
+            if !required.contains(&key) {
+                continue;
+            }
+            match selected.entry(key) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert((binder.clone(), value));
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    if value.is_some() {
+                        if entry.get().1.is_some() {
+                            return Err(broken());
+                        }
+                        entry.insert((binder.clone(), value));
+                    }
+                }
+            }
+        }
+        selected
+            .into_values()
             .map(|(binder, value)| {
-                Ok((
-                    binder.clone(),
-                    package_binder_value(value, binder, &package.over, &subject.over)?,
-                ))
+                let value = package_binder_value(value, &binder, &package.over, &subject.over)?;
+                Ok((binder, value))
             })
             .collect()
     }
