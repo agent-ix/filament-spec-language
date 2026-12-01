@@ -451,6 +451,7 @@ fn rational_sum_prefixes(
     .then_some(possible)
 }
 
+#[implements("FR-046-AC-5")]
 /// The least common multiple of every integer in `[lower, upper]`, or `None`
 /// once it exceeds `limit`.
 fn range_lcm(lower: &Integer, upper: &Integer, limit: &Integer) -> Option<Integer> {
