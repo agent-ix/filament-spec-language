@@ -2759,6 +2759,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     /// discriminator vocabulary, not source text selected at runtime.
     #[ix_trace_rs::string_edge]
     #[implements("FR-390-AC-17")]
+    #[implements("FR-940-AC-30")]
     fn project_application(
         &mut self,
         id: &CheckedNodeId,
@@ -3721,6 +3722,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     }
 
     /// Project the reader-admitted tuple position with its original declaration.
+    #[implements("FR-940-AC-30")]
     fn tuple_projection(
         &mut self,
         id: &CheckedNodeId,
