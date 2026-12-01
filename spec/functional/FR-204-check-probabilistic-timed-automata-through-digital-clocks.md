@@ -602,7 +602,7 @@ product key and that edge label.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-204-AC-47 | A single window opening after zero over given discrete delays is decided on the region route under every scheduler and under a workload, with an independently accepted certificate. A sole step at 3 ms leaves no position in [1 ms, 2 ms]: eventually and until there have value 0 and always has value 1. An until whose left operand becomes false at a 1 ms operation before its right operand becomes true at a subsequent operation at the same time has value 0. Altering a certified value to its opposite is rejected. | Test |
+| FR-204-AC-47 | A single window opening after zero over given discrete delays is decided on the region route under every scheduler and under a workload, with an independently accepted certificate. A sole step at 3 ms leaves no position in [1 ms, 2 ms]: eventually and until there have value 0 and always has value 1. A workload completes its committed ordered race even when expiry during the drawn delay has already settled the residual; its decided terminal key retains the actual final post-state, and the draw itself creates no predicate position. An until whose left operand becomes false at a 1 ms operation before its right operand becomes true at a subsequent operation at the same time has value 0. Altering a certified value to its opposite is rejected. | Test |
 
 ## Worked example: given delays racing under weights
 
