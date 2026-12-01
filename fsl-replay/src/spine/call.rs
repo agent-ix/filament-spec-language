@@ -1188,8 +1188,7 @@ pub(crate) struct CallSources<'a> {
 /// argument admission and evaluation accounting while reusing the checked
 /// package, emitted package and admitted model set.
 #[allow(clippy::too_many_arguments)]
-#[ix_trace_rs::string_edge]
-#[implements("FR-621-AC-31")]
+#[implements("FR-640-AC-2")]
 pub(crate) fn run_compiled(
     checked: &super::CheckedUnit,
     models: &super::AdmittedModels,
@@ -1207,6 +1206,8 @@ pub(crate) fn run_compiled(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-31")]
 fn run_compiled_with_emission(
     checked: &super::CheckedUnit,
     models: &super::AdmittedModels,
