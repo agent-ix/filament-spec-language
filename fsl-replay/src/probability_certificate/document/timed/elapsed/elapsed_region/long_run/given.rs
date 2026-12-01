@@ -591,7 +591,6 @@ pub(super) fn dispatch(
                     pending: Some(draw.pending),
                     tail: DigitalTail::Running,
                     payload: Payload::Operation {
-                        schedule: choice.schedule.clone(),
                         continuation: continuation.clone(),
                         posts: draw.posts,
                     },
@@ -727,11 +726,7 @@ pub(super) fn tied(
         key,
         current,
         choices,
-        &super::SourceContext {
-            timed: timed,
-            caps: caps,
-            scale: scale,
-        },
+        &super::SourceContext { timed, caps, scale },
         budget,
     )
 }
@@ -872,11 +867,7 @@ fn fixed_law(
         fire,
         &ages,
         &minimum,
-        &super::SourceContext {
-            timed: timed,
-            caps: caps,
-            scale: scale,
-        },
+        &super::SourceContext { timed, caps, scale },
         budget,
     )? {
         return Ok(false);

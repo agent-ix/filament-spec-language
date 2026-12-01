@@ -19,8 +19,7 @@ use fsl_eval::simulation::model::{
     ClockValuation, GuardedStep, ModelSimState, ScheduledIdentity, TimedState, TimedSystem,
 };
 use fsl_semantics::check::{
-    CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler,
-    Weighting,
+    CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler, Weighting,
 };
 use ix_trace_rs::implements;
 use num_traits::ToPrimitive;
@@ -544,7 +543,6 @@ enum Payload {
     None,
     Fire(Vec<PhysicalChoice>),
     Operation {
-        schedule: Box<Schedule>,
         continuation: Option<(ProbabilityProductKey, Vec<Schedule>)>,
         posts: Vec<GuardedStep>,
     },
@@ -1720,8 +1718,8 @@ fn enumerate_every(
                         ready,
                         &SourceContext {
                             timed: timed_system,
-                            caps: caps,
-                            scale: scale,
+                            caps,
+                            scale,
                         },
                         budget,
                     )?;
@@ -1738,15 +1736,14 @@ fn enumerate_every(
                     choices,
                     &SourceContext {
                         timed: timed_system,
-                        caps: caps,
-                        scale: scale,
+                        caps,
+                        scale,
                     },
                     budget,
                 )?;
             }
-            GeneralLongRunControl::Operation { .. } => {
+            GeneralLongRunControl::Operation { identity, .. } => {
                 let Payload::Operation {
-                    schedule,
                     continuation,
                     posts,
                 } = current.payload.clone()
@@ -1809,7 +1806,7 @@ fn enumerate_every(
                             ProductAction::PostState(target.clone()),
                             target,
                             zero.clone(),
-                            Some(*schedule.clone()),
+                            Some(identity.as_ref().clone()),
                             true,
                         ),
                         budget,
@@ -1823,8 +1820,8 @@ fn enumerate_every(
                 claim,
                 &SourceContext {
                     timed: timed_system,
-                    caps: caps,
-                    scale: scale,
+                    caps,
+                    scale,
                 },
                 budget,
             )?,

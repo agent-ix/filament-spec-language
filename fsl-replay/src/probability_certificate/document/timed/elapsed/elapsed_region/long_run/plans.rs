@@ -227,11 +227,7 @@ pub(super) fn enumerate(
                 index,
                 racer,
                 ready,
-                &super::SourceContext {
-                    timed: timed,
-                    caps: &[],
-                    scale: scale,
-                },
+                &super::SourceContext { timed, caps, scale },
                 budget,
             )?);
         }
@@ -294,11 +290,7 @@ pub(super) fn enumerate(
                     &target,
                     &ages,
                     &tie,
-                    &super::SourceContext {
-                        timed: timed,
-                        caps: caps,
-                        scale: scale,
-                    },
+                    &super::SourceContext { timed, caps, scale },
                     budget,
                 )? {
                     continue;
