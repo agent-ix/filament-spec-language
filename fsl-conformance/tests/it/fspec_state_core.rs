@@ -1205,31 +1205,6 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
                 "proposed expressionSteps=4 expects resource_exhausted; accepted FSL accounting exposes work_units, not expressionSteps, and this source case completed true under work_units=4",
             )
         }
-        "negative-division" => {
-            return unsupported(
-                "proposal expects truncating div (-7 div 3 = -2), while accepted FR-670 selects the unit's Euclidean law and FSL evaluates the result accordingly",
-            )
-        }
-        "negative-remainder" => {
-            return unsupported(
-                "proposal expects truncating rem (-7 rem 3 = -1), while accepted FR-670 selects the unit's Euclidean law and FSL evaluates the result accordingly",
-            )
-        }
-        "minimum-divided-by-minus-one" => {
-            return unsupported(
-                "the proposal expects runtime undefined_expression, but accepted FSL rejects the bounded result as ill_typed during checking",
-            )
-        }
-        "size-needs-context" => {
-            return unsupported(
-                "proposal expects ill_typed, but the typed Sequence operand gives size its context and accepted FR-981 permits evaluation (actual Completed(true))",
-            )
-        }
-        "equal-fields-distinct-objects" => {
-            return unsupported(
-                "proposal expects object-value equality, but accepted FSL refuses the object comparison as ill_typed; FR-364 defines equality for reference keys, not whole object values",
-            )
-        }
         "pre-preserves-captured-alias" => {
             return unsupported(
                 "proposal expects Completed(true), but its post-captured `other` reference has no object in the pre snapshot; accepted FR-106 resolves pre references against that snapshot and FSL returns wrong_snapshot",

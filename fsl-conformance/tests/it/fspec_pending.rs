@@ -224,31 +224,31 @@ pub(crate) const PENDING: &[Pending] = &[
         runner: "state-core",
         case: "typing/negative-division",
         ticket: "QSL-3040",
-        pin: r#"negative-division: proposal expects truncating div (-7 div 3 = -2), while accepted FR-670 selects the unit's Euclidean law and FSL evaluates the result accordingly"#,
+        pin: r#"expected Completed(true), actual Completed(false)"#,
     },
     Pending {
         runner: "state-core",
         case: "typing/negative-remainder",
         ticket: "QSL-3040",
-        pin: r#"negative-remainder: proposal expects truncating rem (-7 rem 3 = -1), while accepted FR-670 selects the unit's Euclidean law and FSL evaluates the result accordingly"#,
+        pin: r#"expected Completed(true), actual Completed(false)"#,
     },
     Pending {
         runner: "state-core",
         case: "typing/minimum-divided-by-minus-one",
         ticket: "QSL-3040",
-        pin: r#"minimum-divided-by-minus-one: the proposal expects runtime undefined_expression, but accepted FSL rejects the bounded result as ill_typed during checking"#,
+        pin: r#"expected Refused("undefined_expression"), actual Refused("ill_typed")"#,
     },
     Pending {
         runner: "state-core",
         case: "typing/size-needs-context",
         ticket: "QSL-3040",
-        pin: r#"size-needs-context: proposal expects ill_typed, but the typed Sequence operand gives size its context and accepted FR-981 permits evaluation (actual Completed(true))"#,
+        pin: r#"expected Refused("ill_typed"), actual Completed(true)"#,
     },
     Pending {
         runner: "state-core",
         case: "typing/equal-fields-distinct-objects",
         ticket: "QSL-3040",
-        pin: r#"equal-fields-distinct-objects: proposal expects object-value equality, but accepted FSL refuses the object comparison as ill_typed; FR-364 defines equality for reference keys, not whole object values"#,
+        pin: r#"equal-fields-distinct-objects: expected the expression to be accepted, actual Refused("ill_typed")"#,
     },
     // G15: proposal-only inputs that conflict with or have no representation
     // in accepted FSL snapshot semantics remain explicitly unsupported.
