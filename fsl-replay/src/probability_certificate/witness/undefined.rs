@@ -2,7 +2,7 @@
 //! Checked-subject replay of a first undefined probability observation.
 
 use super::*;
-use fsl_eval::automaton::{BoundedState, QualifiedBoundedMonitor, StateId};
+use crate::probability_certificate::bounded_monitor::{BoundedMonitor, Handle, Verdict};
 use fsl_semantics::check::Event;
 use ix_trace_rs::implements;
 
@@ -20,7 +20,13 @@ pub struct ProbabilityUndefinedWitness {
 /// The undefined replay of a system the checker itself built (a subject): the
 /// package-identity guard of the free entry is redundant there. The witness
 /// and item pairing guard stays: a witness for another item is a real mixup.
-#[implements("FR-202-AC-47", "FR-203-AC-33")]
+#[implements(
+    "FR-202-AC-47",
+    "FR-203-AC-33",
+    "FR-875-AC-9",
+    "FR-875-AC-10",
+    "FR-1051-AC-25"
+)]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::probability_certificate) fn replay_undefined_owned(
     claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
@@ -33,13 +39,32 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     poll_cancel(cancel)?;
     let evidence = &witness.path;
-    if evidence.subsystem.is_some() || evidence.instance.is_some() {
+    if evidence.subsystem.is_some() {
         return Err(ProbabilityWitnessError::Refused);
     }
     if item != &evidence.item {
         return Err(ProbabilityWitnessError::Refused);
     }
     let claim = bind_claim(claims, item, cancel)?;
+    if evidence.instance.is_some() {
+        if !matches!(
+            claim.activation,
+            fsl_semantics::check::ClaimActivation::Each { .. }
+        ) {
+            return Err(ProbabilityWitnessError::Refused);
+        }
+        return super::super::document::replay_on_each_undefined_witness_with_work_scope(
+            system,
+            claims,
+            item,
+            witness,
+            ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
+            limits.max_witness_paths,
+            cancel,
+            work,
+        )
+        .map_err(Into::into);
+    }
     if super::undefined_timed::is_timed_key(&witness.product_state) {
         return super::undefined_timed::replay(system, claim, witness, limits, cancel, work);
     }
@@ -47,7 +72,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         return super::measure::replay_undefined(system, claim, witness, limits, cancel, work);
     }
     if !matches!(
-        TimedSystem::new(system, &claim.subject.alias),
+        TimedSystem::for_subject(system, &claim.subject),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
@@ -82,8 +107,8 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         } => {
             let context = probabilistic_formula_monitor_context(claim, reference)?;
             Some(
-                QualifiedBoundedMonitor::for_observations(
-                    formula.formula(),
+                BoundedMonitor::new(
+                    &formula.formula().evaluator_view(),
                     &context,
                     limits.model.max_automaton_states,
                 )
@@ -99,7 +124,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         ProbForm::LongRunFraction { .. } | ProbForm::ExpectedReward { .. } => None,
         _ => return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into()),
     };
-    let mut control: Option<StateId> = None;
+    let mut control: Option<Handle> = None;
     let mut storage = 0;
     let mut meter = work
         .map_or_else(
@@ -132,13 +157,16 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     for position in 0..=path.steps.len() {
         bounded::visit(&mut meter, cancel)?;
         if let (Some(monitor), Some(control), false) = (monitor.as_ref(), control, swept) {
-            if !matches!(monitor.state(control).map_err(bounded::monitor_error)?, BoundedState::Open { remaining } if remaining > 0)
+            if !matches!(monitor.state(control).map_err(bounded::monitor_error)?, Verdict::Open { remaining } if remaining > 0)
             {
                 return Ok(ProbabilityWitnessReplay::Parity);
             }
         }
         let (raw, state_key) = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         let pre_key = match monitor.as_ref() {
             Some(monitor) => {
@@ -176,7 +204,9 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                         formula
                             .condition(atom.index())
                             .ok_or(ProbabilityWitnessError::Refused)?,
-                        crate::UndefinedLocus::Atom(atom),
+                        crate::UndefinedLocus::Atom(
+                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                        ),
                     )]
                 }
                 ProbForm::Reach {
@@ -258,7 +288,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                         check_bits(&mass, limits.max_rational_bits)?;
                         let token = ReproducedProbabilityWitness {
                             evidence: evidence.clone(),
-                            mass,
+                            mass: Some(mass),
                             undefined: Some(Box::new(witness.clone())),
                         };
                         poll_cancel(cancel)?;
@@ -271,8 +301,8 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             Some(monitor) if swept => {
                 let control = control.ok_or(ProbabilityWitnessError::Refused)?;
                 let accepted = match monitor.state(control).map_err(bounded::monitor_error)? {
-                    BoundedState::Accept => true,
-                    BoundedState::Reject => false,
+                    Verdict::Accept => true,
+                    Verdict::Reject => false,
                     _ => return Ok(ProbabilityWitnessReplay::Parity),
                 };
                 let decision = monitor
@@ -310,7 +340,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                     .map_err(bounded::document_error)?,
                     !matches!(
                         monitor.state(next).map_err(bounded::monitor_error)?,
-                        BoundedState::Open { .. }
+                        Verdict::Open { .. }
                     ),
                 )
             }
@@ -485,7 +515,7 @@ fn contract_witness(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence: carried.evidence.clone(),
-            mass: carried.mass,
+            mass: Some(carried.mass),
             undefined: Some(Box::new(carried.witness.clone())),
         },
     )))

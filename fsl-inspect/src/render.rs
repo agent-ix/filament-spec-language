@@ -5,11 +5,12 @@ use alloc::{format, string::String, sync::Arc, vec::Vec};
 use core::fmt;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{
     diagnostic::{LimitExceeded, StageFailure, Staged},
     setting::Setting,
     source::{
-        provenance::{OccurrenceKey, PackageSourceMap, RawSourceRef, SourceRegion},
+        provenance::{PackageSourceMap, RawSourceRef, SourceRegion},
         Source,
     },
 };
@@ -1217,7 +1218,7 @@ fn node_summary(node: &fsl_semantics::check::SemanticNode) -> Result<NodeSummary
 }
 
 fn occurrence_key_json(
-    key: &fsl_foundation::source::provenance::OccurrenceKey,
+    key: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> OccurrenceKeyJson<'_> {
     OccurrenceKeyJson {
         node: key.node().to_string(),
@@ -1227,7 +1228,7 @@ fn occurrence_key_json(
 }
 
 fn requirement_json<'a>(
-    key: &'a fsl_foundation::source::provenance::OccurrenceKey,
+    key: &'a filament_semantic_value::provenance::OccurrenceKey,
     record: &'a fsl_semantics::check::RequirementRecord,
 ) -> RequirementJson<'a> {
     RequirementJson {
@@ -1390,7 +1391,11 @@ where
     let limits = quire_canonical::Limits::new(u64::try_from(encode_limit).unwrap_or(u64::MAX));
     let mut transitions = Vec::with_capacity(view.transitions.len());
     for edge in &view.transitions {
-        let bytes = quire_canonical::to_vec(&edge.transition, limits)
+        let transition = view
+            .transition_identities
+            .get(edge.transition)
+            .ok_or_else(|| fault("an edge has an interned transition identity"))?;
+        let bytes = quire_canonical::to_vec(transition, limits)
             .map_err(|_| fault("a transition identity has no canonical encoding"))?;
         transitions.push(SimulationEdgeJson {
             source: edge.source.index(),
@@ -1456,12 +1461,15 @@ fn model_check_graph_json<'a>(view: &'a ModelCheckStateGraphView<'_>) -> ModelCh
         edges: view
             .transitions
             .iter()
-            .map(|edge| ModelCheckEdgeJson {
-                source: edge.source.index(),
-                target: edge.target.index(),
-                operation: edge.transition.operation(),
-                receiver: edge.transition.receiver(),
-                arguments: edge.transition.arguments(),
+            .map(|edge| {
+                let transition = &view.transition_identities[edge.transition];
+                ModelCheckEdgeJson {
+                    source: edge.source.index(),
+                    target: edge.target.index(),
+                    operation: transition.operation(),
+                    receiver: transition.receiver(),
+                    arguments: transition.arguments(),
+                }
             })
             .collect(),
         end,
@@ -1667,12 +1675,13 @@ where
         })?;
     }
     for edge in &view.transitions {
+        let transition = &view.transition_identities[edge.transition];
         writer.unit(|| {
             format!(
                 "  n{} -> n{} [label=\"{}\"];\n",
                 edge.source.index(),
                 edge.target.index(),
-                dot_escape(&format!("{:?}", edge.transition))
+                dot_escape(&format!("{:?}", transition))
             )
         })?;
     }
@@ -1690,12 +1699,13 @@ fn model_check_graph_dot(writer: &mut Writer<'_>, view: &ModelCheckStateGraphVie
         })?;
     }
     for edge in &view.transitions {
+        let transition = &view.transition_identities[edge.transition];
         writer.unit(|| {
             format!(
                 "  n{} -> n{} [label=\"{}\"];\n",
                 edge.source.index(),
                 edge.target.index(),
-                dot_escape(&format!("{:?}", edge.transition))
+                dot_escape(&format!("{:?}", transition))
             )
         })?;
     }
@@ -1981,7 +1991,7 @@ mod tests {
         fsl_analyze::model_check::retain(
             &Chain(states),
             fsl_eval::simulation::Limits::default(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             None,
             || false,
         )
@@ -2507,6 +2517,7 @@ mod tests {
         let view: V<'_> = View::ModelCheckStateGraph(ModelCheckStateGraphView {
             states: nodes.iter().collect(),
             transitions: Vec::new(),
+            transition_identities: &[],
             open: &open,
             end: &end,
             partial: true,
@@ -3018,7 +3029,8 @@ mod tests {
     #[test]
     #[trace("FR-865-AC-2")]
     fn text_witness_renders_shop_paid_short_operands_in_source_order() {
-        use fsl_foundation::source::provenance::{OccurrenceKey, PackageSourceMap};
+        use filament_semantic_value::provenance::OccurrenceKey;
+        use fsl_foundation::source::provenance::PackageSourceMap;
 
         let text = "self.charged = 4000; self.total = 4200";
         let source = source_under("paid-short", "rules/paid-in-full.fsl", text);
@@ -3201,7 +3213,7 @@ mod tests {
         comparison_region: Option<(u64, u64)>,
         operand_count: usize,
     ) -> WitnessFixture {
-        use fsl_foundation::source::provenance::OccurrenceKey;
+        use filament_semantic_value::provenance::OccurrenceKey;
 
         let source = source_under("fixture", "rules/fixture.fsl", text);
         let region = |start: u64, end: u64| {

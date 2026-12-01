@@ -19,15 +19,18 @@ relationships:
 Verify that a history update that evaluates undefined refutes the
 refinement with an `UndefinedEvaluation` counterexample ending at that
 step, that an update whose value leaves its declared type stays
-`MappingUndetermined`, and that replay reproduces the undefined value.
+`MappingUndetermined`, and that replay reproduces the undefined value; and
+that a contract conjunction with no value refutes the refinement, while a
+refused one leaves it undecided.
 TC-555 covers refused and incomplete rows and arguments.
 
-Scope: FR-138-AC-5, FR-141-AC-6, FR-142-AC-8, FR-145-AC-5.
+Scope: FR-138-AC-5, FR-141-AC-6, FR-142-AC-8, FR-142-AC-9, FR-145-AC-5.
 
 ## Test Procedure
 
 Fixture: FR-138's `RegisterHistory` with the `inv` update `(1 mod x) + 1`, and its
-variant with the `writes` update.
+variant with the `writes` update; and, for step 5, FR-142-AC-9's `Counter`
+refinement with `q(x) = 6 mod x` and `r(x) = convert<Int[0, 1]>(x)`.
 
 1. Run `step_history` along `write(r, 1)` and along `write(r, 0)`.
 2. Run `check_step` on `write(r, 0)` from the initial state; then, over the
@@ -35,6 +38,10 @@ variant with the `writes` update.
 3. Run `check_refinement` on both variants.
 4. Replay the `inv` counterexample, then the same payload with its cause
    changed to `precondition-false`.
+5. Run `check_refinement` over `Counter` with the concrete `peek`
+   precondition `q(2 - self.value) >= 0`, then with the abstract `inc`
+   precondition `q(1 - self.value) >= 0`; then with the refused preconditions
+   `r(self.value) >= 0` on `peek` and `r(2 * self.value) >= 0` on `inc`.
 
 Tag the tests `#[trace("TC-554", "<AC id>")]`.
 
@@ -49,3 +56,7 @@ Tag the tests `#[trace("TC-554", "<AC id>")]`.
   `Undecided(MappingUndetermined)` for the `writes` variant.
 - Step 4: `reproduced-with-evaluated-witness`; then `inconclusive`,
   `ReplayParity`.
+- Step 5: for each undefined precondition, `Violated` with
+  `kind: UndefinedEvaluation` and `RefinementFailure::UndefinedContract`
+  naming the position and clause; for each refused one,
+  `Undecided(UndecidedSuccessor)`.

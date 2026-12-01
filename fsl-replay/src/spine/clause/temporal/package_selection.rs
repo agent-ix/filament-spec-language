@@ -133,7 +133,21 @@ fn named_populations(
 ///
 /// [`PackageSelectionNotRead`] for a trace the package route does not read,
 /// and for a violation, whose decisive atom a package cannot report.
+#[implements("FR-267-AC-42")]
 pub fn run_package_snapshots(
+    request: &PackageSnapshotRequest<'_, '_>,
+) -> Result<ClauseRunReport, PackageSelectionNotRead> {
+    let mut report = evaluate_snapshots(request)?;
+    super::bind_admitted(
+        &mut report,
+        request.package.package(),
+        request.name,
+        request.clause.map(|(_, key)| key),
+    )?;
+    Ok(report)
+}
+
+fn evaluate_snapshots(
     request: &PackageSnapshotRequest<'_, '_>,
 ) -> Result<ClauseRunReport, PackageSelectionNotRead> {
     let PackageSnapshotRequest {
@@ -289,9 +303,10 @@ pub fn run_package_snapshots(
         ..
     } = trace
     {
+        let evaluator_clause = clause.evaluator_view();
         fsl_eval::temporal::evaluate_package_timed(
             input.evaluator,
-            clause,
+            &evaluator_clause,
             key,
             positions,
             (
@@ -311,9 +326,10 @@ pub fn run_package_snapshots(
             &mut meter,
         )
     } else {
+        let evaluator_clause = clause.evaluator_view();
         evaluate_package_positions_decisive(
             input.evaluator,
-            clause,
+            &evaluator_clause,
             key,
             positions,
             shape,
@@ -521,13 +537,15 @@ fn run_model(
         Err(_) => return fault("model-clause-has-letters"),
     };
     let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
-    let evaluated = match evaluate_model_trace(&system, &payload, clause, &letters, accounting) {
-        Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
-        Ok(ModelTraceEnd::Stopped(stop)) => {
-            return stopped(expansion_stop(&stop, accounting, *max_candidates), admitted);
-        }
-        Err(refusal) => return stopped(replay_refusal(refusal), admitted),
-    };
+    let evaluator_clause = clause.evaluator_view();
+    let evaluated =
+        match evaluate_model_trace(&system, &payload, &evaluator_clause, &letters, accounting) {
+            Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
+            Ok(ModelTraceEnd::Stopped(stop)) => {
+                return stopped(expansion_stop(&stop, accounting, *max_candidates), admitted);
+            }
+            Err(refusal) => return stopped(replay_refusal(refusal), admitted),
+        };
     let ModelTraceRun {
         bound_over,
         terminal_state,

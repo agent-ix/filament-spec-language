@@ -9,6 +9,7 @@ use filament_exact::{FieldValue, ObjectReference, Presence};
 use filament_semantic_value::declaration::{EffectiveAttribute, TypeEnvironment};
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_foundation::diagnostic::Code;
+use ix_trace_rs::implements;
 
 use super::document::{
     admit_initial_populations, map_environment_refusal, read_document, DocumentKind,
@@ -160,14 +161,14 @@ pub(crate) fn admit_initial_state_scoped(
                 }
             }
             objects.insert(
-                object.reference.object().as_str().to_owned(),
-                StateObject {
+                std::sync::Arc::<str>::from(object.reference.object().as_str()),
+                std::sync::Arc::new(StateObject {
                     type_identity,
                     fields,
-                },
+                }),
             );
         }
-        populations.insert(population.key, objects);
+        populations.insert(population.key, std::sync::Arc::new(objects));
     }
     Ok((
         ModelState {
@@ -180,6 +181,7 @@ pub(crate) fn admit_initial_state_scoped(
 
 /// FR-120 "Frame and observation seam": `state`'s [`Observation`] named
 /// `identity`, every listed population complete.
+#[implements("FR-120-AC-29")]
 pub(crate) fn observe_state(
     views: &[ModelView],
     types: &TypeEnvironment,
@@ -193,6 +195,14 @@ pub(crate) fn observe_state(
     let mut listed = BTreeMap::new();
     let mut universes: BTreeMap<filament_exact::EffectiveId, filament_exact::UniverseId> =
         BTreeMap::new();
+    let generated_facts;
+    let facts = match facts {
+        Some(facts) => facts,
+        None => {
+            generated_facts = model_facts(views, types)?;
+            &generated_facts
+        }
+    };
     for (population, members) in &state.populations {
         completeness.insert(population.node.clone(), true);
         sizes.insert(
@@ -200,35 +210,32 @@ pub(crate) fn observe_state(
             u64::try_from(members.len()).unwrap_or(u64::MAX),
         );
         let mut references = Vec::with_capacity(members.len());
-        for (key, object) in members {
-            let effective = views
-                .iter()
-                .find_map(|view| view.view.type_identities().get(&object.type_identity))
-                .cloned()
+        for (key, object) in members.iter() {
+            let object_type = facts
+                .object_type(&object.type_identity)
                 .ok_or_else(|| fault("state-object-type-unresolved"))?;
-            let attributes = types
-                .attributes(effective.clone())
-                .ok_or_else(|| fault("state-object-type-has-no-checked-attributes"))?;
-            let mut slots: Vec<(&str, FieldValue)> = Vec::with_capacity(attributes.len());
-            for attribute in attributes {
-                let slot = match object.fields.get(&field_key(views, attribute)?) {
+            let mut slots: Vec<(&str, FieldValue)> = Vec::with_capacity(object_type.fields.len());
+            for field in &object_type.fields {
+                let slot = match object.fields.get(&field.key) {
                     Some(value) => FieldValue::Present(value.clone()),
-                    None if attribute.field().presence() == Presence::Optional => {
-                        FieldValue::Absent
-                    }
+                    None if field.optional => FieldValue::Absent,
                     None => return Err(fault("state-required-field-missing")),
                 };
-                slots.push((attribute.field().name(), slot));
+                slots.push((field.name.as_str(), slot));
             }
-            let reference = match universes.get(&effective) {
-                Some(universe) => {
-                    object_reference_with_universe(effective.clone(), key, universe.clone())?
-                }
+            let reference = match universes.get(&object_type.effective) {
+                Some(universe) => object_reference_with_universe(
+                    object_type.effective.clone(),
+                    key,
+                    universe.clone(),
+                )?,
                 None => {
-                    let universe = super::population_universe(views, effective.clone())?;
-                    let reference =
-                        object_reference_with_universe(effective.clone(), key, universe.clone())?;
-                    universes.insert(effective, universe);
+                    let reference = object_reference_with_universe(
+                        object_type.effective.clone(),
+                        key,
+                        object_type.universe.clone(),
+                    )?;
+                    universes.insert(object_type.effective.clone(), object_type.universe.clone());
                     reference
                 }
             };
@@ -264,15 +271,9 @@ pub(crate) fn observe_state(
     }
     let closure =
         ObjectClosure::new(types, closure_objects, &tolerated).map_err(map_environment_refusal)?;
-    let generated_facts;
-    let facts = match facts {
-        Some(facts) => facts,
-        None => {
-            generated_facts = model_facts(views, types)?;
-            &generated_facts
-        }
-    };
-    let extents = admit_supplied_extents(types, facts, state.extents.clone(), &completeness)?;
+    let complete_populations = state.populations.keys().cloned().collect();
+    let extents =
+        admit_supplied_extents(types, facts, state.extents.clone(), complete_populations)?;
     Ok(Observation {
         identity,
         environment: ObjectEnvironment::new(closure)

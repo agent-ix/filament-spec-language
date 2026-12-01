@@ -5,21 +5,20 @@
 use super::*;
 
 /// Whether the base has a named-state checking scope for a lower document.
-#[implements("FR-201-AC-66", "FR-201-AC-68")]
-pub(super) fn admits(claim: &CheckedProbabilisticClaim, cyclic_dtmc: bool) -> bool {
+#[implements("FR-201-AC-66", "FR-201-AC-68", "FR-1042-AC-11")]
+pub(super) fn admits(claim: &CheckedProbabilisticClaim) -> bool {
     if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
         != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
     {
         return false;
     }
-    match claim.form {
+    matches!(
+        claim.form,
         ProbForm::Reach {
             target: ReachTarget::Eventually(_),
             ..
-        } => true,
-        ProbForm::ExpectedReward { .. } => !cyclic_dtmc,
-        _ => false,
-    }
+        } | ProbForm::ExpectedReward { .. }
+    )
 }
 
 /// The graph of the states `rows` name and their successors.
@@ -65,7 +64,7 @@ pub(super) fn explored_subject(
         item,
         limits,
         cancel,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         cyclic_dtmc,
         false,
         Some(&named),

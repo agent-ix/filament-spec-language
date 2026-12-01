@@ -3761,10 +3761,10 @@ fn the_tso_race_freedom_item_has_source_and_package_route_parity() {
 #[trace("TC-2506", "FR-882-AC-5")]
 #[test]
 fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
+    use filament_semantic_value::memory::MemoryModelName;
     use fsl_eval::model_subject::ProtocolSubject;
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::simulation::protocol::{MemorySelection, ProtocolSystem, ResolvedMemory, Tso};
-    use fsl_foundation::MemoryModelName;
     use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
@@ -4134,6 +4134,30 @@ fn a_protocol_over_subject_names_the_admitted_member_type_on_both_routes() {
         );
         assert!(over.get("population").is_none(), "{over}");
         assert_eq!(item["replay"]["reproduced"], true);
+    }
+}
+
+/// FR-741-AC-7: the `over` of a refuted protocol subject validates against
+/// FSpec's `TypedValue` reference arm on the source and the package route, its
+/// identity the lowercase hexadecimal of the key.
+#[trace("TC-2066", "FR-741-AC-7")]
+#[test]
+fn a_protocol_over_subject_validates_against_the_typed_value_schema() {
+    let typed_value = crate::provider_schema_support::provider_definition("TypedValue");
+    let ws = Workspace::new("package-over-typed-value");
+    let path = terminal_request_over(&ws, "", "", true, "Base");
+    let source = analyze(&path);
+    let (package_path, _) = package_request(&ws, &path);
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove source before package analysis");
+    let package = analyze(&package_path);
+    for run in [&source, &package] {
+        let item = run.item(0);
+        assert_eq!(label(&item), "refuted", "{}", run.document());
+        crate::provider_schema_support::assert_valid(
+            &typed_value,
+            &item["counterexample"]["subject"]["over"],
+            "the protocol subject over",
+        );
     }
 }
 

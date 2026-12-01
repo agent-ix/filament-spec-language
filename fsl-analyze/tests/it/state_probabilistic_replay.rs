@@ -77,7 +77,9 @@ fn replay(
 }
 fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()).unwrap() {
-        ProbabilityWitnessReplay::Reproduced(token) => token.mass().clone(),
+        ProbabilityWitnessReplay::Reproduced(token) => {
+            token.mass().expect("replayed path-set mass").clone()
+        }
         ProbabilityWitnessReplay::Parity => panic!("direct state event must reproduce"),
     }
 }
@@ -199,7 +201,10 @@ fn empty(world: &World) -> ProbabilisticCounterexample {
     let reference = binding.as_ref().map(|binding| binding.reference.clone());
     let initial = system.initial().remove(0);
     let bytes = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
     ProbabilisticCounterexample {

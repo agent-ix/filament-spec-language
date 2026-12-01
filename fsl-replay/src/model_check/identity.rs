@@ -8,23 +8,28 @@
 //! `value`/`parameter` node that clause node's body references. Neither
 //! comes from a caller: [`ClauseIdentity::resolve`] emits the request's
 //! package, reads the bytes back through the I2 reader and returns what
-//! the I2 lookup ([`resolve_clause_root`]) finds there. A clause the
-//! package does not declare, or that the lookup does not find, is
-//! `clause-root-unresolved` ([`ClauseRootRefusal`]).
+//! the I2 lookup ([`resolve_clause_root`]) finds there. A run that already
+//! holds that strict read lends it ([`ClauseIdentity::resolve_for_run`]), and
+//! the same lookup runs on it. A clause the package does not declare, or that
+//! the lookup does not find, is `clause-root-unresolved`
+//! ([`ClauseRootRefusal`]).
 
 use filament_exact::NodeKey;
 use filament_exact::{Cancel, CancelCause};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::{
     emit_checked_with_temporal_selections_and_cancel, read_import_view, resolve_clause_root,
-    resolve_hyper_root, resolve_state_graph_root, AdmittedPackages, CheckedPackage,
-    ClauseRootUnresolved, EmitRefusal, ImportViewRefusal, TemporalClockSelection, V2ReadLimits,
+    resolve_hyper_root, resolve_state_graph_root, AdmittedPackageRead, AdmittedPackages,
+    CheckedPackage, CheckedPackageV2, ClauseRootUnresolved, EmitRefusal, ImportViewRefusal,
+    TemporalClockSelection, V2ReadLimits,
 };
 use fsl_semantics::check::{
     CheckedHyperClause, CheckedStateGraphClaim, CheckedTemporalClause, TemporalClauseNode,
 };
 use fsl_semantics::library::LibraryName;
+use ix_trace_rs::implements;
 
 /// The `claim` occurrence of a checked clause `node`: its node id and claim
 /// origin (ADR-013 O-07).
@@ -35,7 +40,7 @@ pub fn node_occurrence(node: &TemporalClauseNode) -> OccurrenceKey {
 /// A clause's identity in its package: the checked occurrence and the node of
 /// its `over` parameter, `None` for a clause with no `over`.
 ///
-/// Only [`ClauseIdentity::resolve`] makes one: a request cannot name it.
+/// Only this module's lookups make one: a request cannot name it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClauseIdentity {
     occurrence: OccurrenceKey,
@@ -65,7 +70,7 @@ impl ClauseIdentity {
     /// clause; as [`Self::resolve`] when the lookup does not find its root.
     pub fn of_admitted(
         package: &fsl_package::BarePackage<'_>,
-        clause: &CheckedTemporalClause,
+        clause: &filament_checked::model::temporal::CheckedTemporalClause,
     ) -> Result<Self, ClauseRootRefusal> {
         let package = package.package();
         let undeclared = || ClauseRootRefusal::Undeclared {
@@ -118,6 +123,57 @@ impl ClauseIdentity {
         cancel: &Cancel,
         emit: fsl_package::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
+        Self::resolve_reading(package, clause, || {
+            read_back(
+                package,
+                domain_packages,
+                temporal_clock_selections,
+                cancel,
+                emit,
+            )
+        })
+    }
+
+    /// [`Self::resolve`] over `read`, a strict read of `package`'s own
+    /// emission that the caller holds, in place of a second emission and read.
+    ///
+    /// # Errors
+    ///
+    /// [`ClauseRootRefusal`] when `package` does not declare `clause`, or the
+    /// lookup does not find the clause's root.
+    #[implements("FR-337-AC-5")]
+    pub fn resolve_in(
+        package: &CheckedPackage,
+        read: &AdmittedPackageRead<'_>,
+        clause: &CheckedTemporalClause,
+    ) -> Result<Self, ClauseRootRefusal> {
+        Self::resolve_reading(package, clause, || Ok(StrictRead::Held(read.admitted())))
+    }
+
+    /// The identity for a run over `simulation`: [`Self::resolve_in`] over the
+    /// run's strict read when emitting under `temporal_clock_selections` and
+    /// the run's limits would repeat it, else [`Self::resolve`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolve`].
+    pub fn resolve_for_run(
+        simulation: &ModelSimulationRequest<'_>,
+        package: &CheckedPackage,
+        clause: &CheckedTemporalClause,
+        temporal_clock_selections: &[TemporalClockSelection],
+        cancel: &Cancel,
+    ) -> Result<Self, ClauseRootRefusal> {
+        Self::resolve_reading(package, clause, || {
+            read_for_run(simulation, package, temporal_clock_selections, cancel)
+        })
+    }
+
+    fn resolve_reading<'a>(
+        package: &CheckedPackage,
+        clause: &CheckedTemporalClause,
+        read: impl FnOnce() -> Result<StrictRead<'a>, ClauseRootRefusal>,
+    ) -> Result<Self, ClauseRootRefusal> {
         let node = package
             .graph()
             .temporal_clauses()
@@ -138,17 +194,7 @@ impl ClauseIdentity {
                 over: Some(node.over()),
             });
         }
-        let (admitted, library) = read_back(
-            package,
-            domain_packages,
-            temporal_clock_selections,
-            cancel,
-            emit,
-        )?;
-        let read = admitted
-            .package(&library)
-            .ok_or_else(|| ClauseRootRefusal::Package("the read recorded no package".to_owned()))?;
-        let root = resolve_clause_root(read, &triple)?;
+        let root = resolve_clause_root(read()?.package()?, &triple)?;
         Ok(Self {
             occurrence: root.occurrence().clone(),
             over: root.over().cloned(),
@@ -156,15 +202,65 @@ impl ClauseIdentity {
     }
 }
 
-/// `package` emitted under `cancel` and read back through the I2 reader,
-/// with the library name the read recorded it under.
-fn read_back(
+/// The strict read a root lookup runs on.
+enum StrictRead<'a> {
+    /// One the caller holds.
+    Held(&'a CheckedPackageV2),
+    /// This lookup's own read-back, with the library name it is recorded under.
+    Own(AdmittedPackages, LibraryName),
+}
+
+impl StrictRead<'_> {
+    fn package(&self) -> Result<&CheckedPackageV2, ClauseRootRefusal> {
+        match self {
+            Self::Held(package) => Ok(package),
+            Self::Own(admitted, library) => admitted.package(library).ok_or_else(|| {
+                ClauseRootRefusal::Package("the read recorded no package".to_owned())
+            }),
+        }
+    }
+}
+
+/// The read of a run over `simulation`: the run's held read where it stands
+/// for this one, else a read-back of `package`. A cancelled handle stops
+/// either, as the emission's first poll does.
+fn read_for_run<'a>(
+    simulation: &ModelSimulationRequest<'a>,
+    package: &CheckedPackage,
+    temporal_clock_selections: &[TemporalClockSelection],
+    cancel: &Cancel,
+) -> Result<StrictRead<'a>, ClauseRootRefusal> {
+    let held = simulation.input.source_read.and_then(|read| {
+        read.admitted_for(
+            package,
+            simulation.packages,
+            temporal_clock_selections,
+            simulation.emit,
+        )
+    });
+    let Some(held) = held else {
+        return read_back(
+            package,
+            simulation.packages,
+            temporal_clock_selections,
+            cancel,
+            simulation.emit,
+        );
+    };
+    match cancel.poll().then(|| cancel.cause()).flatten() {
+        Some(cause) => Err(ClauseRootRefusal::Cancelled(cause)),
+        None => Ok(StrictRead::Held(held)),
+    }
+}
+
+/// `package` emitted under `cancel` and read back through the I2 reader.
+fn read_back<'a>(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::PackageInput,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
     emit: fsl_package::EmitLimits,
-) -> Result<(AdmittedPackages, LibraryName), ClauseRootRefusal> {
+) -> Result<StrictRead<'a>, ClauseRootRefusal> {
     let emission = emit_checked_with_temporal_selections_and_cancel(
         package,
         temporal_clock_selections,
@@ -203,14 +299,14 @@ fn read_back(
         },
         other => ClauseRootRefusal::Package(format!("{other:?}")),
     })?;
-    Ok((admitted, library))
+    Ok(StrictRead::Own(admitted, library))
 }
 
 /// A state-graph claim's identity in its package: the checked occurrence and
 /// the node of its `over` parameter, `None` for a claim with no `over`
 /// (FR-410 "Behavior").
 ///
-/// Only [`StateGraphIdentity::resolve`] makes one: a request cannot name it.
+/// Only this module's lookups make one: a request cannot name it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StateGraphIdentity {
     occurrence: OccurrenceKey,
@@ -244,22 +340,60 @@ impl StateGraphIdentity {
         cancel: &Cancel,
         emit: fsl_package::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
+        Self::resolve_reading(claim, || {
+            read_back(
+                package,
+                domain_packages,
+                temporal_clock_selections,
+                cancel,
+                emit,
+            )
+        })
+    }
+
+    /// [`Self::resolve`] over `read`, a strict read of the declaring package's
+    /// own emission that the caller holds.
+    ///
+    /// # Errors
+    ///
+    /// [`ClauseRootRefusal`] when `claim` carries no occurrence, or the lookup
+    /// does not find the claim's triple.
+    #[implements("FR-410-AC-3")]
+    pub fn resolve_in(
+        read: &AdmittedPackageRead<'_>,
+        claim: &CheckedStateGraphClaim,
+    ) -> Result<Self, ClauseRootRefusal> {
+        Self::resolve_reading(claim, || Ok(StrictRead::Held(read.admitted())))
+    }
+
+    /// The identity for a run over `simulation`, as
+    /// [`ClauseIdentity::resolve_for_run`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolve`].
+    pub fn resolve_for_run(
+        simulation: &ModelSimulationRequest<'_>,
+        package: &CheckedPackage,
+        claim: &CheckedStateGraphClaim,
+        temporal_clock_selections: &[TemporalClockSelection],
+        cancel: &Cancel,
+    ) -> Result<Self, ClauseRootRefusal> {
+        Self::resolve_reading(claim, || {
+            read_for_run(simulation, package, temporal_clock_selections, cancel)
+        })
+    }
+
+    fn resolve_reading<'a>(
+        claim: &CheckedStateGraphClaim,
+        read: impl FnOnce() -> Result<StrictRead<'a>, ClauseRootRefusal>,
+    ) -> Result<Self, ClauseRootRefusal> {
         let triple = claim
             .occurrence()
             .ok_or_else(|| ClauseRootRefusal::Undeclared {
                 name: claim.name().to_owned(),
             })?;
-        let (admitted, library) = read_back(
-            package,
-            domain_packages,
-            temporal_clock_selections,
-            cancel,
-            emit,
-        )?;
-        let read = admitted
-            .package(&library)
-            .ok_or_else(|| ClauseRootRefusal::Package("the read recorded no package".to_owned()))?;
-        let root = resolve_state_graph_root(read, triple)
+        let root = resolve_state_graph_root(read()?.package()?, triple)
             .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))??;
         Ok(Self {
             occurrence: root.occurrence().clone(),
@@ -296,6 +430,38 @@ impl HyperIdentity {
         cancel: &Cancel,
         emit: fsl_package::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
+        Self::resolve_reading(package, clause, || {
+            read_back(
+                package,
+                domain_packages,
+                temporal_clock_selections,
+                cancel,
+                emit,
+            )
+        })
+    }
+
+    /// [`Self::resolve`] over `read`, a strict read of `package`'s own
+    /// emission that the caller holds.
+    ///
+    /// # Errors
+    ///
+    /// [`ClauseRootRefusal`] when `package` does not assemble the clause, or
+    /// `read` does not hold its claim root.
+    #[implements("FR-488-AC-14")]
+    pub fn resolve_in(
+        package: &CheckedPackage,
+        read: &AdmittedPackageRead<'_>,
+        clause: &CheckedHyperClause,
+    ) -> Result<Self, ClauseRootRefusal> {
+        Self::resolve_reading(package, clause, || Ok(StrictRead::Held(read.admitted())))
+    }
+
+    fn resolve_reading<'a>(
+        package: &CheckedPackage,
+        clause: &CheckedHyperClause,
+        read: impl FnOnce() -> Result<StrictRead<'a>, ClauseRootRefusal>,
+    ) -> Result<Self, ClauseRootRefusal> {
         let assembled = package
             .graph()
             .hyper_clauses()
@@ -319,17 +485,7 @@ impl HyperIdentity {
         if hyper_clause_has_reference_literal(package.graph(), clause) {
             return Ok(Self { occurrence });
         }
-        let (admitted, library) = read_back(
-            package,
-            domain_packages,
-            temporal_clock_selections,
-            cancel,
-            emit,
-        )?;
-        let read = admitted
-            .package(&library)
-            .ok_or_else(|| ClauseRootRefusal::Package("the read recorded no package".to_owned()))?;
-        let root = resolve_hyper_root(read, &occurrence)
+        let root = resolve_hyper_root(read()?.package()?, &occurrence)
             .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))?;
         if root.occurrence() != &occurrence {
             return Err(ClauseRootRefusal::Package(
@@ -341,7 +497,7 @@ impl HyperIdentity {
 }
 
 fn node_has_reference_literal(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     root: fsl_semantics::check::CheckedNode<'_>,
 ) -> bool {
     let mut visited_functions = std::collections::BTreeSet::new();
@@ -366,7 +522,7 @@ fn node_has_reference_literal(
 }
 
 fn temporal_clause_has_reference_literal(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     node: &fsl_semantics::check::TemporalClauseNode,
 ) -> bool {
     let clause = node.clause();
@@ -396,7 +552,7 @@ fn temporal_clause_has_reference_literal(
 }
 
 fn hyper_clause_has_reference_literal(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     clause: &CheckedHyperClause,
 ) -> bool {
     (0..clause.body().nodes().len()).any(|index| {

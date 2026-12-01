@@ -518,11 +518,11 @@ fn admission_refuses_a_plan_with_one_component_replaced() {
 #[trace("TC-1081", "FR-251-AC-5")]
 #[test]
 fn admission_refuses_each_component_replaced_alone() {
+    use filament_checked::model::temporal::Activation;
     use fsl_analyze::monitor_plan::{admit, PlanAdmissionRefusal};
     use fsl_replay::{
         ClockBindingKey, MonitorAtom, MonitorProgram, SubformulaId, TickInterval, TimedMonitorPlan,
     };
-    use fsl_semantics::check::Activation;
     let formula = "always (holds(c.versionNumber = 2) implies eventually[0 ms, 3 ms] holds(c.versionNumber = 3))";
     let (package, _) = checked_clause(formula);
     let clause = package.graph().temporal_clauses()[0].clause();
@@ -541,6 +541,7 @@ fn admission_refuses_each_component_replaced_alone() {
         MonitorProgram::new(
             root,
             program.formula().clone(),
+            program.evaluator_formula().clone(),
             activation,
             atoms,
             program.guard().map(|(body, slots)| (body.clone(), slots)),
@@ -756,7 +757,7 @@ fn a_swapped_atom_or_guard_body_changes_the_plan_id() {
     let other_guard = premise_plan_on(&formula(2), &guarded(7), &base_target());
     let program = plan.program();
     let (guard, guard_slots) = program.guard().expect("a guarded clause");
-    let rebuild = |atoms: Vec<MonitorAtom>, guard: &fsl_semantics::check::CheckedBody| {
+    let rebuild = |atoms: Vec<MonitorAtom>, guard: &fsl_semantics::CheckedBody| {
         TimedMonitorPlan::new(
             plan.subject().clone(),
             plan.binding().clone(),
@@ -765,6 +766,7 @@ fn a_swapped_atom_or_guard_body_changes_the_plan_id() {
             MonitorProgram::new(
                 program.root(),
                 program.formula().clone(),
+                program.evaluator_formula().clone(),
                 program.activation(),
                 atoms,
                 Some((guard.clone(), guard_slots)),

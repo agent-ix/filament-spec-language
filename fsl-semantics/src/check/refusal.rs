@@ -8,11 +8,12 @@ use filament_exact::{IllTyped, IllTypedCause};
 use filament_exact::{Integer, TextProfile, ValueType};
 use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::AccessOrdering;
 use filament_semantic_value::semantic_node::IdentityRefusal;
-use fsl_forms::{AccessOrdering, BinaryOperator};
+use fsl_forms::BinaryOperator;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_foundation::MemoryModelName;
 use fsl_foundation::Setting;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
@@ -1357,6 +1358,10 @@ pub enum ExcludedClauseForm {
     /// A guard disjunct that constrains no clock (`GJ-01`): a `clock_guard`
     /// part names at least one constraint.
     DataOnlyDisjunct,
+    /// A disjunct of a claim predicate that reads a clock which constrains
+    /// no clock itself: a `clock_predicate` part names at least one
+    /// constraint (FSpec FR-322 "Clock-reading predicate expression").
+    DataOnlyPredicateDisjunct,
     /// A clock collection written other than by a reset of its elements: a
     /// collection literal, `filter` and the like (`CW-01`, `CW-02`).
     CollectionWrite,
@@ -1373,6 +1378,9 @@ impl ExcludedClauseForm {
     pub const fn description(self) -> &'static str {
         match self {
             Self::DataOnlyDisjunct => "a guard disjunct that constrains no clock",
+            Self::DataOnlyPredicateDisjunct => {
+                "a claim predicate disjunct that constrains no clock"
+            }
             Self::CollectionWrite => "a clock collection written other than by a reset",
             Self::PresenceDrop => "a clock place set absent",
             Self::ElementDataSelection => "a reset by selection that reads the element's data",
@@ -1849,7 +1857,7 @@ pub enum TemporalCause {
     /// open end with `a = b`. Located at the interval.
     InvalidTimedInterval {
         /// Which condition the bounds broke.
-        reason: fsl_foundation::bound::InvalidTimedInterval,
+        reason: filament_semantic_value::bound::InvalidTimedInterval,
         /// The interval's span.
         span: Span,
     },
@@ -3398,7 +3406,7 @@ pub enum CheckCause {
     /// invariant.
     UnanchoredResult {
         /// The state clause kind, or `None` outside a state clause.
-        clause: Option<fsl_forms::StateClauseKind>,
+        clause: Option<filament_semantic_value::temporal::StateClauseKind>,
         /// The operation the clause names, or `None` when it names none.
         operation: Option<String>,
     },
@@ -4323,7 +4331,7 @@ impl SemanticCheckRefusal {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::{CheckCause, CheckingLimitKind, CheckingStage, KeyFault, Setting, StageLimitCause};
     use fsl_foundation::diagnostic::Code;

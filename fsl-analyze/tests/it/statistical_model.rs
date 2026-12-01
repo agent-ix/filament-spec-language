@@ -4,11 +4,14 @@
 //! FR-188's behaviours drawn from the subject, each read by the layer-5
 //! evaluator.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Condvar, Mutex};
+use std::{collections::HashMap, thread::ThreadId};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Integer, Rational, Value};
 use filament_semantic_value::catalog::UndefinedReason;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
     check_sampled, check_statistical, witness_reader, witness_reader_with_timed_sampling,
     BehaviourSampler, Drawn, QuantileComparison, RegenerationWalk, Sample, SampleHalt,
@@ -21,7 +24,6 @@ use fsl_eval::simulation::model::{ExpansionLimits, TimedSystem};
 use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledDisagreement};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::statistical::{
     replay_sampled_witness, Confidence, Decision, MeasureValue, SampledParity,
     SampledWitnessReplay, StatisticalLimit, StatisticalLimits, StatisticalMethod,
@@ -343,12 +345,11 @@ fn sampled_request<'a>(
     }
 }
 
-/// Two real binding tests execute serially with the same per-test
-/// confidence. The minimum allowance that completes either alone cannot be
-/// replenished when the second test starts.
-#[trace("FR-120-AC-35", "FR-192-AC-8")]
+/// Two real binding tests share one cumulative allowance in ascending logical
+/// order, regardless of the requested worker count.
+#[trace("FR-120-AC-35", "FR-191-AC-8", "FR-192-AC-8")]
 #[test]
-fn serial_binding_tests_share_the_probability_work_allowance() {
+fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     let claims = "probabilistic One using ev on M over (n: M::Node) under Steady on origin with alpha 0.2, beta 0.2, indifference 0.4 { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }\nprobabilistic Two using ev on M over (n: M::Node) under Steady on origin with alpha 0.4, beta 0.4, indifference 0.4 { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }";
     let model = prob_world::health(
         "self.healthy = pre(self.healthy)",
@@ -695,12 +696,11 @@ fn sampled_seven_reproduces_a_stopped_prefix_and_seed_eight_changes_it() {
     // no obligation-identity field exists at this seam to compare by seed.
 }
 
-/// FR-191-AC-6: native model requests preserve the serial model-work order
-/// for every requested worker count, while a real concurrent sampler
-/// completes high trace indices first and is merged in trace order.
-#[trace("TC-1417", "FR-191-AC-6")]
+/// FR-191-AC-6 and AC-8: native model requests return the same results for
+/// every supported worker count and preserve ordered cumulative model work.
+#[trace("TC-1417", "FR-191-AC-6", "FR-191-AC-8")]
 #[test]
-fn worker_counts_preserve_model_results_and_merge_concurrent_samples_by_trace() {
+fn worker_counts_preserve_model_results_and_cumulative_order() {
     let service = service();
     let limited = StatisticalLimits {
         max_samples: 100,
@@ -838,6 +838,362 @@ fn worker_counts_preserve_model_results_and_merge_concurrent_samples_by_trace() 
         .all(|batch| batch[0] == *batch.iter().max().expect("nonempty batch")));
 }
 
+/// FR-191-AC-8: timed model samples use the same ordered work prefix at every
+/// supported worker count.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn timed_model_worker_counts_preserve_the_ordered_work_prefix() {
+    let world = timed_late_world(
+        "delay M::Call::finish ~ discrete { 1 ms: 1 };",
+        "probability >= 0.5",
+        3,
+    );
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("RareLate")
+        .expect("the timed probability claim checks");
+    let limits = StatisticalLimits {
+        max_samples: 8,
+        max_draws: 8,
+        ..StatisticalLimits::default()
+    };
+    let run_with = |workers| {
+        check_statistical(
+            StatisticalRequest {
+                workers,
+                subject: ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                sampler: sampler(),
+                limits,
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &Cancel::new(),
+        )
+    };
+    let baseline = run_with(1).expect("the one-worker timed model route runs");
+    for workers in [2, 4, 64] {
+        assert_eq!(run_with(workers), Ok(baseline.clone()), "workers={workers}");
+    }
+}
+
+/// A tight timed work-unit budget has the same first unpaid charge for every
+/// requested worker count, including a request above the host worker ceiling.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn timed_workers_keep_the_first_unpaid_work_unit_in_order() {
+    let world = timed_late_world(
+        "delay M::Call::finish ~ discrete { 1 ms: 1 };",
+        "probability >= 0.5",
+        3,
+    );
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("RareLate")
+        .expect("the timed probability claim checks");
+    let run_with = |workers| {
+        let mut simulation = world.request();
+        simulation.meter.work_units = 1;
+        check_statistical(
+            StatisticalRequest {
+                workers,
+                subject: ModelSubject {
+                    simulation,
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                sampler: sampler(),
+                limits: StatisticalLimits {
+                    max_samples: 8,
+                    max_draws: 8,
+                    ..StatisticalLimits::default()
+                },
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &Cancel::new(),
+        )
+    };
+    let one = run_with(1).expect("one-worker timed check returns its bounded outcome");
+    assert!(matches!(
+        &one,
+        StatisticalOutcome::Stopped {
+            stop: StatisticalStop::Expansion(fsl_eval::simulation::ExpansionStop {
+                limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
+                    filament_exact::LimitKind::WorkUnits
+                )),
+                ..
+            }),
+            ..
+        }
+    ));
+    for workers in [2, 4, 64, usize::MAX] {
+        assert_eq!(run_with(workers), Ok(one.clone()), "workers={workers}");
+    }
+}
+
+/// The requested worker count is a ceiling, not a request to create an
+/// unbounded number of OS threads.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn model_worker_request_is_capped_to_available_parallelism() {
+    let world = service();
+    let active_workers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let peak_workers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed_active = Arc::clone(&active_workers);
+    let observed_peak = Arc::clone(&peak_workers);
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("P95"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: usize::MAX,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 128,
+                max_draws: 128,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |_, event| match event {
+            fsl_analyze::statistical::ModelSampleEvent::Started => {
+                let active = observed_active.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+                observed_peak.fetch_max(active, std::sync::atomic::Ordering::AcqRel);
+            }
+            fsl_analyze::statistical::ModelSampleEvent::Finished => {
+                observed_active.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            }
+            fsl_analyze::statistical::ModelSampleEvent::Evaluating => {}
+        },
+    )
+    .expect("a huge worker ceiling is safely capped");
+    assert!(matches!(
+        outcome,
+        StatisticalOutcome::Completed(_) | StatisticalOutcome::Stopped { .. }
+    ));
+    let available = std::thread::available_parallelism().map_or(1, |count| count.get());
+    assert_eq!(active_workers.load(std::sync::atomic::Ordering::Acquire), 0);
+    let peak = peak_workers.load(std::sync::atomic::Ordering::Acquire);
+    assert!(peak > 0);
+    assert!(
+        peak <= available,
+        "ran {peak} concurrent workers, ceiling {available}"
+    );
+}
+
+/// FR-191-AC-8: all four owned model workers enter sample evaluation before
+/// ordered candidate admission lets the first trace proceed.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn model_route_overlaps_four_owned_sample_evaluators() {
+    let world = service();
+    let active = Arc::new(AtomicUsize::new(0));
+    let maximum = Arc::new(AtomicUsize::new(0));
+    let evaluating = Arc::new(Barrier::new(4));
+    let observed_active = Arc::clone(&active);
+    let observed_maximum = Arc::clone(&maximum);
+    let observed_evaluating = Arc::clone(&evaluating);
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("P95"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: 4,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 4,
+                max_draws: 4,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |_, event| match event {
+            fsl_analyze::statistical::ModelSampleEvent::Started => {
+                let now = observed_active.fetch_add(1, Ordering::SeqCst) + 1;
+                observed_maximum.fetch_max(now, Ordering::SeqCst);
+            }
+            fsl_analyze::statistical::ModelSampleEvent::Evaluating => {
+                observed_evaluating.wait();
+            }
+            fsl_analyze::statistical::ModelSampleEvent::Finished => {
+                observed_active.fetch_sub(1, Ordering::SeqCst);
+            }
+        },
+    )
+    .expect("the four-worker model run is admitted");
+
+    assert!(matches!(
+        outcome,
+        StatisticalOutcome::Completed(_) | StatisticalOutcome::Stopped { .. }
+    ));
+    assert_eq!(
+        maximum.load(Ordering::SeqCst),
+        4,
+        "all requested model workers overlap"
+    );
+}
+
+/// FR-191-AC-8: parallel model workers are reused across ordered sample batches.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn parallel_model_workers_are_reused_across_sample_batches() {
+    let world = service();
+    let starts_by_worker = Arc::new(Mutex::new(HashMap::<ThreadId, usize>::new()));
+    let observed_starts = Arc::clone(&starts_by_worker);
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("P95"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: 4,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 100,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |_, event| {
+            if matches!(event, fsl_analyze::statistical::ModelSampleEvent::Started) {
+                let mut starts = observed_starts.lock().expect("sample observer lock");
+                *starts.entry(std::thread::current().id()).or_default() += 1;
+            }
+        },
+    )
+    .expect("the four-worker model run is admitted");
+
+    assert!(matches!(
+        outcome,
+        StatisticalOutcome::Completed(_) | StatisticalOutcome::Stopped { .. }
+    ));
+    let starts = starts_by_worker.lock().expect("sample observer lock");
+    assert_eq!(starts.len(), 4, "all four persistent workers sampled");
+    assert!(
+        starts.values().any(|count| *count > 1),
+        "at least one worker must handle samples from multiple batches: {starts:?}"
+    );
+}
+
+/// FR-191-AC-8: a worker panic disconnects only that worker and ends the
+/// ordered batch instead of waiting for the remaining workers' senders.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn model_worker_panic_terminates_the_ordered_batch() {
+    let (finished, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let world = service();
+        let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+            StatisticalRequest {
+                subject: world.subject(),
+                claim: world.claim("P95"),
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                workers: 4,
+                sampler: sampler(),
+                limits: StatisticalLimits {
+                    max_samples: 16,
+                    ..StatisticalLimits::default()
+                },
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &Cancel::new(),
+            |trace, event| {
+                if trace == 0
+                    && matches!(event, fsl_analyze::statistical::ModelSampleEvent::Started)
+                {
+                    panic!("injected model worker panic before result delivery");
+                }
+            },
+        );
+        let _ = finished.send(outcome);
+    });
+
+    let outcome = result
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("a panicked worker must not block ordered result collection");
+    assert!(
+        matches!(outcome, Ok(StatisticalOutcome::Stopped { .. })),
+        "worker loss stops sampling with a result: {outcome:?}"
+    );
+}
+
+/// FR-191-AC-8: model-worker cancellation returns exactly the acknowledged
+/// logical prefix, independent of the number of started workers.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn model_worker_cancellation_keeps_the_one_worker_prefix() {
+    let world = service();
+    let run = |workers| {
+        let cancel = Cancel::new();
+        let observed_cancel = cancel.clone();
+        fsl_analyze::statistical::check_statistical_with_worker_observer(
+            StatisticalRequest {
+                subject: world.subject(),
+                claim: world.claim("P95"),
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                workers,
+                sampler: sampler(),
+                limits: StatisticalLimits {
+                    max_samples: 20,
+                    max_draws: 20,
+                    ..StatisticalLimits::default()
+                },
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &cancel,
+            move |trace, event| {
+                if trace == 0 && event == fsl_analyze::statistical::ModelSampleEvent::Finished {
+                    observed_cancel.cancel(filament_exact::CancelCause::Requested);
+                }
+            },
+        )
+        .expect("the model run retains its cancellation prefix")
+    };
+
+    let one = run(1);
+    let four = run(4);
+    assert_eq!(four, one);
+    assert!(matches!(
+        four,
+        StatisticalOutcome::Stopped {
+            stop: StatisticalStop::Cancelled(filament_exact::CancelCause::Requested),
+            partial,
+            ..
+        } if partial.samples == 1 && partial.draws == 1
+    ));
+}
+
 /// FR-191-AC-7: a zero-worker request is refused before the sampler is called.
 #[trace("TC-1417", "FR-191-AC-7")]
 #[test]
@@ -945,9 +1301,9 @@ fn concurrent_cancellation_discards_unmerged_higher_traces() {
 #[trace("TC-626", "FR-191-AC-3")]
 #[test]
 fn source_seed_changes_leave_the_p95_obligation_identity_unchanged() {
-    let first = source_p95_item("fr191-ac3-seed-seven", &["s"], "sprt", 7);
-    let repeated = source_p95_item("fr191-ac3-repeat-seven", &["s"], "sprt", 7);
-    let reseeded = source_p95_item("fr191-ac3-seed-eight", &["s"], "sprt", 8);
+    let first = source_p95_item("fr191-ac3-seed-seven", &["s"], "sprt", 7, "0.01");
+    let repeated = source_p95_item("fr191-ac3-repeat-seven", &["s"], "sprt", 7, "0.01");
+    let reseeded = source_p95_item("fr191-ac3-seed-eight", &["s"], "sprt", 8, "0.01");
 
     assert_eq!(first["record"]["result"], "measured", "{first}");
     assert_eq!(repeated["record"]["result"], "measured", "{repeated}");
@@ -1063,8 +1419,10 @@ fn sampled_two_test_provenance_keeps_bindings_and_method() {
 #[trace("TC-626", "FR-191-AC-4")]
 #[test]
 fn source_two_test_p95_provenance_keeps_identity_across_methods() {
-    let okamoto = source_p95_item("fr191-ac4-okamoto", &["a", "b"], "okamoto", 7);
-    let sprt = source_p95_item("fr191-ac4-sprt", &["a", "b"], "sprt", 7);
+    // AC-4 constrains provenance, not the confidence width or sample count.
+    // The 1/40 band around 19/20 stays strictly inside (0, 1).
+    let okamoto = source_p95_item("fr191-ac4-okamoto", &["a", "b"], "okamoto", 7, "0.025");
+    let sprt = source_p95_item("fr191-ac4-sprt", &["a", "b"], "sprt", 7, "0.025");
 
     assert_eq!(okamoto["record"]["result"], "measured", "{okamoto}");
     assert_eq!(sprt["record"]["result"], "measured", "{sprt}");
@@ -1078,7 +1436,8 @@ fn source_two_test_p95_provenance_keeps_identity_across_methods() {
             .as_array()
             .expect("the source verdict records test provenance");
         assert_eq!(tests.len(), 2, "{result}");
-        for (index, key) in ["a", "b"].into_iter().enumerate() {
+        // FSpec FR-181 spells reference identities as lowercase UTF-8 hex.
+        for (index, identity) in ["61", "62"].into_iter().enumerate() {
             let test = &tests[index];
             assert_eq!(
                 test["index"],
@@ -1086,7 +1445,7 @@ fn source_two_test_p95_provenance_keeps_identity_across_methods() {
                 "{test}"
             );
             assert_eq!(test["initial_state"], 0, "{test}");
-            assert_eq!(test["binding"]["identity"], key, "{test}");
+            assert_eq!(test["binding"]["identity"], identity, "{test}");
             assert_eq!(test["first_trace_index"], index.to_string(), "{test}");
             let first = test["first_trace_index"]
                 .as_str()
@@ -1265,8 +1624,15 @@ fn service() -> World {
 
 /// Runs the actual EN-4 source route over the service model with one binding
 /// test for each live server key, returning the emitted P95 item.
-fn source_p95_item(name: &str, keys: &[&str], method: &str, seed: u64) -> serde_json::Value {
-    let model = prob_world::service(&p95("P95", 5));
+fn source_p95_item(
+    name: &str,
+    keys: &[&str],
+    method: &str,
+    seed: u64,
+    indifference: &str,
+) -> serde_json::Value {
+    let claim = p95("P95", 5).replace("indifference 0.01", &format!("indifference {indifference}"));
+    let model = prob_world::service(&claim);
     let (unit, package) = model.unit_and_receiver_scoped_document();
     let snapshot = json!({
         "format": "filament.state.snapshot/v1",
@@ -1290,11 +1656,13 @@ fn source_p95_item(name: &str, keys: &[&str], method: &str, seed: u64) -> serde_
         &unit,
         &package,
         &[snapshot.to_string().into_bytes()],
+        // The source fixtures check completed provenance under their explicit
+        // confidence settings, with a finite work budget for real sampling.
         json!({"items": [{"claim": "P95", "probabilistic": {
             "evidence": "statistical",
             "method": {"type": method},
             "seed": seed.to_string(),
-        }}]}),
+        }}], "limits": {"accounting": {"work_units": 100_000_000}}}),
     );
     let document = analyze_source(&request).document();
     let [item] = document["items"]
@@ -1419,7 +1787,7 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload(workload_name)
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -1533,7 +1901,7 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
     let workload = quantized_world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload(workload_name)
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -1939,7 +2307,7 @@ fn an_elapsed_witness_replays_over_the_window_that_starts_at_a() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -3568,6 +3936,50 @@ fn accumulate_and_steps_within_a_time_horizon_read_the_window_positions() {
     }
 }
 
+/// FSpec FR-410 "Sampled witness": a timed run's witness carries `end`, each
+/// step its delay, the draw of the racing identity and its reward. `send`
+/// lands at 2 ms; the `reply` drawn there lands at 12 ms, past the window, so
+/// the run ends `crossing` with that step.
+#[trace("FSpec-TC-431", "FSpec-FR-410-AC-14")]
+#[test]
+fn a_timed_witness_is_spelled_with_its_delays_and_run_end() {
+    let claim = "probability >= 0.5 [eventually[0 ms, 5 ms] holds(c.phase = 2)]";
+    let world = window_world(2, Some(10), COSTS, claim);
+    let outcome = run_timed_method(
+        &world,
+        "Probe",
+        StatisticalMethod::Okamoto,
+        7,
+        fsl_replay::statistical::TimedSampling::default(),
+        1,
+    );
+    let verdict = completed(outcome);
+    assert_eq!(verdict.witnesses.len(), 1);
+    let witness = verdict.witnesses[0]
+        .wire
+        .as_ref()
+        .expect("the run spells its witness")
+        .as_ref()
+        .expect("every member has a spelling");
+    crate::statistical_witness_wire::assert_schema_admits(witness);
+    let milliseconds = |value: i64| json!({"numerator": value.to_string(), "denominator": "1"});
+    let steps = witness["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 1, "{witness}");
+    assert_eq!(witness["end"]["type"], "crossing", "{witness}");
+    for (step, delay, cost) in [(&steps[0], 2, "1"), (&witness["end"]["step"], 10, "3")] {
+        assert_eq!(step["delay"], milliseconds(delay), "{step}");
+        assert_eq!(step["scheduled"], step["transition"], "no random argument");
+        assert_eq!(step["random"], json!([]), "{step}");
+        assert_eq!(
+            step["draws"][0]["delay"],
+            json!({"identity": step["scheduled"], "delay": milliseconds(delay)}),
+            "{step}"
+        );
+        assert_eq!(step["rewards"][0]["name"], "cost", "{step}");
+        assert_eq!(step["rewards"][0]["value"]["value"], cost, "{step}");
+    }
+}
+
 /// FR-254-AC-6: the positions are stamped 0, 0, 2 and 4 ms.
 #[trace("TC-709", "FR-254-AC-6")]
 #[test]
@@ -4112,7 +4524,7 @@ fn first_race(
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let at = fsl_eval::simulation::ChoicePoint {
@@ -4313,7 +4725,7 @@ fn a_witness_over_two_point_laws_replays() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let cancel = Cancel::new();
@@ -4388,7 +4800,12 @@ fn replay_recorded(
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let model = world.package.graph().probabilistic_model();
     let claim = model.claim(claim).expect("the claim checks");
-    let workload = model.workload("Even").expect("the workload checks");
+    let workload = world
+        .package
+        .graph()
+        .evaluator_probabilistic_model()
+        .workload("Even")
+        .expect("the workload checks");
     let cancel = Cancel::new();
     let mut reader = witness_reader(&system, &world.package, claim, &sampler(), &cancel)
         .expect("the timed claim is readable");
@@ -4810,7 +5227,7 @@ fn tie_run(
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let initial = timed.initial().remove(0);
@@ -4842,7 +5259,7 @@ fn tie_replay(
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let initial = timed.initial().remove(0);
@@ -5008,7 +5425,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .expect("the workload checks");
     let initial = timed.initial().remove(0);
@@ -5180,7 +5597,7 @@ mod time_window_exact {
             record
                 .probabilistic_counterexample
                 .as_ref()
-                .map(|witness| ratio(1, 1).sub(witness.mass()))
+                .map(|witness| ratio(1, 1).sub(witness.mass().expect("replayed path-set mass")))
         };
         (word, value)
     }
@@ -5405,17 +5822,22 @@ mod time_window_exact {
         )
     }
 
-    /// FR-204-AC-37: under every scheduler, with a free delay and on the
-    /// region route the window claim stops typed, with no value (pending
-    /// QSL-3683).
+    /// FR-204-AC-37: under a workload with a free delay, and on the region
+    /// route under a workload and under every scheduler, the window claim
+    /// stops typed, with no value (pending QSL-3683).
     #[trace("TC-709", "FR-204-AC-37")]
     #[test]
     fn exact_pending_window_forms_stop_typed() {
         let pending = ("unsupported/not-yet-implemented".to_owned(), None);
         assert_eq!(
-            exact_settled(&send_under(Some("10 ms: 1"), "", "every scheduler", W1)),
+            exact_settled(&send_under(
+                Some("10 ms: 1"),
+                "time invariant Early when { self.phase = 0 } { self.x < 9 ms }\n",
+                "every scheduler",
+                W1
+            )),
             pending,
-            "every scheduler"
+            "region route under every scheduler"
         );
         assert_eq!(
             exact_settled(&send_under(None, "", "Even", W1)),
@@ -5432,6 +5854,53 @@ mod time_window_exact {
             pending,
             "region route"
         );
+    }
+
+    /// FR-204-AC-37: with a fairness set, with mixed given and free delays,
+    /// and over a free subject that can time-lock, the region process is not
+    /// built: each window claim settles `incomplete`, route unavailable,
+    /// never `unsupported`.
+    #[trace("TC-709", "FR-204-AC-37")]
+    #[test]
+    fn exact_window_forms_without_a_built_region_are_route_unavailable() {
+        for (route, world) in [
+            (
+                "fairness set",
+                send_under(
+                    Some("10 ms: 1"),
+                    "",
+                    "every scheduler fair weak Call::send",
+                    W1,
+                ),
+            ),
+            (
+                "mixed delays",
+                send_under(
+                    None,
+                    "delay M::Call::send ~ discrete { 2 ms: 1 };\n",
+                    "every scheduler",
+                    W1,
+                ),
+            ),
+            (
+                "free delays with a time-lock",
+                send_under(
+                    None,
+                    "time invariant Done when { self.phase = 2 } { self.x <= 9 ms }\n",
+                    "every scheduler",
+                    W1,
+                ),
+            ),
+        ] {
+            let record = settle(&world);
+            assert_eq!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(&TerminalValue::Incomplete(
+                    fsl_replay::IncompleteCause::RouteUnavailableRegionMdp
+                )),
+                "{route}: {record:#?}"
+            );
+        }
     }
 
     /// FR-204-AC-37: with `retry` at cost 1 on the leaky cycle each retry
@@ -5457,6 +5926,129 @@ mod time_window_exact {
                 }
             )),
             "{record:#?}"
+        );
+    }
+
+    /// QSL-3842's unchanged model and default limits must stop the positive-
+    /// reward `finish` loop at the default product byte budget before the
+    /// process cap is exhausted.
+    #[trace("TC-3248", "FR-1053-AC-2")]
+    #[test]
+    #[ignore = "QSL-3842: digital product byte-meter implementation is pending"]
+    fn default_limits_stop_the_positive_reward_timed_loop_before_memory_exhaustion() {
+        let world = timed_world_with(
+            &[
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+                ("finish", &["phase"]),
+            ],
+            &format!(
+                "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+                 delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
+                 pre Finish using v on M::Call::finish {{ self.phase >= 1 }}\n\
+                 post Finished using v on M::Call::finish {{ self.phase = 2 }}\n\
+                 delay M::Call::finish ~ discrete {{ 0 ms: 1 }};\n\
+                 {COSTS}reward cost on M::Call::finish = 1;\n\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \
+                 weight Call::finish = 1; }}\n\
+                 probabilistic Probe using ev on M over (c: M::Call) \\
+                 under every scheduler on origin with alpha 0.4, beta 0.4, \\
+                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \\
+                 over [0, 5 ms] weighted by cost) <= 0.58 }}\n"
+            ),
+        );
+
+        let record = settle(&world);
+        assert!(
+            matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(&TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ExactProbMaxStates,
+                    value: 1_073_741_824,
+                    required: None,
+                }))
+            ),
+            "the product stops with the default byte ceiling instead of OOM/no record: {record:#?}"
+        );
+        let item = record
+            .outcome_item(&world.package)
+            .expect("a terminal outcome item")
+            .expect("the outcome item spells");
+        let wire = serde_json::to_value(item).expect("the outcome serializes");
+        assert_eq!(wire["cause"]["limit"], "max_states", "{wire:#?}");
+        assert_eq!(wire["cause"]["value"], 1_073_741_824, "{wire:#?}");
+        assert_eq!(
+            wire["cause"]["setting"], "exact_prob.max_product_working_bytes",
+            "{wire:#?}"
+        );
+    }
+
+    /// FR-1053-AC-1: state-count exhaustion keeps the existing typed
+    /// `ExactProbMaxStates` cause and reports the configured state count as
+    /// `value` with its corresponding setting. The request override case is
+    /// specified in TC-3248 for the implementation change that adds the new
+    /// request field.
+    #[trace("TC-3248", "FR-1053-AC-1")]
+    #[test]
+    #[ignore = "QSL-3842: byte-meter request setting and cause detail await implementation"]
+    fn state_count_exhaustion_reports_its_configured_limit() {
+        let world = timed_world_with(
+            &[
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+                ("finish", &["phase"]),
+            ],
+            &format!(
+                "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+                 delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
+                 pre Finish using v on M::Call::finish {{ self.phase >= 1 }}\n\
+                 post Finished using v on M::Call::finish {{ self.phase = 2 }}\n\
+                 delay M::Call::finish ~ discrete {{ 0 ms: 1 }};\n\
+                 {COSTS}reward cost on M::Call::finish = 1;\n\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \\
+                 weight Call::finish = 1; }}\n\
+                 probabilistic Probe using ev on M over (c: M::Call) \\
+                 under every scheduler on origin with alpha 0.4, beta 0.4, \\
+                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \\
+                 over [0, 5 ms] weighted by cost) <= 0.58 }}\n"
+            ),
+        );
+
+        let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+        limits.model.limits.max_states = 64;
+        let record = analyze(fsl_analyze::analyze::exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            request_with(&world, limits),
+        ));
+        assert!(
+            matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(&TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ExactProbMaxStates,
+                    value: 64,
+                    required: None,
+                }))
+            ),
+            "the product stops at the configured state count: {record:#?}"
+        );
+        let item = record
+            .outcome_item(&world.package)
+            .expect("a terminal outcome item")
+            .expect("the outcome item spells");
+        let wire = serde_json::to_value(item).expect("the outcome serializes");
+        assert_eq!(wire["cause"]["limit"], "max_states", "{wire:#?}");
+        assert_eq!(wire["cause"]["value"], 64, "{wire:#?}");
+        assert_eq!(
+            wire["cause"]["setting"], "exact_prob.max_states",
+            "{wire:#?}"
         );
     }
 
@@ -5652,5 +6244,615 @@ mod time_window_exact {
             check(&world, &minimum),
             Err(ProbabilityDocumentError::OptimizationMismatch)
         ));
+    }
+
+    // --- Under every scheduler (FR-204-AC-30 to AC-34, AC-39) -----------------
+
+    use fsl_analyze::exact_probabilistic::{ProbBuild, ProbProduct, ProductAction};
+    use fsl_replay::{InconclusiveCause, ProbabilisticCounterexample};
+
+    const STEPS_AT_MOST_2: &str =
+        "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]";
+    const STEPS_AT_MOST_2_UPPER: &str =
+        "probability <= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]";
+    const STEPS_AT_LEAST_2: &str =
+        "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms >= 2]";
+    const FRACTION_5: &str =
+        "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost)";
+    const FRACTION_1: &str =
+        "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost)";
+    const SEND_BY: &str = "time invariant SendBy when { self.phase = 0 } { self.x <= 2 ms }\n";
+
+    fn claim_under(scheduler: &str, claim: &str) -> String {
+        format!(
+            "probabilistic Probe using ev on M over (c: M::Call) under {scheduler} on origin\n\
+             with alpha 0.4, beta 0.4, indifference 0.05\n\
+             {{ {claim} }}\n"
+        )
+    }
+
+    /// AC-29's `Send` (`send` given 2 ms at cost 1) with `reply` taking
+    /// `reply` at cost 3, and a second operation from `phase = 1`, `name`,
+    /// guarded `pre`, setting `post`, given 0 ms at cost `cost`; the claim is
+    /// read under every scheduler.
+    fn raced(
+        reply: &str,
+        (name, modifies): (&str, &[&str]),
+        pre: &str,
+        post: &str,
+        cost: u32,
+        claim: &str,
+    ) -> crate::timed_world::World {
+        let upper = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
+        timed_world_with(
+            &[
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+                (name, modifies),
+            ],
+            &format!(
+                "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+                 delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 delay M::Call::reply ~ discrete {{ {reply} }};\n\
+                 pre {upper} using v on M::Call::{name} {{ {pre} }}\n\
+                 post {upper}Done using v on M::Call::{name} {{ {post} }}\n\
+                 delay M::Call::{name} ~ discrete {{ 0 ms: 1 }};\n\
+                 {COSTS}reward cost on M::Call::{name} = {cost};\n\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \
+                 weight Call::{name} = 1; }}\n\
+                 {}",
+                claim_under("every scheduler", claim)
+            ),
+        )
+    }
+
+    /// AC-30's tie of `reply` and `retry` (`phase = 1` to itself) at 2 ms.
+    fn tie(retry_cost: u32, claim: &str) -> crate::timed_world::World {
+        raced(
+            "0 ms: 1",
+            ("retry", &["phase"]),
+            "self.phase = 1",
+            "self.phase = 1",
+            retry_cost,
+            claim,
+        )
+    }
+
+    /// AC-31's tie of `reply` and `finish` (`phase >= 1` to 2, setting
+    /// `late`, so it fires once).
+    fn finishing(claim: &str) -> crate::timed_world::World {
+        raced(
+            "0 ms: 1",
+            ("finish", &["phase", "late"]),
+            "self.phase >= 1 and not self.late",
+            "self.late and self.phase = 2",
+            1,
+            claim,
+        )
+    }
+
+    /// AC-33's `Send` with no `delay` line and no clock guard, with
+    /// `invariant`, and a free `retry` (`phase = 1` to itself, cost 0) when
+    /// `retry`.
+    fn free(invariant: &str, retry: bool, claim: &str) -> crate::timed_world::World {
+        let mut operations: Vec<(&str, &[&str])> =
+            vec![("send", &["phase"]), ("reply", &["phase"])];
+        let mut declarations = String::new();
+        let mut weight = "";
+        if retry {
+            operations.push(("retry", &["phase"]));
+            declarations = "pre Retry using v on M::Call::retry { self.phase = 1 }\n\
+                            post Retried using v on M::Call::retry { self.phase = 1 }\n\
+                            reward cost on M::Call::retry = 0;\n"
+                .to_owned();
+            weight = "weight Call::retry = 1;";
+        }
+        timed_world_with(
+            &operations,
+            &format!(
+                "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 {COSTS}{declarations}{invariant}\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; {weight} }}\n\
+                 {}",
+                claim_under("every scheduler", claim)
+            ),
+        )
+    }
+
+    /// The outcome of a settled item and its value: a proof's certified
+    /// value or a refuting subsystem's initial value. A path-set refutation
+    /// has neither; [`path_mass`] reads its mass.
+    fn every(world: &crate::timed_world::World) -> (String, Option<Rational>) {
+        let (word, value) = exact_settled(world);
+        let by_paths = word == "refuted" && subsystem_value(&settle(world)).is_none();
+        (word, if by_paths { None } else { value })
+    }
+
+    /// The mass of the violating paths of a path-set refutation.
+    fn path_mass(world: &crate::timed_world::World) -> Rational {
+        let record = settle(world);
+        assert!(subsystem_value(&record).is_none(), "{record:#?}");
+        record
+            .probabilistic_counterexample
+            .as_ref()
+            .unwrap_or_else(|| panic!("a witness: {record:#?}"))
+            .mass()
+            .expect("replayed path-set mass")
+            .clone()
+    }
+
+    fn refuted_by_paths() -> (String, Option<Rational>) {
+        ("refuted".to_owned(), None)
+    }
+
+    /// FSpec FR-421-AC-18 and FR-204-AC-39: each race state has one drawn
+    /// outcome with one winner, so every scheduler reads the workload's
+    /// values; the proofs' documents state `minimum` and the checker accepts
+    /// them.
+    #[trace("TC-709", "FR-204-AC-39", "FSpec-FR-421-AC-18")]
+    #[test]
+    fn every_scheduler_reads_a_run_with_no_choice() {
+        let send = |claim: &str| send_under(Some("10 ms: 1"), "", "every scheduler", claim);
+        assert_eq!(every(&send(W1)), refuted(ratio(3, 4)));
+        for claim in [
+            "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]",
+            "probability >= 0.5 [accumulate cost from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 4]",
+        ] {
+            let world = send(claim);
+            assert_eq!(every(&world), proved(ratio(1, 1)), "{claim}");
+            let document = document_of(&settle(&world));
+            assert_eq!(document["objective"]["optimization"], "minimum", "{claim}");
+            assert!(
+                matches!(
+                    check(&world, &document),
+                    Ok(ExactProbabilityCertificateCheck::Accepted(_))
+                ),
+                "{claim}"
+            );
+        }
+    }
+
+    #[trace("TC-639", "FR-204-AC-30")]
+    #[test]
+    fn every_scheduler_picks_the_order_of_a_tie() {
+        let low = tie(0, STEPS_AT_MOST_2);
+        assert_eq!(every(&low), refuted_by_paths());
+        assert_eq!(path_mass(&low), ratio(1, 1), "value 0 under `>=`");
+        let high = tie(0, STEPS_AT_MOST_2_UPPER);
+        assert_eq!(every(&high), refuted_by_paths());
+        assert_eq!(path_mass(&high), ratio(1, 1), "value 1 under `<=`");
+        let fraction = |bound: &str| tie(1, &format!("{FRACTION_5} {bound}"));
+        assert_eq!(every(&fraction("<= 0.78")), refuted(ratio(4, 5)));
+        assert_eq!(every(&fraction(">= 0.78")), refuted(ratio(3, 4)));
+        assert_eq!(every(&fraction(">= 0.7")), proved(ratio(3, 4)));
+    }
+
+    #[trace("TC-639", "FR-204-AC-31")]
+    #[test]
+    fn every_scheduler_weighs_each_picked_step_by_its_own_reward() {
+        let accumulate = finishing(
+            "probability >= 0.5 [accumulate cost from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 4]",
+        );
+        assert_eq!(every(&accumulate), proved(ratio(1, 1)));
+        assert_eq!(
+            every(&finishing(&format!("{FRACTION_5} <= 0.58"))),
+            refuted(ratio(3, 5))
+        );
+    }
+
+    #[trace("TC-639", "FR-204-AC-32")]
+    #[test]
+    fn every_scheduler_decides_a_leaky_tie() {
+        let leaky = |bound: &str| {
+            raced(
+                "0 ms: 1, 1 ms: 1",
+                ("retry", &["phase"]),
+                "self.phase = 1",
+                "self.phase = 1",
+                0,
+                &format!(
+                    "probability {bound} [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 3]"
+                ),
+            )
+        };
+        assert_eq!(every(&leaky(">= 0.5")), proved(ratio(1, 2)));
+        assert_eq!(every(&leaky("<= 0.75")), proved(ratio(3, 4)));
+        // The product has a zero-delay cycle, so the refutation is the
+        // `time-window-measure` document, not a path set.
+        assert_eq!(every(&leaky(">= 0.6")), refuted(ratio(1, 2)));
+    }
+
+    #[trace("TC-639", "FR-204-AC-33")]
+    #[test]
+    fn every_scheduler_chooses_free_delays() {
+        let low = free("", false, STEPS_AT_MOST_2);
+        assert_eq!(every(&low), refuted_by_paths());
+        assert_eq!(path_mass(&low), ratio(1, 1), "value 0 under `>=`");
+        let high = free("", false, STEPS_AT_MOST_2_UPPER);
+        assert_eq!(every(&high), refuted_by_paths());
+        assert_eq!(path_mass(&high), ratio(1, 1), "value 1 under `<=`");
+        assert_eq!(
+            every(&free("", true, STEPS_AT_LEAST_2)),
+            proved(ratio(1, 1))
+        );
+    }
+
+    #[trace("TC-639", "FR-204-AC-34")]
+    #[test]
+    fn every_scheduler_values_a_zero_delay_self_loop_at_its_best_exit() {
+        for retry in [false, true] {
+            let fraction = |bound: &str| free(SEND_BY, retry, &format!("{FRACTION_1} {bound}"));
+            assert_eq!(
+                every(&fraction("<= 0.8")),
+                proved(ratio(3, 4)),
+                "retry {retry}"
+            );
+            assert_eq!(
+                every(&fraction(">= 0.5")),
+                refuted(ratio(0, 1)),
+                "retry {retry}"
+            );
+        }
+        // `retry` ties the best exit's value at each member of its loop; the
+        // witness takes the exit, so its chain is absorbing and replays.
+        let high = free(SEND_BY, true, &format!("{FRACTION_1} <= 0.5"));
+        assert_eq!(every(&high), refuted(ratio(3, 4)));
+        let product = product_of(&high);
+        let members: Vec<Vec<u8>> = retry_loops(&product)
+            .into_iter()
+            .map(|state| key_bytes(&product, state))
+            .collect();
+        let record = settle(&high);
+        let reached: Vec<_> = record
+            .probabilistic_counterexample
+            .as_ref()
+            .expect("a witness")
+            .evidence()
+            .scheduler
+            .iter()
+            .filter(|(key, _)| members.iter().any(|member| member == key.as_bytes()))
+            .collect();
+        assert!(!reached.is_empty(), "the witness enters the loop");
+        let retry = retry_loops(&product)[0];
+        let (retry, _) = schedule_at(&high, &product, retry, "retry");
+        for (_, choice) in reached {
+            assert_ne!(
+                *choice,
+                fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
+                    fsl_replay::ProductAction::Identity(retry.clone())
+                )
+            );
+        }
+    }
+
+    fn product_of(world: &crate::timed_world::World) -> ProbProduct {
+        match fsl_analyze::exact_probabilistic::build_product(request(world), &Cancel::new()) {
+            Ok(ProbBuild::Built(product)) => product,
+            other => panic!("a product: {other:?}"),
+        }
+    }
+
+    /// The operation an edge's choice names, or the choice's own name.
+    fn choice_name(choice: &ProductAction) -> String {
+        match choice {
+            ProductAction::Identity(identity) => identity.operation.clone(),
+            other => format!("{other:?}"),
+        }
+    }
+
+    fn choices_of(product: &ProbProduct, state: usize) -> std::collections::BTreeSet<String> {
+        product
+            .edges
+            .iter()
+            .filter(|edge| edge.from.index() == state)
+            .map(|edge| choice_name(&edge.choice))
+            .collect()
+    }
+
+    /// Whether an identity's operation text names `operation`.
+    fn is_operation(text: &str, operation: &str) -> bool {
+        text.contains(&format!("/{operation}\""))
+    }
+
+    fn names(choices: &std::collections::BTreeSet<String>, operation: &str) -> bool {
+        choices.iter().any(|choice| is_operation(choice, operation))
+    }
+
+    fn key_bytes(product: &ProbProduct, state: usize) -> Vec<u8> {
+        product.states[state]
+            .certificate_state
+            .as_ref()
+            .expect("a timed key")
+            .as_bytes()
+            .to_vec()
+    }
+
+    /// The states with a `retry` edge back to themselves.
+    fn retry_loops(product: &ProbProduct) -> Vec<usize> {
+        product
+            .edges
+            .iter()
+            .filter(|edge| {
+                edge.from == edge.to && is_operation(&choice_name(&edge.choice), "retry")
+            })
+            .map(|edge| edge.from.index())
+            .collect()
+    }
+
+    /// `document` with the value of the state keyed `key` replaced.
+    fn with_value(document: &Json, key: &[u8], numerator: &str) -> Json {
+        let mut altered = document.clone();
+        let state = URL_SAFE_NO_PAD.encode(key);
+        let row = altered["values"]
+            .as_array_mut()
+            .expect("value rows")
+            .iter_mut()
+            .find(|row| row["state"] == state.as_str())
+            .expect("a row of the state");
+        row["value"] = json!({ "numerator": numerator, "denominator": "1" });
+        altered
+    }
+
+    /// The key an `InequalityFails` rejection names.
+    fn fails_at(world: &crate::timed_world::World, document: &Json) -> Vec<u8> {
+        match check(world, document) {
+            Ok(ExactProbabilityCertificateCheck::Rejected(rejection)) => {
+                assert_eq!(
+                    rejection.rule,
+                    ProbabilityCertificateRule::InequalityFails,
+                    "{rejection:?}"
+                );
+                match rejection.at {
+                    fsl_replay::ProbabilityCertificateLocus::ProductState(key) => {
+                        key.as_bytes().to_vec()
+                    }
+                    other => panic!("a state locus: {other:?}"),
+                }
+            }
+            other => panic!("expected a rejection, got {other:?}"),
+        }
+    }
+
+    #[trace("TC-2490", "FR-921-AC-9")]
+    #[test]
+    fn a_window_document_stating_the_wrong_extremum_is_refused() {
+        let steps = send_under(
+            Some("10 ms: 1"),
+            "",
+            "every scheduler",
+            "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]",
+        );
+        let fraction = tie(1, &format!("{FRACTION_5} >= 0.7"));
+        for (world, stated) in [(&steps, "workload"), (&fraction, "maximum")] {
+            let mut document = document_of(&settle(world));
+            assert_eq!(document["objective"]["optimization"], "minimum");
+            document["objective"]["optimization"] = json!(stated);
+            assert!(
+                matches!(
+                    check(world, &document),
+                    Err(ProbabilityDocumentError::OptimizationMismatch)
+                ),
+                "{stated}"
+            );
+        }
+    }
+
+    #[trace("TC-2490", "FR-921-AC-10")]
+    #[test]
+    fn a_loop_member_valued_below_its_best_exit_is_rejected_there() {
+        let world = free("", true, STEPS_AT_LEAST_2);
+        let document = document_of(&settle(&world));
+        let product = product_of(&world);
+        let members = retry_loops(&product);
+        // A member another member leads to is checked after that member,
+        // whose value then reads the forged one; these have none.
+        let entered: Vec<usize> = members
+            .iter()
+            .copied()
+            .filter(|member| {
+                !product.edges.iter().any(|edge| {
+                    edge.to.index() == *member
+                        && edge.from.index() != *member
+                        && members.contains(&edge.from.index())
+                })
+            })
+            .collect();
+        assert!(!entered.is_empty(), "the retry self-loop");
+        for member in entered {
+            let key = key_bytes(&product, member);
+            let forged = with_value(&document, &key, "0");
+            assert_eq!(fails_at(&world, &forged), key);
+        }
+    }
+
+    /// FR-204-AC-34: only the state of `phase = 1`, `x = 3` and window clock
+    /// 2 has neither a unit delay nor anything but `reply` and
+    /// `EnterIdleDelay`.
+    #[trace("TC-2490", "FR-921-AC-11", "FR-204-AC-34")]
+    #[test]
+    fn a_forged_capped_state_is_rejected() {
+        let world = free(SEND_BY, false, &format!("{FRACTION_1} <= 0.8"));
+        let document = document_of(&settle(&world));
+        let product = product_of(&world);
+        let capped: Vec<usize> = (0..product.states.len())
+            .filter(|state| {
+                let choices = choices_of(&product, *state);
+                choices.len() == 2 && names(&choices, "reply") && choices.contains("EnterIdleDelay")
+            })
+            .collect();
+        let [capped] = capped[..] else {
+            panic!("one capped state: {capped:?}");
+        };
+        let before: Vec<usize> = product
+            .edges
+            .iter()
+            .filter(|edge| {
+                edge.to.index() == capped && matches!(edge.choice, ProductAction::UnitDelay)
+            })
+            .map(|edge| edge.from.index())
+            .collect();
+        let [before] = before[..] else {
+            panic!("one predecessor: {before:?}");
+        };
+        let forged = with_value(&document, &key_bytes(&product, capped), "1");
+        let first = key_bytes(&product, capped).min(key_bytes(&product, before));
+        assert_eq!(fails_at(&world, &forged), first);
+    }
+
+    fn tampered(
+        world: &crate::timed_world::World,
+        tamper: impl Fn(&mut ProbabilisticCounterexample),
+    ) -> AnalyzeRecord {
+        analyze(
+            fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
+                fsl_foundation::RequestIndex::new(0),
+                request(world),
+                tamper,
+            ),
+        )
+    }
+
+    fn replay_parity(record: &AnalyzeRecord) -> bool {
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Inconclusive(
+                InconclusiveCause::ReplayParity(_)
+            ))
+        )
+    }
+
+    /// The canonical schedule of the choice at `state` naming `operation`,
+    /// and the state its first edge reaches.
+    fn schedule_at(
+        world: &crate::timed_world::World,
+        product: &ProbProduct,
+        state: usize,
+        operation: &str,
+    ) -> (fsl_replay::Schedule, usize) {
+        let (identity, to) = product
+            .edges
+            .iter()
+            .filter(|edge| edge.from.index() == state)
+            .find_map(|edge| match &edge.choice {
+                ProductAction::Identity(identity)
+                    if is_operation(&identity.operation, operation) =>
+                {
+                    Some((identity.clone(), edge.to.index()))
+                }
+                _ => None,
+            })
+            .expect("the state offers the operation");
+        let schedule =
+            fsl_replay::Schedule::of(&world.system(), &identity).expect("a canonical schedule");
+        (schedule, to)
+    }
+
+    fn row_of(
+        product: &ProbProduct,
+        state: usize,
+        schedule: &fsl_replay::Schedule,
+    ) -> (
+        fsl_replay::ProbabilityProductKey,
+        fsl_replay::ProbabilisticSchedulerChoice,
+    ) {
+        (
+            product.states[state]
+                .certificate_state
+                .clone()
+                .expect("a timed key"),
+            fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
+                fsl_replay::ProductAction::Identity(schedule.clone()),
+            ),
+        )
+    }
+
+    /// Rewrite the witness rows at the states `at` of `world`'s product to the
+    /// choice naming `operation` there.
+    fn picking(world: &crate::timed_world::World, at: &[usize], operation: &str) -> AnalyzeRecord {
+        let product = product_of(world);
+        let rows: Vec<(Vec<u8>, fsl_replay::Schedule)> = at
+            .iter()
+            .map(|state| {
+                let (schedule, _) = schedule_at(world, &product, *state, operation);
+                (key_bytes(&product, *state), schedule)
+            })
+            .collect();
+        let changed = AtomicUsize::new(0);
+        let record = tampered(world, |witness| {
+            for (key, choice) in &mut witness.scheduler {
+                if let Some((_, schedule)) = rows
+                    .iter()
+                    .find(|(row, _)| row.as_slice() == key.as_bytes())
+                {
+                    *choice = fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
+                        fsl_replay::ProductAction::Identity(schedule.clone()),
+                    );
+                    changed.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        });
+        assert!(changed.load(Ordering::Relaxed) > 0, "a row was rewritten");
+        record
+    }
+
+    #[trace("TC-2490", "FR-921-AC-13")]
+    #[test]
+    fn a_window_refutation_with_a_wrong_witness_or_side_is_refused() {
+        // `reply` picked first induces 3/4, which does not exceed 0.78.
+        let world = tie(1, &format!("{FRACTION_5} <= 0.78"));
+        let product = product_of(&world);
+        let ties: Vec<usize> = (0..product.states.len())
+            .filter(|state| {
+                let choices = choices_of(&product, *state);
+                names(&choices, "reply") && names(&choices, "retry")
+            })
+            .collect();
+        let record = picking(&world, &ties, "reply");
+        assert!(replay_parity(&record), "{record:#?}");
+        // `send` at once, then `retry` at a member of the self-loop, never
+        // leaves it.
+        let looping = free(SEND_BY, true, &format!("{FRACTION_1} >= 0.5"));
+        let product = product_of(&looping);
+        let (send, member) = schedule_at(&looping, &product, 0, "send");
+        assert!(retry_loops(&product).contains(&member), "a loop member");
+        let (retry, _) = schedule_at(&looping, &product, member, "retry");
+        let mut rows = vec![row_of(&product, 0, &send), row_of(&product, member, &retry)];
+        rows.sort_by(|left, right| left.0.cmp(&right.0));
+        let record = tampered(&looping, |witness| witness.scheduler = rows.clone());
+        assert!(replay_parity(&record), "{record:#?}");
+        // The honest certificate restated as an upper bound is on the wrong
+        // side of a `<=` claim.
+        let record = tampered(&world, |witness| {
+            let subsystem = witness.subsystem.as_ref().expect("a subsystem");
+            let mut document: Json =
+                serde_json::from_slice(subsystem.as_bytes()).expect("a JSON document");
+            document["kind"] = json!("upper");
+            let bytes = serde_json::to_vec(&document).expect("serializes");
+            *witness.subsystem.as_mut().expect("a subsystem").as_mut() =
+                fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+                    &bytes,
+                    crate::long_run_support::limits(),
+                    &Cancel::new(),
+                )
+                .expect("the restated document reads");
+        });
+        assert!(
+            matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(TerminalValue::Inconclusive(
+                    InconclusiveCause::CertificateRejected {
+                        rule: fsl_replay::CertificateRule::Malformed,
+                        ..
+                    }
+                ))
+            ),
+            "{record:#?}"
+        );
     }
 }

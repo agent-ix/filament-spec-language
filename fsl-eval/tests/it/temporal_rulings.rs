@@ -1187,6 +1187,258 @@ fn twins_pair_their_clock_rows_by_key_and_an_absent_or_unknown_selector_is_refus
     assert!(meter.admitted_charges().is_empty());
 }
 
+/// FR-515-AC-20 / FR-516-AC-32 (TC-1310/1311): the package route reads a
+/// constructed V2 twin node whose occurrence order is 7, 3 while its binding
+/// rows are ordered 3, 7. Selection and authentication follow the occurrence
+/// key through `EvidencePackage::from_read` and `subject`.
+#[trace("FR-515-AC-20", "FR-516-AC-32", "TC-1310", "TC-1311")]
+#[test]
+fn package_twin_occurrences_authenticate_clock_rows_by_key() {
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use fsl_eval::temporal::evidence::EvidencePackage;
+    use fsl_foundation::SourceIdentity;
+    use fsl_package::{
+        emit_checked_with_temporal_selections, read_evaluation_emission, CheckedPackage,
+        ClockConfiguration, TemporalClockSelection, V2ReadLimits,
+    };
+    use fsl_semantics::check::PackageDeclarations;
+    use fsl_semantics::library::LibraryName;
+    use fsl_semantics::model::intake::{package_input, SelectedModels};
+
+    const PROFILE: &str = "filament.temporal.timestamped-event.finite-window/v1";
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         profile t = \"{PROFILE}\";\n\
+         record Counter {{ level: Int[0, 9]; }}\n\
+         temporal First using t over (c: Counter) clock \"stamp-clock\" on origin {{ eventually[0, 2] holds(c.level > 0) }}\n\
+         temporal Second using t over (c: Counter) clock \"stamp-clock\" on origin {{ eventually[0, 2] holds(c.level > 0) }}\n"
+    );
+    let parser_context = fsl_cst::ParserContext::new();
+    let parsed = fsl_cst::parse(
+        &parser_context,
+        SourceIdentity::new("a", "temporal-rulings-occurrence-index"),
+        "temporal-rulings.native",
+        source.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 reads the twin clauses");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the twin clauses");
+    let declarations = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        built,
+        SelectedModels::default(),
+        Vec::new(),
+    )
+    .expect("the package assembles");
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .expect("the twin clauses check");
+    let selections = graph
+        .temporal_clauses()
+        .iter()
+        .map(|clause| {
+            let timestamp_unit = match clause.clause().name() {
+                "First" => "ms",
+                "Second" => "us",
+                name => panic!("unexpected temporal clause {name}"),
+            };
+            TemporalClockSelection::new(
+                graph.source().clone(),
+                clause.clause().span(),
+                ClockConfiguration::TimestampedEvent {
+                    timestamp_unit: timestamp_unit.into(),
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    let package = CheckedPackage::link(graph);
+    let emission = emit_checked_with_temporal_selections(
+        &package,
+        &selections,
+        fsl_package::EmitLimits::fixture(),
+    )
+    .expect("the package emits");
+
+    // The strict reader admits this package shape although the source emitter
+    // assigns consecutive ordinals. Keep every occurrence-keyed wire table
+    // in step with the two renamed ordinals.
+    let mut wire: serde_json::Value =
+        serde_json::from_slice(emission.package().bytes()).expect("the package is JSON");
+    // The wire spells one node identity per table (`node` indexes in the
+    // binding rows, `operand` indexes in the graph), so the twin clause is
+    // found by its identity path, never by comparing raw JSON spellings.
+    let is_clause = |id: &serde_json::Value| id["path"][1] == "temporal_clause";
+    assert_eq!(
+        wire["semantic_graph"]["nodes"]
+            .as_array()
+            .expect("semantic nodes")
+            .iter()
+            .filter(|node| node["semantic_form"] == "temporal_clause" && is_clause(&node["node_id"]))
+            .count(),
+        1,
+        "the twin clauses share exactly one clause node, the only node renumbered"
+    );
+    let renumber = |ordinal: &serde_json::Value| match ordinal.as_u64() {
+        Some(0) => serde_json::Value::from(7),
+        Some(1) => serde_json::Value::from(3),
+        other => panic!("unexpected original occurrence ordinal {other:?}"),
+    };
+    for node in wire["semantic_graph"]["nodes"]
+        .as_array_mut()
+        .expect("semantic nodes")
+    {
+        if node["semantic_form"] == "temporal_clause" && is_clause(&node["node_id"]) {
+            for occurrence in node["occurrences"]
+                .as_array_mut()
+                .expect("claim occurrences")
+            {
+                occurrence["ordinal"] = renumber(&occurrence["ordinal"]);
+            }
+        }
+    }
+    for entry in wire["source_map"].as_array_mut().expect("source map") {
+        if is_clause(&entry["node_id"]) && entry["role"] == "claim" {
+            entry["ordinal"] = renumber(&entry["ordinal"]);
+        }
+    }
+    for table in ["temporal_bindings", "temporal_clause_names"] {
+        let rows = wire[table].as_array_mut().expect("occurrence rows");
+        for row in rows.iter_mut() {
+            row["occurrence"] = renumber(&row["occurrence"]);
+        }
+        rows.sort_by_key(|row| row["occurrence"].as_u64());
+    }
+    if let Some(rows) = wire
+        .get_mut("requirement_items")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        let clause_rows: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| is_clause(&row["claim"]["node"]))
+            .map(|(index, _)| index)
+            .collect();
+        for &index in &clause_rows {
+            let occurrence = &mut rows[index]["claim"]["occurrence"];
+            if occurrence["role"] == "claim" {
+                occurrence["ordinal"] = renumber(&occurrence["ordinal"]);
+            }
+        }
+        if let (Some(&first), Some(&last)) = (clause_rows.first(), clause_rows.last()) {
+            rows[first..=last].sort_by_key(|row| {
+                (
+                    row["claim"]["occurrence"]["role"]
+                        .as_str()
+                        .map(str::to_owned),
+                    row["claim"]["occurrence"]["ordinal"].as_u64(),
+                    row["kind"].as_str().map(str::to_owned),
+                )
+            });
+        }
+    }
+    let forged = emission
+        .clone()
+        .with_package_bytes(serde_json::to_vec(&wire).expect("the package re-encodes"));
+    let no_domains = package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
+    let read = read_evaluation_emission(
+        &package,
+        &forged,
+        LibraryName::new("fixture").expect("a library name"),
+        &no_domains,
+        V2ReadLimits::fixture(),
+        fsl_package::EmitLimits::fixture(),
+        fsl_package::SourceWitnessSupplier::new(&forged),
+    )
+    .expect("the strict reader admits the constructed twin package");
+    let declaration = read
+        .admitted()
+        .temporal_clause_names()
+        .and_then(|rows| rows.first())
+        .expect("the first named clause")
+        .declaration
+        .clone();
+    let evidence =
+        EvidencePackage::from_read(&read, &mut V2ReadLimits::fixture().native_join_budget())
+            .expect("the evaluator reads package rows");
+    let subject = evidence
+        .subject(&declaration, Some(&claim(3)))
+        .expect("ordinal 3 is a declared occurrence");
+    let ordinals: Vec<_> = subject
+        .occurrences
+        .iter()
+        .map(|occurrence| occurrence.occurrence.ordinal)
+        .collect();
+    assert_eq!(ordinals, [7, 3], "the node's occurrence order");
+    assert_eq!(
+        subject
+            .occurrences
+            .iter()
+            .filter_map(|occurrence| occurrence.clock.map(|row| row.occurrence))
+            .collect::<Vec<_>>(),
+        [7, 3],
+        "each package occurrence holds its key-selected clock row"
+    );
+
+    let base = env("on origin", "eventually[0, 2] holds(p)");
+    // Package atom indices number the package graph's atoms, not the source
+    // clause's formula nodes, so the request's atom is the subject's own.
+    let formula = subject.facts.formula();
+    assert_eq!(formula.atom_count(), 1, "the package clause has one atom");
+    let p = (0..u64::try_from(formula.atom_count() + 16).expect("a small count"))
+        .find(|atom| formula.has_atom(*atom))
+        .expect("the one atom has an index");
+    let binding = |unit: &str| fsl_eval::temporal::evidence::TraceBinding {
+        profile: base.binding.profile.clone(),
+        clock_name: base.binding.clock_name.clone(),
+        parameters: ClockConfiguration::TimestampedEvent {
+            timestamp_unit: unit.into(),
+        },
+    };
+    let asked_for = |ordinal, unit| {
+        let mut request = request(
+            &base,
+            (0..3)
+                .map(|index| position(index, &[(p, Valuation::True)]))
+                .collect(),
+        );
+        request.occurrence = Some(claim(ordinal));
+        request.binding = binding(unit);
+        request
+    };
+    for (ordinal, expected, wrong) in [(3, "us", "ms"), (7, "ms", "us")] {
+        let request = asked_for(ordinal, expected);
+        let admitted = evaluate_temporal_evidence(
+            &crate::temporal_activation::producer(),
+            &subject,
+            &request,
+            &mut unlimited(),
+        )
+        .map(|issued| issued.result().clone());
+        assert!(
+            admitted.is_ok(),
+            "ordinal {ordinal} authenticates {expected}: {admitted:?}"
+        );
+        let request = asked_for(ordinal, wrong);
+        expect_refusal(
+            evaluate_temporal_evidence(
+                &crate::temporal_activation::producer(),
+                &subject,
+                &request,
+                &mut unlimited(),
+            )
+            .map(|issued| issued.result().clone()),
+            "binding-mismatch",
+        );
+    }
+}
+
 #[trace("FR-526-AC-12", "TC-1321")]
 #[test]
 fn a_lineage_stop_is_an_ok_result_with_the_requests_ledger_and_the_ceiling_completes() {
@@ -1438,6 +1690,7 @@ fn a_clause_with_no_tick_reach_is_refused_before_anything_is_charged() {
         crate::temporal_trace::Fixture {
             text: String::new(),
             clause: fixture.clause,
+            source_clause: fixture.source_clause,
         },
         "filament.temporal.timestamped-event.finite-window/v1",
         json!({"kind": "timestamped_event", "timestamp_unit": "ms"}),

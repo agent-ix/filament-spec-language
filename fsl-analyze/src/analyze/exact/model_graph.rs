@@ -8,9 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, ObjectReference, Rational};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PredicateReading, Unsteppable};
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityKeyAdmission,
@@ -161,6 +161,8 @@ pub(super) fn distributions(
     let mut admission =
         ProbabilityKeyAdmission::new(scope.meter, scope.storage, storage_bytes, cancel);
     if let Some(workload) = workload {
+        let workload = super::claim_subject::evaluator_workload(system, workload)
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
         let steps = system
             .weighted_steps_with_budget(state, workload, identity, &mut admission, cancel)
             .map_err(|error| admission.expansion_refusal(error))?
@@ -379,16 +381,6 @@ pub(super) fn build(
             choices.push(choice);
         }
         reading.reserve(scope, entry)?;
-        // The scheduled action of each choice, retained beside the state.
-        let hints = choices
-            .len()
-            .saturating_mul(std::mem::size_of::<Option<fsl_replay::Schedule>>())
-            .saturating_add(std::mem::size_of::<(
-                fsl_replay::ProbabilityProductKey,
-                Vec<Option<fsl_replay::Schedule>>,
-            )>())
-            .saturating_add(key.len());
-        reading.reserve(scope, hints)?;
         states.insert(key, Node { terminal, choices });
     }
     Ok(Graph {

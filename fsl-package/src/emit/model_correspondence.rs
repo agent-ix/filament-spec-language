@@ -10,10 +10,10 @@ use filament_contract_model::{
 use filament_exact::{EffectiveId, PathSegment};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::check::wire_id::StructuralIds;
-use fsl_semantics::check::CheckedGraph;
-use fsl_semantics::model::key::EffectiveDeclarationPreimage;
+use fsl_semantics::model::view_declarations::DeclarationRef;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Sink, Writer};
+use quire_canonical::{CanonicalValue, Encode, Sink, Writer};
 
 use super::{node_id, push_scalar_type, source_artifact, EmitRefusal, OutputMeter, GRAPH_V2};
 
@@ -171,19 +171,20 @@ fn visit_model_literals<E>(
 ) -> Result<(), E> {
     visit(LiteralKind::Integer, &view.declarations().len().to_string())?;
     for entry in view.declarations() {
-        visit_preimage(&entry.preimage, visit)?;
+        visit_preimage(entry, visit)?;
     }
     Ok(())
 }
 
 fn visit_preimage<E>(
-    preimage: &EffectiveDeclarationPreimage,
+    entry: DeclarationRef<'_>,
     visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
 ) -> Result<(), E> {
-    visit_optional_effective_id(preimage.owner_effective_type.as_ref(), visit)?;
-    visit_declaration(&preimage.original, visit)?;
-    visit(LiteralKind::Integer, &preimage.derivation.len().to_string())?;
-    for fact in &preimage.derivation {
+    visit_optional_effective_id(entry.owner_effective_type().as_ref(), visit)?;
+    visit_declaration(entry.original(), visit)?;
+    let derivation = entry.derivation();
+    visit(LiteralKind::Integer, &derivation.len().to_string())?;
+    for fact in &derivation {
         visit(LiteralKind::Integer, &fact.ordinal.to_string())?;
         visit(LiteralKind::Text, fact.rule.identity)?;
         visit(LiteralKind::Integer, &fact.inputs.len().to_string())?;
@@ -239,8 +240,12 @@ fn visit_original_pair<E>(
     visit(LiteralKind::Text, node)
 }
 
+/// A node body as the final encode holds it.
 pub(super) enum StreamingBody<'a> {
-    Typed(Box<CheckedTerm>),
+    /// The canonical bytes of a typed term. The bytes are a small part of
+    /// the typed term's heap, and the encoder splices them without opening
+    /// an object per nested term.
+    Encoded(CanonicalValue),
     Correspondence {
         literal_types: Vec<CheckedNodeId>,
         type_refs: Vec<(LiteralKind, u32)>,
@@ -248,7 +253,7 @@ pub(super) enum StreamingBody<'a> {
     },
 }
 
-#[implements("FSpec-FR-322-AC-553")]
+#[implements("FSpec-FR-322-AC-553", "NFR-141-AC-29")]
 pub(super) fn streaming_body<'a>(
     term: CheckedTerm,
     view: Option<&'a fsl_semantics::model::normalize::EffectiveView>,
@@ -258,7 +263,7 @@ pub(super) fn streaming_body<'a>(
         return if matches!(term, CheckedTerm::ModelCorrespondence { .. }) {
             Err(EmitRefusal::SourceMapInvariant)
         } else {
-            Ok(StreamingBody::Typed(Box::new(term)))
+            canonical_term(term).map(StreamingBody::Encoded)
         };
     };
     let CheckedTerm::ModelCorrespondence { literal_types, .. } = term else {
@@ -290,6 +295,15 @@ pub(super) fn streaming_body<'a>(
     })
 }
 
+/// `term`'s canonical bytes, releasing the term. The package ceiling is the
+/// final encode's, which counts these bytes where it splices them.
+#[implements("NFR-141-AC-29")]
+fn canonical_term(term: CheckedTerm) -> Result<CanonicalValue, EmitRefusal> {
+    let bytes = quire_canonical::to_vec(&term, quire_canonical::Limits::new(u64::MAX))?;
+    drop(term);
+    CanonicalValue::new(&bytes, u64::MAX).map_err(encoding)
+}
+
 impl Encode for StreamingBody<'_> {
     #[implements("FSpec-FR-322-AC-553")]
     fn encode_into<S: Sink + ?Sized>(
@@ -297,7 +311,7 @@ impl Encode for StreamingBody<'_> {
         writer: &mut Writer<'_, S>,
     ) -> Result<(), quire_canonical::Error> {
         match self {
-            Self::Typed(term) => term.encode_into(writer),
+            Self::Encoded(term) => writer.canonical_value(term),
             Self::Correspondence {
                 literal_types,
                 type_refs,

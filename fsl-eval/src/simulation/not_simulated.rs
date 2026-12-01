@@ -6,7 +6,7 @@ use filament_exact::NodeKey;
 use filament_exact::ValueType;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::declaration::TypeEnvironment;
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::family::{classify_extent_at, ClaimExtent, ClassifyFailure, UnboundedDomains};
 
 use crate::simulation::key::EncodingRefusal;
@@ -22,7 +22,7 @@ pub const BOUND_POSITIONS: u64 = 1 << 20;
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ClockReferenceDomain {
     /// The actual field or parameter type position.
-    pub member: fsl_foundation::bound::DomainKey,
+    pub member: filament_semantic_value::bound::DomainKey,
     /// The checked clock-place template.
     pub clock: NodeKey,
     /// The unbounded collection step in the template's declared place path.

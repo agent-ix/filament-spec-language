@@ -8,8 +8,8 @@
 //! emits for the same model, with the values the criterion names.
 
 use super::bounded::{
-    document, model_source, mutate, replace_source_and_rebind, request_with, requests_offering,
-    requests_with_mode, run, DOMAIN,
+    document, model_source, mutate, replace_source_and_rebind, request_with,
+    request_with_accounting, requests_offering, requests_with_mode, run, DOMAIN,
 };
 use super::certificate_kinds::likely;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -27,6 +27,7 @@ pub(crate) mod mutation;
 
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 const VALUE_BOUNDS: &str = "filament.probability-objective/value-bounds/v1";
+const BOUNDED_FAIR_PRODUCER_WORK: u64 = 10_000_000;
 
 fn domain() -> String {
     include_str!("../fixtures/reward.semantic-ir.json").replace(
@@ -112,6 +113,44 @@ fn proof(source: &str) -> Value {
         domain().as_bytes(),
     );
     request.unwrap_or_else(|| panic!("an exact proof: {settlement:?}\n{source}"))
+}
+
+fn bounded_fair_source() -> String {
+    let model = include_str!("../fixtures/link.native").replace(
+        "filament.temporal.infinite-trace/v1",
+        "filament.temporal.event-position.false-extension/v1",
+    );
+    format!(
+        "{model}\nprobabilistic Likely using inf on M over (m: M::Msg) under every scheduler fair strong M::Msg::send_a on origin {{ probability >= rational(19,20) [ eventually[0,2] holds(m.delivered) ] }}\n"
+    )
+}
+
+fn bounded_fair_proof(source: &str) -> Value {
+    let mut accounting = fsl_replay::AccountingLimits::default().0;
+    accounting.work_units = BOUNDED_FAIR_PRODUCER_WORK;
+    let (request, settlement) = request_with_accounting(
+        source,
+        SNAPSHOT,
+        ExactProbLimits::default(),
+        DOMAIN,
+        accounting,
+        false,
+    );
+    request.unwrap_or_else(|| panic!("the bounded-fair proof is emitted: {settlement:?}"))
+}
+
+fn state_predicate_proof(source: &str) -> Value {
+    let (request, settlement) = request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
+    request.unwrap_or_else(|| panic!("the state-predicate proof is emitted: {settlement:?}"))
+}
+
+fn state_predicate_source() -> String {
+    let model = include_str!("../fixtures/link.native")
+        .replace("true: 1, false: 9", "true: 3, false: 1")
+        .replace("true: 1, false: 4", "true: 1, false: 3");
+    format!(
+        "{model}probabilistic Likely using inf on M over (m: M::Msg) under every scheduler on origin {{ probability >= 0.25 [ always holds(m.attempts = 0 or m.delivered or m.attempts = 2) ] }}\n"
+    )
 }
 
 /// The three keys of a one-loop product: the ranked initial `s`, the target
@@ -366,6 +405,7 @@ fn a_partial_chain_that_settles_nothing_stops_at_max_states() {
 /// another identity, it proves nothing.
 #[trace(
     "TC-3212",
+    "FR-1042-AC-11",
     "FR-1042-AC-18",
     "FR-201-AC-66",
     "FR-201-AC-67",
@@ -1218,6 +1258,71 @@ fn an_acyclic_eventual_base_takes_no_bounds_for_a_fair_claim() {
     }
 }
 
+/// AC-34: state-predicate and bounded-fair value-bounds pairs retain the
+/// corresponding base's ranking shape in the independent checker.
+#[trace("TC-3212", "FR-1042-AC-34")]
+#[test]
+fn state_predicate_and_bounded_fair_bounds_keep_their_ranking_rules() {
+    for (exact, profile, expected) in [
+        (
+            state_predicate_proof(&state_predicate_source()),
+            "filament.probability-objective/state-predicate/v1",
+            rational(1, 4),
+        ),
+        (
+            bounded_fair_proof(&bounded_fair_source()),
+            "filament.probability-objective/bounded-fair-eventual/v1",
+            rational(24, 25),
+        ),
+    ] {
+        let exact_document = document(&exact);
+        assert_eq!(exact_document["objective"]["profile"], profile);
+
+        let state = exact_document["values"]
+            .as_array()
+            .expect("base values")
+            .iter()
+            .find(|row| row["value"] != rational(0, 1) && row["value"] != rational(1, 1))
+            .expect("a state with a nontrivial probability")["state"]
+            .clone();
+        let lower = bound(&exact, "lower", &[], None, true);
+        let upper = bound(&exact, "upper", &[], None, false);
+        let lower_document = document(&lower);
+        let upper_document = document(&upper);
+        assert_eq!(lower_document["ranking"], exact_document["ranking"]);
+        assert!(upper_document.get("ranking").is_none());
+        if profile == "filament.probability-objective/bounded-fair-eventual/v1" {
+            assert_eq!(
+                lower_document["objective"]["base"]["fairness"],
+                exact_document["objective"]["fairness"]
+            );
+            assert_eq!(
+                lower_document["objective"]
+                    .as_object()
+                    .map(serde_json::Map::len),
+                Some(2),
+                "fairness belongs to the complete base objective"
+            );
+            assert!(lower_document.get("policy").is_none());
+            assert!(upper_document.get("policy").is_none());
+        }
+
+        accepted(&lower, expected.clone());
+        accepted(&upper, expected);
+
+        let mutated = edit(&lower, |doc| {
+            let row = doc["values"]
+                .as_array_mut()
+                .expect("lower values")
+                .iter_mut()
+                .find(|row| row["state"] == state)
+                .expect("the changed state is named");
+            row["value"] = rational(1, 1);
+        });
+        rejected(&mutated, "inequality-fails", at_key(&state));
+    }
+}
+
 /// FR-1042 "Document": where `max_states` stops the explored model but admits
 /// the checker's graph, and the offered certificate leaves a state of that
 /// graph out, the analyzer's `lower` ranks the states it names alone.
@@ -1375,7 +1480,7 @@ fn inequality_fails(request: &Value) {
 /// the explored prefix proves the claim with upper `3/5`, is checked over its
 /// named states and their successors under the same `max_states`, and refuses
 /// each false document there and over the whole graph.
-#[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
+#[trace("TC-3151", "FR-1042-AC-11", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
 #[test]
 fn a_partial_shifted_lower_over_the_named_states_refuses_a_false_document() {
     let claim = partial_proof(&quantile("0.4", "<= 3"), 10, (3, 5));

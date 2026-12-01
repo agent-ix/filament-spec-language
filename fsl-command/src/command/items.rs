@@ -5,6 +5,7 @@ use super::{
     output::NativeResult, prepare_run_bytes, RequestOverrides, Result, RunCause, RunError,
     RunLimits, RunResult,
 };
+use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
@@ -25,7 +26,7 @@ struct CallOutput {
     source: fsl_foundation::source::Source,
     function: String,
     requirements: Option<super::requirements::Requirements>,
-    certification: fsl_replay::CertificationPolicy,
+    certification_override: Option<fsl_replay::CertificationPolicy>,
     packages: fsl_semantics::model::intake::PackageInput,
 }
 
@@ -431,7 +432,7 @@ pub(super) fn run_bytes(
                 }
                 Ok(super::PreparedRun::Function(prepared_function)) => {
                     let requirements = prepared_function.requirements().cloned();
-                    let certification = prepared_function.certification();
+                    let certification_override = prepared_function.certification_override();
                     let mut input = prepared_function.into_input();
                     if let (Some(parameter), Some(object)) =
                         (population_parameters.get(&index), object.as_ref())
@@ -445,7 +446,7 @@ pub(super) fn run_bytes(
                         source: input.source.clone(),
                         function: input.call.function.clone(),
                         requirements: requirements.clone(),
-                        certification,
+                        certification_override,
                         packages: input.packages.clone(),
                     });
                     ItemExecution::Batch {
@@ -597,7 +598,16 @@ pub(super) fn run_bytes(
                                     &call_output.packages,
                                     *call_output.item_limits,
                                     settle,
-                                    call_output.certification,
+                                    super::analyze::certification_for_profile(
+                                        call_output.certification_override,
+                                        batch
+                                            .checked
+                                            .as_ref()
+                                            .ok_or(RunCause::ItemsFault)?
+                                            .package()
+                                            .graph()
+                                            .assurance_profile_selected(),
+                                    ),
                                 )?)
                             }
                             (None, None) => None,
@@ -615,7 +625,10 @@ pub(super) fn run_bytes(
                     fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result),
                     None,
                     None,
-                ) => ItemExecution::ValueInvariants(Ok(value_invariant_items(result)?)),
+                ) => ItemExecution::ValueInvariants(Ok(value_invariant_items(
+                    result,
+                    batch.package_id.as_ref(),
+                )?)),
                 _ => return Err(RunCause::ItemsFault),
             };
             prepared[slot].2 = execution;
@@ -917,6 +930,7 @@ fn value_invariant_items(
         fsl_replay::spine::ValueInvariantsBatchOutcome,
         fsl_replay::spine::ValueInvariantsBatchFailure,
     >,
+    package_id: Option<&filament_contract_model::ContractSourceV1>,
 ) -> Result<(Vec<Value>, u8)> {
     use fsl_semantics::model::observation::AdmissionFailure;
     match result {
@@ -932,6 +946,7 @@ fn value_invariant_items(
                         "result": item_document(
                             &fsl_replay::spine::ItemRunOutcome::Settled(result.holds()),
                             &outcome.admission_usage,
+                            package_id,
                         )?,
                     }))
                 })
@@ -956,6 +971,7 @@ fn value_invariant_items(
                     fields: record.fields,
                 },
                 &fsl_semantics::model::observation::AdmissionUsage::default(),
+                package_id,
             )?;
             Ok((vec![json!({"result": result})], exit))
         }
@@ -968,27 +984,72 @@ fn value_invariant_items(
     }
 }
 
-#[ix_trace_rs::string_edge]
-fn contains_each(value: &Value) -> bool {
-    match value {
-        Value::Object(object) => object
-            .iter()
-            .any(|(key, child)| key == "each" || contains_each(child)),
-        Value::Array(values) => values.iter().any(contains_each),
-        _ => false,
+/// Every member, at any depth, of the JSON `value` keyed `each`.
+struct EachMembers<'a> {
+    /// How many were found.
+    count: usize,
+    /// Whether to stop at the first.
+    first: bool,
+    values: std::marker::PhantomData<&'a Value>,
+}
+
+impl<'a> filament_walk::Walk for EachMembers<'a> {
+    type Node = &'a Value;
+    type Frame = ();
+    /// The first `each` member, when only the first is wanted.
+    type Stop = ();
+
+    #[ix_trace_rs::string_edge]
+    fn enter(
+        &mut self,
+        value: &'a Value,
+        children: &mut filament_walk::Children<'_, &'a Value>,
+    ) -> std::ops::ControlFlow<()> {
+        match value {
+            Value::Object(object) => {
+                for (key, child) in object {
+                    if key == "each" {
+                        self.count += 1;
+                        if self.first {
+                            return std::ops::ControlFlow::Break(());
+                        }
+                    }
+                    children.push(child);
+                }
+            }
+            Value::Array(values) => children.extend(values),
+            _ => {}
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+
+    fn exit(&mut self, (): ()) -> std::ops::ControlFlow<()> {
+        std::ops::ControlFlow::Continue(())
     }
 }
 
-#[ix_trace_rs::string_edge]
+#[implements("FR-356-AC-10")]
+fn contains_each(value: &Value) -> bool {
+    filament_walk::walk(
+        &mut EachMembers {
+            count: 0,
+            first: true,
+            values: std::marker::PhantomData,
+        },
+        value,
+    )
+    .is_break()
+}
+
+#[implements("FR-356-AC-10")]
 fn each_count(value: &Value) -> usize {
-    match value {
-        Value::Object(object) => object
-            .iter()
-            .map(|(key, child)| usize::from(key == "each") + each_count(child))
-            .sum(),
-        Value::Array(values) => values.iter().map(each_count).sum(),
-        _ => 0,
-    }
+    let mut members = EachMembers {
+        count: 0,
+        first: false,
+        values: std::marker::PhantomData,
+    };
+    let _ = filament_walk::walk(&mut members, value);
+    members.count
 }
 
 fn find_selector(value: &Value) -> Option<&str> {
@@ -1192,14 +1253,17 @@ fn population_refusal(population: &str) -> Result<Value> {
             fields: std::collections::BTreeMap::from([("population", population.to_owned())]),
         },
         &fsl_semantics::model::observation::AdmissionUsage::default(),
+        None,
     )
 }
 
 fn item_document(
     outcome: &fsl_replay::spine::ItemRunOutcome,
     usage: &fsl_semantics::model::observation::AdmissionUsage,
+    package_id: Option<&filament_contract_model::ContractSourceV1>,
 ) -> Result<Value> {
-    fsl_replay::spine::item_run_result_value(outcome, usage).map_err(|_| RunCause::ItemsFault)
+    fsl_replay::spine::item_run_result_value(outcome, usage, package_id)
+        .map_err(|_| RunCause::ItemsFault)
 }
 
 fn more_severe(left: u8, right: u8) -> u8 {
@@ -1306,7 +1370,8 @@ mod tests {
             fsl_replay::spine::ValueInvariantsBatchFailure::Admission(AdmissionFailure::Refused(
                 admission_record("invalid_runtime_input", "wrong-role-mapping"),
             ));
-        let (items, exit) = value_invariant_items(Err(failure)).expect("an admit refusal item");
+        let (items, exit) =
+            value_invariant_items(Err(failure), None).expect("an admit refusal item");
         assert_eq!(exit, 20);
         let expected = json!({
             "format": LABEL,
@@ -1353,7 +1418,7 @@ mod tests {
                 "incomplete-scope",
             )),
         );
-        let (items, exit) = value_invariant_items(Err(failure)).expect("an incomplete item");
+        let (items, exit) = value_invariant_items(Err(failure), None).expect("an incomplete item");
         assert_eq!(exit, 22);
         let document = items[0]["result"].clone();
         assert_eq!(document["disposition"]["category"], "incomplete");
@@ -1380,8 +1445,12 @@ mod tests {
             objects: 2,
             values: 3,
         };
-        let document = item_document(&fsl_replay::spine::ItemRunOutcome::Settled(false), &usage)
-            .expect("document");
+        let document = item_document(
+            &fsl_replay::spine::ItemRunOutcome::Settled(false),
+            &usage,
+            None,
+        )
+        .expect("document");
         assert_eq!(
             document,
             json!({
@@ -1434,5 +1503,33 @@ mod tests {
             sources: crate::Sources::default(),
         };
         assert!(!is_internal_item_failure(&refusal));
+    }
+
+    /// FR-356-AC-10: a 100,000-deep JSON value with one `each` member
+    /// innermost is walked on a 512 KiB stack, then drained iteratively.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_100000_deep_request_counts_its_one_each_on_a_small_stack() {
+        let found = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut value = json!({"each": {"population": "p"}});
+                for _ in 0..100_000 {
+                    value = serde_json::Value::Array(vec![value]);
+                }
+                let found = (each_count(&value), contains_each(&value));
+                fsl_foundation::walk::drop_children(&mut value, |value, pending| match value {
+                    serde_json::Value::Array(items) => pending.append(items),
+                    serde_json::Value::Object(members) => {
+                        pending.extend(std::mem::take(members).into_iter().map(|(_, v)| v));
+                    }
+                    _ => {}
+                });
+                found
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(found, (1, true));
     }
 }

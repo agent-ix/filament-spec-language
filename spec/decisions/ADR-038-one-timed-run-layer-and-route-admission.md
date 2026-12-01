@@ -45,7 +45,7 @@ admitted for forms that no cited theorem covers.
 | --- | --- |
 | RL-1 | **One concrete run layer.** The qualified core (`fsl-eval`) holds the one implementation of the concrete timed run of FSpec FR-416: exact clock values, delay admissibility and strictness, the discrete step, positions and time stamps, the idle tail, the local time-lock test, and the run, position and outcome types. Every producer, sampler, replay and certificate checker uses it. No other crate defines a second position, run or timed outcome type. |
 | RL-2 | **Abstractions are written twice.** Zones, integer clocks and regions, their successors, races, claim monitors, progress tests and component decompositions are written separately in the producer and in the checker (FSL FR-921, FSpec FR-751). What RL-1 shares is the concrete run only: a monitor or progression function, such as `advance_nested_timed_deadline`, is not part of it, and neither is a product `TransitionSystem` or an end-component decomposition. |
-| RL-3 | **A region MDP is symbolic.** The region route's state is a symbolic region key (each clock's integer part, whether its fraction is zero, and the order of the fractions) and its delay move is the region's time successor. A walk over a finer grid of clock values is not a region MDP and settles no exact probabilistic timed claim. While the region MDP a claim needs is not built, the item settles a typed `Incomplete`, never a digital-clock value and never `unsupported`. |
+| RL-3 | **A region MDP is symbolic.** The region route's state is a symbolic region key (each clock's integer part, whether its fraction is zero, and the order of the fractions) and its delay move is the region's time successor. The proved reset-position ratio projection below instead retains total legal operation delays at region endpoints with explicit finite controls. A walk over a finer grid is neither construction and settles no exact probabilistic timed claim. While the required region process is not built, the item settles typed `Incomplete`, never a digital-clock value or `unsupported`. |
 | RL-4 | **A dense-time falsification oracle, in tests only.** Tests hold an oracle that enumerates rational delay schedules over the RL-1 run layer and compares the probability or verdict each gives with the value a route claims. It can only refute a value. No product path calls it and it emits no certificate. |
 | RL-5 | **One type per product state key.** A key of a timed product, the region key included, is one type with one validator and one encoder, used by the certificate writer and the checker. The region time successor, the reading of a guard on a region and the computation of a region's fraction classes are written separately on each side (RL-2). |
 | RL-6 | **Witness replay does not sample.** Replay of a sampled witness re-derives the run from the record on the RL-1 layer, checks every recorded draw against its window, its distribution and its recomputation from the seed (FSpec FR-420, FSL FR-254), and evaluates the claim with the shared evaluator. It does not call the sampler. |
@@ -154,10 +154,82 @@ is outside both classes and is read over regions (the `Overtake` vector).
 exact delays that a region key does not hold. Outside class `given` no route
 above decides it, and it settles a typed `Incomplete`. For a `weighted by
 delay` event over a time window the `Skew` vector shows integer times wrong.
-For the mean of a `weighted by delay` fraction and the long-run fraction there
-is no theorem here: KNPS 2006 Theorem 34 covers expected cost to a target with
+For the mean of a `weighted by delay` fraction and the unrestricted long-run
+fraction there is no theorem here: KNPS 2006 Theorem 34 covers expected cost to a target with
 location-dependent rates, and was not shown to cover a ratio over a window or a
-long-run ratio.
+long-run ratio. The staged reset-position construction below proves a bounded
+class only; all other admitted long-run models retain the required general
+region route and its explicit unavailable outcome while it is not built.
+
+### Reset-position ratio proof
+
+[FR-204](../functional/FR-204-check-probabilistic-timed-automata-through-digital-clocks.md)
+owns the complete class R premise scan; [FR-196](../functional/FR-196-build-the-probabilistic-product.md)
+owns its three-stage product. They require a finite complete nonclock root,
+all live ages zero initially and after every actual operation, nonclock P,
+bounded positive total operation intervals with constant full draw/post law,
+and independently classified terminal payoffs. Every operation, including a
+query/no-op and one enabled only after waiting, is scanned. This is a staged
+increment; no admitted source model or history is removed from the full task.
+
+**Projection.** A free wait reveals no new position or model draw. A source
+history scheduler's private wait decisions induce a conditional distribution
+over its next identity and total delay, then its current draw and feasible
+post choice. Marginalizing the private wait history preserves correlations
+through that conditional choice; it does not move a choice before the draw.
+Whole-flow admissibility gives the converse execution with the same delay,
+draw and post, and complete resets erase the age before the next root.
+Thus every finite observable macro cylinder has the same probability in the
+source and projection. Actual-prefix numerator and denominator are identical,
+including held-position truth. Infinite bounded-time subdivision is not an
+additional admitted source behavior. Operation-free terminal choices are
+retained; constant idle tails and locks use their existing payoffs.
+
+**Universal bound.** In one interval the full post law is constant, so after
+the current draw the optimal continuation bias is h_D=opt_posts h_R, and
+h_B=sum_draw p*h_D. At R the centered expression is
+`(b-rho)*d+h_B-h_R`, affine in total d. Both closure endpoints therefore bound
+every legal delay and every causal post choice. Finite bias rows are uniformly
+bounded. With delta=tau/3 and q_R=0, q_B=-2*delta, q_D=-delta, every internal
+expanded edge has `d+E[q_next]-q>=delta`; there are exactly three stages per
+actual operation, with time charged at R-to-B only.
+
+For a bounded adapted h or q the centered successor increments form a
+bounded-increment martingale M_n with M_n/n tending to zero almost surely
+(the exponential tail bound is summable). Summing the q drift gives
+`T_n>=n*delta-(q_n-q_0)+M_n^q`. Summing the maximum bias inequalities gives
+`N_n-rho*T_n<=h_0-h_n+M_n^h`. Hence maximum bounds pathwise limsup by rho;
+minimum reverses the inequality and bounds pathwise liminf below by rho.
+These bounded pathwise quantities can then be averaged, without exchanging
+an expectation and an unproved ordinary limit. Raw arbitrary delay
+subdivision has no such stage-count bound and cannot use this proof.
+
+**Sharpness.** A selected stationary closure policy has a finite discrete
+chain whose positive elapsed weights give a limiting ratio in every bottom
+class. For an open endpoint, choose before the draw the same-interval
+interior delay `(1-epsilon_n)*endpoint+epsilon_n*anchor`, with
+epsilon_n=1/(n+2) and n advanced only by actual operation completion. Use the
+same current draws and post choices on both executions. Their feasible laws
+are identical and full resets erase age error, so the coupling is causal and
+their discrete histories agree. With maximum interval width W, cumulative
+numerator and denominator differences are each at most
+`W*sum_(i<n) epsilon_i`; total duration is at least n*tau. Ratio difference
+is at most `2W*sum_(i<n) epsilon_i/(n*tau)`, tending to zero. Thus the history
+recipe realizes the same bottom-class ratios/probabilities and expected value.
+The proper transient continuation reaches a component commit or terminal
+payoff almost surely; its finite prefix/counter shift changes no long-run
+reading. [FR-920](../functional/FR-920-emit-a-timed-product-probability-certificate.md)
+owns the closed recipe bytes and
+[FR-921](../functional/FR-921-check-a-timed-product-certificate-without-the-engine.md)
+owns their independent premise, arithmetic, feasibility and routing checks.
+
+This proof establishes no general surviving-clock/carry, clock-predicate,
+slow-progress, zero-time or fair stochastic ratio abstraction. A corner graph
+or expected-target-time theorem is not a substitute for the missing causal
+ratio proof. Producer and checker keep independent premise/product/component
+and progress code under RL-2; shared data remain RL-1/RL-5/RL-7's declared
+concrete run and wire/key types. All stages use existing request limits and
+cancellation; no per-construction budget or new source restriction is added.
 
 **Fairness on integer times.** No digital row of EN-5 admits a fairness set.
 KNPS 2006 states nothing about fairness, argument G says nothing about
@@ -227,6 +299,544 @@ predicates, or weights the tail by 0 or by the whole rest of its window, reads
 the same on every choice. A count of positions in a time window does not. The
 argument says nothing about which constraints are enabled at instants inside a
 delay, so it covers no claim with a fairness set.
+
+### Later-activation elapsed quantiles
+
+**L: finite symbolic quotient, both extrema.** This bounded argument for
+[FR-877](../functional/FR-877-certify-elapsed-quantile-verdicts.md) establishes
+the acyclic case; LC below extends it to the supported cyclic kernels.
+It covers strictly later activation on a finite acyclic discrete-state
+subject: all delays free, scheduler `every`, no fairness, a fixed clock
+universe, all live clocks of rate 1, constant rational resets and
+diagonal-free rational comparisons. `A` and `B` read discrete state only;
+the finite random outcome distributions depend on discrete state and the
+chosen transition, not clock magnitudes. Each side checks these premises
+itself. A cycle, a changing clock universe, clock-dependent probability or
+predicate, a workload, or a given/mixed delay race is outside this argument.
+This slice covers the later-position hand vector below. LC removes its
+acyclic, free-delay and every-scheduler restrictions using the existing
+workload and given-race kernels; unestablished source premises retain typed
+`Incomplete`.
+This acyclic argument alone does not establish the cyclic case; LC below
+supplies its component, progress and value argument. The whole
+[FR-877](../functional/FR-877-certify-elapsed-quantile-verdicts.md) contract
+and AC-1–6 apply, including cyclic `Retx`'s required verdicts. Existing
+digital or interim-grid answers do not substitute for those arguments.
+
+**Construction.** Scale the model constants, resets, `W` and `c` by their
+plain LCD to integers. A state is the discrete state, the monitor phase
+(`inactive`, `active`, `complete`, `censored`), and one joint region of the
+model clocks and, while active, elapsed clock `e`. Each clock records its
+integer part through its largest relevant constant, its zero fraction, and
+its nonzero fraction's ordered equivalence class; larger values saturate.
+The elapsed cap is the existing `W+1` wire cap. A threshold `0<=c<=W` is among
+the scaled comparisons; for `c>W` every finite completed value is already
+below `c`, while censoring exceeds every finite threshold. A typed `c<0` makes both completed indicators false because `e>=0`; it introduces no region boundary. Before activation `e` is absent.
+At the actual activating observation insert `e=0` into the zero class. While
+active it has rate 1. `A` and `B` are read only at actual initial or discrete
+step observations, using the current same-observation completion convention;
+none of the new hand cases needs that convention. A synthetic region delay
+is not an observation. It detects the first `e>W` crossing as censoring;
+`e=W` still permits completion at an actual observation. Complete and
+censored states are absorbing frozen keys, so no stopped clock is advanced
+beside running clocks. This is not a stopwatch construction. Ordinary and
+frozen objective keys use `running`. A legal idle-tail or stop-at-lock
+summary uses `enter-idle-tail` to an `idle-entry` key that copies the source
+model clocks, optional elapsed clock and monitor phase exactly. Its terminal
+payoff is derived from the tail/lock, not from a fabricated elapsed-clock
+jump or another observation; an inactive entry pays 0 and an active
+noncompleting entry pays `-q`.
+
+The deterministic delay move takes the immediate time-successor region when
+every traversed invariant holds and urgency permits time to pass. In an open
+region the last fraction class reaches its next integer; at a zero boundary
+the zero clocks enter the first open class. Saturated clocks stay saturated.
+An enabled discrete action keeps its full distribution over outcome/reset
+pairs, with equal resulting region keys' masses added. No rational
+representative delay is charged as elapsed reward: only the symbolic clock
+and the two threshold predicates determine terminal reward. Representatives
+may evaluate the concrete run API only after constancy on the region is
+established, and may reconstruct a concrete witness; they do not select a
+finite grid of possible schedules.
+
+**Why the quotient preserves a choice.** For two valuations in one region,
+each integer diagonal-free comparison has the same truth. A constant reset
+gives the same new integer and zero class and preserves the order of all
+unreset fractions. With time passing, the next boundary is determined by the
+largest nonzero fraction, or departure from a zero boundary (a clock leaving
+its largest relevant constant saturates immediately). Thus both
+valuations can follow the same finite sequence of time-successor regions;
+within each open cell a positive delay can be chosen, and at a boundary the
+required exact delay can be chosen. Invariant truth on each traversed cell
+ensures that the whole delay is legal. Each enabled discrete action therefore
+has exactly the same distribution over successor regions from either
+valuation. This includes all random outcomes together: the scheduler chooses
+the delay and action before their random draw, and cannot choose a different
+pre-draw time for different future outcomes. After an observed outcome the
+scheduler may adapt to the full history.
+
+**Why this proves MIN and MAX, not just a witness.** Delete same-region
+waiting, which changes no future action, reset class or terminal predicate.
+Replace forever waiting by its legal idle-tail outcome only where unbounded
+waiting is possible. Between two discrete steps, successive region boundaries
+are finite until saturation; a bounded invariant stops that sequence, rather
+than authorizing a forever-wait choice. Acyclicity bounds the number of
+discrete steps on every branch. The remaining objective graph is a finite
+DAG. Independently build a **separate, complete model-only source region
+graph**: it has no elapsed monitor, no `e`, no `W` crossing, and no absorbing
+measure completion/censoring. It continues through every model transition
+after the measure would finish. In this acyclic slice a divergent source
+continuation exists exactly where a finite source path can reach a legal
+unbounded idle region. Reverse reachability in that source graph identifies
+the globally time-locked **source** states. Project the joint objective
+region onto model clocks (renumber the remaining fraction ranks) to read that
+independently established fact; do not infer it from the truncated objective
+graph. This includes a terminal `x<1` open source region from which time can
+increase but never diverge. At each globally locked source state include its
+legal stop-at-lock objective outcome, without inventing another observation;
+retain its other finite continuations. This preserves ending at a time-lock
+as well as any later completing position of a continued run. In contrast,
+later `A`, mandatory `B` exactly 1 ms later, then an unbounded idle source
+tail is not locked at `A`; with `W=4`, `c=1`, `q=1/2` its transformed MIN is
+`1/2`, not `-1/2`, even though the objective graph absorbs before the idle
+tail. This is a required regression for the source/objective separation.
+At a terminal its reward is exactly
+`r_le = 1_activated * (1_{M<=c} - q)` or
+`r_lt = 1_activated * (1_{M<c} - q)`.
+An inactive idle end or lock pays 0; an active noncompleting idle end or
+finite lock is censored and pays `-q`, by the bound FSpec FR-416 time-lock
+rule. Backwards induction defines respectively the least and greatest
+action-weighted successor values. The preceding paragraph lifts every
+abstract action to a concrete delay/action from *every* valuation of its
+source region, with the same branch probabilities. Conversely each concrete
+action projects to one of those choices. Induction therefore gives the same
+two values densely and in the finite product. Randomized or history-dependent
+dense choices give convex combinations of these continuation values and
+cannot improve either extremum. An optimizing deterministic region policy
+can be lifted branch by branch. Both bounds are attained in this slice.
+
+**Progress and equality.** No infinite discrete Zeno behaviour survives the
+acyclic premise. Infinite partial waiting in one bounded open region is not
+an admissible divergent run and is not an abstract action. A genuine global
+time-lock is retained by the preceding reachability test and its specified
+stop payoff, whether or not it is local. An unbounded idle tail has a
+divergent realization; with clock-free
+predicates it cannot create a new activation or completion truth. Complete
+and censored prefixes need an admitted continuation; in this slice every
+finite branch has either a divergent idle continuation, a later finite lock,
+or further acyclic steps to one of these. No assumption about an unattained
+infimum/supremum is needed. Cyclic subjects require a separate checked
+progress/end-component argument; positive delay alone is insufficient.
+
+For the strict comparison use the MAX of `r_lt`. Below 0 every activating
+scheduler has negative transformed expectation. At maximum 0, equality can
+violate the claim only if it activates with positive probability. Search
+positive-probability successors of all Bellman-tight actions from the initial
+key. A path to activation can be combined with maximizing continuations to
+give equality and positive activation. Conversely an equality policy cannot
+use a strictly suboptimal action with positive probability in this finite
+DAG: its nonnegative Bellman deficits would make its value less than 0.
+Thus no tight reachable activation means every equality policy is inactive;
+the strict quantile holds for every activating scheduler. This is the
+existing tight-action rule, with the region clock included in each key.
+At equality the producer must extract an **activating** tight policy: retain
+a tight positive-probability path to activation, force its choices, and use
+maximizing continuations elsewhere. Selecting the first arbitrary tight
+action is insufficient. In a subject choosing between inactive `skip`
+(reward 0) and later-activating `go` with fair measures 1 and 2 ms, at
+`c=3/2`, `q=1/2` both choices are tight at MAX 0. `skip` is vacuous, while
+`go` has rewards `1/2,-1/2` and refutes the strict quantile at equality. The
+complete concrete replay must demonstrate `go` and its positive activation
+mass. The finite-DAG path can be chosen without repeated keys; a cyclic
+extension additionally owes a progress-admissible activating-policy argument.
+
+The argument is self-contained for the premises above. As a primary-source
+cross-check, KNSS 2002 sections 6.1–6.2 construct the region graph and impose a
+separate divergence condition (Definitions 20–21); their probability choice
+has a selected distribution over discrete outcomes and clock resets. That
+is compatible with the free-delay slice, but does not prove FSL's
+given/mixed conditioned race or its locked-run payoff extension. Their
+theorem is not used to admit those cases. Source inspected:
+[author-hosted full paper](https://www.prismmodelchecker.org/papers/tcs02.pdf).
+
+**Block design and cost.** Endpoint/corner-only evaluation fails on the
+later-position vector: both endpoints give CDF `1/2` at 1 ms while every
+interior time gives 0. A finer grid is only a falsifier. General boundary
+regions solve a different numerical-time objective and introduce an
+unneeded attainment problem here. Choose the symbolic finite-DAG mechanism
+above first, with conservative independent premise checks. With `k` clocks
+and largest scaled constant `C`, region count is bounded by a constant
+multiple of `(C+2)^k * k! * 2^k` per discrete/monitor state; the existing
+clock, scale, cap, state, edge, rational-bit, storage and work limits must
+stop construction before a verdict. Do not add a ticket-specific budget.
+
+The producer owns its region state, successor, reset, observation monitor,
+premise check and terminal folding; the checker owns separate implementations
+of all six, using its existing per-clock rank representation rather than the
+producer's ordered sets. Neither calls the other's builder or monitor. They
+may share RL-1's concrete step operations, RL-7's declared admission/payoff
+data, and RL-5's existing key types/encoder only. No second wire format or
+certificate-provided transition graph is introduced. The plain LCD and the
+joint region fraction order include `e`; the elapsed slot and phase use
+FR-920's existing key alternatives. Frozen terminal fractions remain their
+recorded fractions and are never renormalized by later time traversal.
+
+The product returns the existing graph/key interface to the quantile solver,
+whose MIN/MAX objectives and tight-action check remain explicit. The numeric
+writer and independent checker derive `route=region` for this slice,
+including `<=`; the stated route is compared before values are read.
+The refutation path uses the existing `ProbabilisticCounterexample`,
+`ProbabilityWitnessPath` and `ProbabilityWitnessStep`: the last already
+carries an exact rational `elapsed`, semantic action/transition/draw and
+post-state/key. Unfold the chosen finite policy to a prefix tree; from the
+current exact valuation select the next boundary delay, or a rational
+interior delay strictly before the next boundary, consistent with the
+symbolic edge. Carry the same chosen delay/action at a common prefix before
+its draw. Include every positive-probability outcome through a decided leaf,
+and charge expansion to the existing witness limits. This tree can be
+larger than the region DAG; hitting a limit retains typed `Incomplete`.
+
+The checker independently reconstructs the prefix tree, requires consistent
+shared prefixes and complete outcome coverage, calls RL-1's exact delay and
+step operations for every edge, independently projects the resulting clocks
+and elapsed monitor to the claimed key, and recomputes all probabilities
+and the conditional transform. It trusts no stated probability, symbolic
+path price, representative elapsed duration or producer monitor. This is the
+required concrete replay boundary; changing the proof route alone is
+incomplete. No new witness wire type is required.
+
+Tests are FR-877-AC-7–13: closed and strict hand CDF extrema, positive proofs
+for both directions, a negative interior witness, both MAX-zero activation cases
+and deliberate activating extraction when inactive and active choices tie,
+reset/window/equality/censor/freeze, inactive and active tails/locks,
+declines outside the contract and at limits, source-only lock classification
+past an absorbing measure, and proof/refutation tampering.
+The existing rational-delay oracle remains test-only and supplies falsifying
+interior schedules, not evidence of completeness. Producer/checker agreement
+is checked against those written hand values, not used as their oracle.
+
+### Cyclic elapsed quantiles
+
+**LC: scope and finite graphs.** This extension removes the acyclic premise
+of L; a cycle is not a refusal condition. It uses L's exact joint regions,
+terminal rewards, observation discipline and constant-reset argument. The
+finite kernel at an action must be re-derived from the permitted concrete
+dynamics, including every positive-probability outcome before any subsequent
+scheduler decision. Under every-scheduler free delays this is the finite
+distribution of the selected identity's random outcomes. For a free-delay
+workload, the scheduler selects the region/delay and the workload resolves
+the enabled identities with its declared weights: guard truth and those
+weights fix that distribution throughout the region. All-given discrete
+delays have integral reachable timestamps at their plain LCD; enumerate the
+actual drawn race and ties, not arbitrary scheduler unit waits. Although
+actual given-race observation timestamps are integral at the LCD, censoring
+is synthetic: if a selected race fires after `W`, absorb in the first joint
+open cell after `e=W`, before applying any later operation/reset or inserting
+a tie choice. This terminal cell may have open model-clock fractions; it
+has the same fixed `-q` payoff throughout. The source still takes the full
+actual race, without measure clipping. A bounded state with no conditioned
+given racer is a source lock; legal unbounded waiting is an idle summary,
+not a new wait-then-race scheduler choice. These already specified kernels
+retain their information order. No argument here
+licenses a new conditioned mixed-delay race, a fairness set, clock-dependent
+probability or other source dynamics whose finite abstraction has not been
+established. Such pre-existing route obligations are not replaced by a cycle
+decline. In particular all existing FR-877 AC-1–6 remain required.
+For elapsed workloads, derive whether the complete objective graph has
+remaining scheduler choices independently on each side. With one kernel
+per nonterminal state, FR-920's `workload` spelling and exact signed chain
+values apply to either comparison. With residual choices, the transformed
+minimum for `<=` uses `workload-minimum`, and the transformed maximum for
+`>=` uses `workload-maximum`. This is the quantile transform's direction,
+not the direction of a plain probability bound. A refutation retains this
+full graph's objective spelling even though its selected recipe is a chain.
+The checker establishes the choice fact before using offered value rows,
+including value-free documents; it never infers it from offered metadata.
+The clock-free `A`/`B` premise is the current checked-claim boundary, not a
+new runtime restriction: S3's `clock_reading_predicate` refuses these reads
+until they have a package form; the existing `clock_predicate` oracle tests
+pin that boundary. This change does not introduce a second predicate gate.
+
+Build two separate finite graphs on each side. The **source graph** has the
+complete permitted dynamics, model clocks and no measure monitor, and keeps
+all successors beyond a completed/censored measure. The **objective graph**
+adds `e` only while active and makes completed/censored keys absorbing.
+Source closure facts are attached to objective keys by projecting their model
+region; neither `W` nor objective absorption classifies a source lock.
+
+**LC1: exact progress and locks.** For continuation analysis only, refine a
+source region with a private clock `z`, initially 0, of rate 1 and invariant
+`z<=1`. At `z=1` a forced zero-time administrative tick resets it to 0 before
+another positive delay. The tick neither changes model state nor creates a
+run observation. It preserves urgent states and all model guards/invariants.
+An infinite lifted path has infinitely many ticks exactly when its elapsed
+time diverges: each tick accounts for one further unit and no delay can pass
+a unit boundary without it. This clock and its controller state never enter
+the probability document's key or value rows. They decide continuation facts
+only, so a certified value cannot depend on a hidden tick phase.
+
+A **global source time-lock** means no divergent continuation exists, even
+one of probability zero. Find accepting strongly connected components with a
+tick in the private source graph's **positive-support graph**, then reverse
+reachability to them. A source model region is globally locked exactly when
+its fresh `z=0` refinement cannot reach one. This is existential graph
+reachability, not an almost-sure winning test or an end-component test. For
+example, a source retries after one time unit, continuing with probability
+`1/2` or entering a finite lock with `1/2`. Its all-continue path diverges
+but has probability zero. The initial state is not globally locked; adding
+an immediate stop there would change an active measure incorrectly.
+Later actual locks are still retained with their probability.
+
+Separately, a chosen probabilistic continuation is admissible when, almost
+surely, it either ticks forever or ends at a genuine global lock. These are
+different questions. A canonical admissible source suffix can be constructed
+by giving every available abstract source action positive probability and
+realizing its delay in the private joint regions. Each bottom class of that
+finite chain either contains a tick and visits it infinitely often almost
+surely, or has no reachable tick and is a genuine source lock, where the run
+ends. Thus a frozen objective prefix is not required to reach an objective
+idle node to have an admitted source continuation. The source graph uses the
+same permitted dynamics/weights/draw phases as the subject, not an enlarged
+set of transitions unavailable to that subject.
+
+For an **inactive** objective component, staying forever can legitimately
+pay 0 even when infinitely many model operations occur. Decide that capability
+on a private tick refinement restricted to the component's fully internal
+actions. Its accepting maximal end components contain ticks; within one,
+positive-probability selection of its internal actions visits ticks almost
+surely. A finite almost-sure reachability/controller computation identifies
+the entries from which such a class can be reached and maintained: start
+with all private states, retain only states that can reach the accepting
+component union using actions whose entire support stays in the retained
+set, and iterate to a fixed point. A rank-decreasing positive successor
+selects a canonical reach action; every bottom class under those actions
+meets the target. Once an accepting component is entered, its canonical
+positive mixture of internal actions visits a tick infinitely often. The
+clock reference may be initialized afresh when this stay protocol is entered;
+this reset is bookkeeping, never a counted tick. If needed during the finite
+reach phase it may be restarted, which cannot invent elapsed time. The
+controller must still establish infinitely many full-unit ticks. If a
+divergent stay is possible from one member of a maximal component, internal
+almost-sure navigation first reaches a suitable member and enters that
+controller with a fresh clock reference; every member then has that zero
+option. The private construction checks the resulting entry/controller
+condition, not a flag inferred from one positive delay. No provided
+component, tick successor or progress flag is trusted.
+
+For an **active undecided** objective component, admissible staying is
+impossible. `e` is never reset there, is at most `W`, and its integer part
+cannot decrease. An integer crossing cannot lie on a returning cycle and
+saturation would leave the component for a censored terminal. Hence infinitely
+many ticks cannot occur while it stays active. Positive delay edges alone
+give no contrary evidence: decreasing delays can total a finite amount.
+An infinite zero-time geometric retry of probability zero need not be
+divergent; admissibility is almost sure, not sure on every path.
+
+The finite-region step argument in L applies also to the private clock:
+from every valuation of a joint region each chosen successor/reset has the
+same kernel and a rational boundary/interior realization. Ticks force one
+unit between resets, so an accepting infinite private path has a consistent
+divergent concrete lift; it is not an arbitrary midpoint lift that may be
+Zeno. As a primary-source cross-check, Sproston's
+[2026 paper, Propositions 1–2 and section 5](https://arxiv.org/html/2611.29365v1)
+gives region preservation and the unit-tick/Büchi reduction. Its premises
+include finitely many rate-1 clocks, integer diagonal-free constraints,
+zero resets and valid finite probabilistic edges. LCD scaling and L's
+constant-reset lemma discharge the different reset syntax here. Its
+nonblocking premise does not cover FSL's locks: those are handled explicitly
+above, not attributed to that theorem. The signed terminal/MEC argument below
+is likewise additional reasoning.
+
+**LC2: quotient every nonterminal maximal end component.** A component `C`
+has strongly connected support and a nonempty set of actions at each member
+whose **entire** positive support stays in `C`. Monitor phase is monotone, so
+such a component cannot mix inactive and active phases. For any chosen exit
+action `a` at member `s`, let `p_C` be its probability of returning to `C`.
+It is an exit only when `p_C<1`. Replace it at the quotient node by the
+outside distribution `P(s,a,t)/(1-p_C)`, summing equal outside targets. Each
+source-lock stop is also a legal exit with its derived payoff, never a
+producer-stated terminal label.
+
+The normalized exit is attained from every member. Select fully internal
+actions with positive probability until the exit owner is reached; finite
+strong connectivity makes the hitting probability 1. Attempt the exit and
+repeat that navigation after every return to `C`. Each attempt leaves with
+probability `1-p_C>0`; after finitely many attempts almost surely it leaves,
+with exactly the normalized outside distribution. No claim reward accrues
+internally. Every finite navigation history has a concrete rational lift;
+the event of navigating forever has probability zero, so even a Zeno
+infinite navigation path does not invalidate this strategy.
+
+At an inactive component with the independently established divergent-stay
+capability, add an optional terminal outcome 0. A nonprogressive component
+must exit or end at a genuine source lock. A nonprogressive component with
+no exit and no derived source-lock outcome would contradict completeness of
+the permitted source/objective construction, not justify a numeric guess.
+Each component's members therefore have one optimal value for each extremum:
+the best of its normalized exit expectations and the legal zero stay, if any.
+
+The quotient has no nonterminal end component. If it did, replace its nodes
+by the original components and its normalized exit choices by the original
+exit choices plus fully internal navigation. Their positive supports stay
+in that union and connect it strongly, giving a larger original end component
+and contradicting maximality. A quotient end component containing no
+collapsed node would already have been an original one. Optional zero stays
+are terminal outcomes, not new nonterminal loops. Consequently **every**
+policy on the finite quotient reaches a terminal almost surely. Each side
+also runs an independent all-choice terminal-attraction check on its actual
+quotient; it does not merely change `Topological` to `Absorbing` on the
+original graph.
+
+**LC3: exact dense MIN and MAX.** The quotient is a finite stochastic
+shortest-path problem with no intermediate reward and bounded signed terminal
+rewards in `[-q,1-q]`. All-choice absorption gives a uniform geometric bound
+on avoiding terminals: if no finite horizon had a uniformly positive chance
+to reach one, the finite state/action graph would contain a nonterminal end
+component. Thus expected absorption time is finite uniformly over policies.
+The Bellman operator's sufficiently high iterate is a contraction; its fixed
+point is unique. For MIN take the least action expectation, and for MAX the
+greatest. A deterministic maximizing/minimizing quotient action at each node
+achieves that fixed point. Choose exact policy iteration: start with any
+quotient policy (all are proper), solve `(I-P)V=b` in exact rationals, and
+switch only actions with a strictly better expectation. Retain the current
+action at a tie. The inverse `(I-P_new)^-1 = sum_n P_new^n` is nonnegative
+and finite, so a strict improvement gives a componentwise improvement with
+at least one strict entry. No policy repeats; finitely many policies imply
+termination at the unique Bellman solution. The checker verifies its own
+quotient equations/absorption and solves each counterexample chain and its
+activation/violating masses independently. Worst-case policy count is
+exponential; all graph, iteration and rational growth work is charged to
+existing limits. A plain exact induced-chain enumeration is a complete but
+more expensive reference, not another default gate.
+No floating tolerance, finite iteration horizon or grid establishes equality.
+
+Every quotient action has the dense realization just proved; zero stays have
+their private divergent controller and decided prefixes have admitted source
+suffixes. Conversely any admitted dense strategy has, almost surely, either
+a terminal or an end component as its infinite recurring support. A forever
+active component is excluded by `e<=W`; an inactive divergent one pays 0;
+a nonprogressive recurring component must be left or ended at a genuine
+source lock. Inside any component its optimal exit/stay bounds apply to
+every randomized, history-dependent continuation. The recurring-support
+fact is elementary here: there are finitely many region actions and a least
+positive kernel probability. If an action occurs infinitely often, the
+chance to avoid any one of its positive successors for its next `n`
+occurrences is at most `(1-p_min)^n`, tending to 0. Almost surely, the states
+and actions occurring infinitely often therefore have closed support;
+the suffix paths connect their recurring states strongly. They form an end
+component. For a history-dependent sequence of exit attempts, the eventual
+outside distribution is a convex mixture of the normalized exit kernels:
+an attempt's contribution is weighted by its probability of leaving, and
+those weights sum to the probability of eventual exit. Any remaining
+admissible stay has the independently established inactive zero payoff.
+Equivalently the lifted
+bounded Bellman values form a supermartingale for MAX and a submartingale
+for MIN, with component navigation carrying no reward; absorption or an
+inactive zero stay supplies the terminal value. Bounded convergence gives
+the matching inequalities for every admitted dense strategy. The attained
+quotient strategies give equality. This establishes **both dense extrema**,
+including cyclic support, and their attainment for this terminal objective.
+It says nothing about attainment of an expected elapsed-cost or ratio bound.
+
+The proof document still lists original reachable keys. Each side checks
+their terminal rewards, equality of all values within each component, the
+normalized quotient Bellman equalities (`exact`), or upper inequalities
+(`upper`), and the proved all-choice absorption. An arbitrary constant on an
+original zero-time loop cannot pass by satisfying its self-loop equation.
+There is no component graph or producer progress annotation on the wire.
+
+**LC4: strict MAX-zero and a finite cyclic refutation.** Tight actions are
+computed after the component equations, not selected from an unconstrained
+cyclic fixed point. At maximum 0 retain a positive-probability tight route
+to activation, choose its exits deliberately, and complete the strategy with
+proper tight quotient actions; internal navigation is tight because every
+component member has the same value. All quotient policies are absorbing,
+so this completion is admissible and maximizing. An optimal equality strategy
+cannot use a positive Bellman deficit with positive probability: bounded
+optional stopping would make its value negative. Therefore absence of tight
+reachable activation excludes activating equality, while presence constructs
+a refuting equality strategy. The existence test and extracted policy must
+agree; an arbitrary inactive tight stay is not that policy.
+
+A finite complete tree is not sufficient evidence for cyclic equality. After
+activation let a retry pay `1/2` with probability `1/4`, pay `-1/2` with
+probability `1/4`, or return with probability `1/2`; a fallback crosses `W`
+and pays `-1/2`. Retrying until a terminal is almost surely finite and has
+exact expectation 0, so it refutes the strict form. Truncating after `N`
+retries and falling back has expectation `-2^(-N-1)` for every finite `N`.
+No tolerance or larger finite tree proves the equality counterexample.
+
+Use the existing `ProbabilisticCounterexample` with empty `paths`, its
+`subsystem` containing a canonical `timed-product/v1` `elapsed-quantile`
+`exact` document, and its existing scheduler rows as a **quotient strategy
+recipe**. This is a new expressly checked counterexample-role interpretation
+of existing fields, not a new payload or `TimedChain` reinterpretation:
+
+- At each reached nonterminal state outside a maximal component, one row
+  selects one original action.
+- In each reached component, exactly one row at an original exit owner
+  selects its external action. The checker derives the component and
+  normalized distribution and constructs its own canonical almost-sure
+  internal navigation; internal navigation rows are neither required nor
+  accepted in this role.
+- Zero rows for a whole reached inactive component mean commitment to its
+  independently derived divergent zero stay, permitted only after its private
+  Büchi controller has been constructed. Partial/multiple component rows,
+  a non-exit action, or an omitted noncomponent choice refuse the recipe.
+
+Offered rows are strictly ordered by complete key and deterministic in this
+role; a `Randomized` offered row is refused, never silently reinterpreted.
+Action lookup at its owner must select exactly one full kernel; an ambiguous
+alias is refused unless the independently rebuilt kernels have been proved
+identical. At an exit owner attempt that exit immediately, before choosing
+an internal action. On return inside the component, navigate using only
+fully internal actions and retry at the owner. The synthesized navigation
+may randomize internally; it is not an offered randomized scheduler row.
+No navigation draw can leak outside or anticipate the chosen exit's draw.
+
+The chosen quotient recipe induces a finite absorbing chain. The checker
+rebuilds **all** positive-probability successors of each selected action,
+checks the exact cyclic signed terminal values independently, and separately
+solves activation mass. `<=` is refuted only at a negative transformed value;
+`>=` only at a nonnegative transformed value **and positive activation mass**.
+The required key set is the selected quotient's reachable states expanded
+to every member of each reached original component (including members the
+chosen navigation might bypass). Each such member carries its common chain
+value; missing/extra rows or a row outside that derived closure reject.
+Metadata is derived from
+the checked claim; `optimization` retains the claim's declared objective,
+but this counterexample entry checks its selected chain rather than claiming
+to certify the global optimum. Claim-role checking remains separate.
+
+The recipe denotes a concrete history-dependent scheduler for its unbounded
+support. Each side independently defines canonical ordering of its derived
+region/action choices, finite internal navigation to the selected exit,
+and exact rational boundary/interior delay realization from the actual
+threaded valuation. A common history chooses its delay and action once,
+before the next random draw, and every draw then has its recomputed kernel
+probability. In a zero-stay branch the checker constructs the private
+tick/Büchi controller; its ticks constrain actual delays and are not
+observations. Thus no unbounded concrete tree is enumerated and no region
+midpoint is claimed to repeat as a literal concrete Markov-chain state.
+The finite recipe, independently rebuilt kernels and canonical lifting rule
+cover every finite history; the chain's absorption/progress argument covers
+its infinite paths. Actual graph, storage, work, scalar or document limits
+retain typed `Incomplete(LimitReached)` naming the exhausted setting; cyclic
+support alone does not.
+
+**Implementation boundary.** Producer and checker separately own source
+tick graphs, existential source-lock SCCs, objective regions/monitors,
+maximal end components, normalized exits, inactive Büchi stay controllers,
+all-choice absorption and signed solves. No shared `timed_axes` classifier
+that ignores elapsed clocks is a substitute. Reuse shared keys, concrete-run
+operations, admission/payoff data and existing document/witness types only.
+The checker counterpart hook is `replay_elapsed_subsystem(system, claim,
+witness, limits, cancel, work)` under its existing timed document module;
+the witness dispatcher selects it before the generic untimed subsystem
+checker. PR-4308's concrete-path replay remains for finite displayed paths;
+it does not establish a cyclic recipe's complete outcome coverage or monitor.
+FR-877's additional cyclic acceptance cases below and AC-1–13 all belong to
+this same Block/PR, before enabling the full elapsed route.
 
 ### Hand vectors for the oracle
 

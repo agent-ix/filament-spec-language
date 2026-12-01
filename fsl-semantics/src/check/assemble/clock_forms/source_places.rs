@@ -554,17 +554,18 @@ fn spelling(form: &TypeForm) -> String {
     rendered
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use crate::check::PackageDeclarations;
     use crate::model::accounting::ModelNormalizationLimits;
     use crate::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-        ObjectTypeRecord, RecordValueTypeRecord, ValueTypeRef,
+        DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+        RecordValueTypeRecord, ValueTypeRef,
     };
     use crate::model::intake::SelectedModels;
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use ix_trace_rs::trace;
 
     #[trace("FR-569-AC-15", "TC-1940", "FR-088-AC-13", "TC-2360")]

@@ -48,10 +48,9 @@ use std::sync::{PoisonError, RwLock};
 use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 #[cfg(feature = "std")]
 use fsl_foundation::Code;
-use fsl_semantics::check::{
-    AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation, CheckedGraph,
-};
+use fsl_semantics::check::{AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation};
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 /// The caller-owned ceiling of one `filament.checked-package/v2` emission
@@ -456,14 +455,15 @@ impl core::fmt::Debug for CheckedPackage {
 /// length drops on a constant native stack (ADR-030 D-1): the derived drop
 /// would recurse once per link.
 impl Drop for CheckedPackage {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         let mut pending = Vec::new();
         self.release_into(&mut pending);
-        while let Some(package) = pending.pop() {
+        fsl_foundation::walk::drop_owned(pending, |package, pending| {
             if let Ok(mut owned) = Arc::try_unwrap(package) {
-                owned.release_into(&mut pending);
+                owned.release_into(pending);
             }
-        }
+        });
     }
 }
 
@@ -540,7 +540,7 @@ impl CheckedPackage {
     ///     )
     ///     .expect("the fixture type has a structural key");
     ///     let mut declarations =
-    ///         PackageDeclarations::new(source, "test/package", fsl_foundation::IdentityLimits::default());
+    ///         PackageDeclarations::new(source, "test/package", filament_semantic_value::identity_limits::IdentityLimits::default());
     ///     declarations.types = TypeEnvironment::new(
     ///         [CompositeDeclaration::new(
     ///             key,
@@ -882,21 +882,28 @@ fn unify(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EmittedPackage {
     bytes: Arc<Vec<u8>>,
-    name: Box<str>,
+    identity: filament_contract_model::ContractSourceV1,
 }
 
 #[cfg(feature = "std")]
 impl EmittedPackage {
     /// The v2 emitter's crate-local constructor (ADR-011 T-8, M-4).
-    /// The encoder writes canonical bytes under `name`; an encoding refusal
-    /// is returned as `E`. External callers cannot construct this type.
+    /// The encoder writes canonical bytes under `name`, locked by `lock`; an
+    /// encoding refusal is returned as `E`. External callers cannot construct this type.
     pub(super) fn new<E>(
         name: &str,
+        lock: &filament_contract_model::CheckedPackageLockV2,
         encode: impl FnOnce(&str) -> Result<Vec<u8>, E>,
     ) -> Result<Self, E> {
+        let mut bytes = encode(name)?;
+        // The encoder grows its buffer; the package keeps only the bytes.
+        bytes.shrink_to_fit();
         Ok(Self {
-            bytes: Arc::new(encode(name)?),
-            name: name.into(),
+            bytes: Arc::new(bytes),
+            identity: filament_contract_model::ContractSourceV1 {
+                name: name.into(),
+                lock: lock.clone(),
+            },
         })
     }
 
@@ -907,7 +914,13 @@ impl EmittedPackage {
 
     /// The package name these bytes declare.
     pub fn name(&self) -> &str {
-        &self.name
+        &self.identity.name
+    }
+
+    /// The `{name, lock}` identity these bytes declare.
+    #[ix_trace_rs::implements("FR-267-AC-38")]
+    pub fn identity(&self) -> &filament_contract_model::ContractSourceV1 {
+        &self.identity
     }
 }
 
@@ -943,7 +956,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             source,
             "test/package",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = TypeEnvironment::new(
             [CompositeDeclaration::new(
@@ -1066,12 +1079,14 @@ mod tests {
     #[test]
     fn model_correspondence_is_recorded_by_a_real_check_run() {
         use filament_checked::key::DeclarationKey;
+        use filament_checked::model::domain_package::DomainPackageRef;
         use filament_semantic_value::declaration::{ObjectTypeDeclaration, TypeEnvironment};
         use fsl_semantics::check::{AdmittedModel, NodeTag};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
         use fsl_semantics::model::domain_package::{
-            DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
+            DomainPackage, DomainPackageRecord, ObjectTypeRecord,
         };
+        use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
         use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
         let declaration = DeclarationKey::fixture("model.A");
@@ -1094,7 +1109,7 @@ mod tests {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "test/package",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types =
             TypeEnvironment::new([], [ObjectTypeDeclaration::new(a, "M::A", vec![])])
@@ -1142,7 +1157,52 @@ mod tests {
     #[trace("TC-253", "FR-087-AC-3")]
     #[test]
     fn emitted_package_retains_declared_name() {
-        let emitted = EmittedPackage::new("test/package", |_| {
+        const TEXT: &[u8] = b"function f using v(): Boolean pure { true }";
+        let source = fsl_semantics::check::admitted_source(
+            fsl_foundation::SourceIdentity::new("a", "u"),
+            TEXT,
+        );
+        let mut declarations = PackageDeclarations::new(
+            source.clone(),
+            "test/package",
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
+        declarations.functions = vec![fsl_forms::FunctionDeclaration::new(
+            "f",
+            Vec::new(),
+            fsl_forms::TypeForm::builtin(
+                fsl_forms::BuiltinType::Boolean,
+                fsl_foundation::Span { start: 0, end: 0 },
+            ),
+            None,
+            fsl_forms::Expression::boolean(true),
+        )];
+        let graph = declarations
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            )
+            .expect("a constant function checks");
+        let whole_unit = move |_: &_| {
+            fsl_foundation::source::provenance::SourceRegion::new(
+                source.clone(),
+                0,
+                TEXT.len() as u64,
+            )
+            .ok()
+        };
+        let lock = crate::emit::emit_package(
+            &CheckedPackage::link(graph),
+            whole_unit,
+            crate::EmitLimits::fixture(),
+        )
+        .expect("the package emits")
+        .package()
+        .identity()
+        .lock
+        .clone();
+        let emitted = EmittedPackage::new("test/package", &lock, |_| {
             Ok::<_, core::convert::Infallible>(vec![1, 2, 3])
         })
         .expect("the encoder is infallible");

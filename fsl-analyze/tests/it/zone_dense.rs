@@ -381,7 +381,10 @@ fn a_state_and_its_swapped_image_canonicalise_equal() {
         canonical_symbolic_state(&timed, &group, second.post(), &image).expect("canonical");
     let key = |state| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a key")
             .0
     };
@@ -446,7 +449,7 @@ fn partial_order_reduction_and_a_constraint_are_not_applied() {
 /// `x <= 1 ms`, so it fires exactly at `x = 1`; `fire`, guarded `x > 0 ms
 /// and x < 1 ms`, sets `fired` (here `retried`). The claim `eventually
 /// holds(b.fired)` under infinite-trace and `fairness`.
-fn blink(fairness: &str) -> World {
+pub(crate) fn blink(fairness: &str) -> World {
     world(
         &document(&["x"], &[("tick", &["x"]), ("fire", &["retried"])]),
         INFINITE,

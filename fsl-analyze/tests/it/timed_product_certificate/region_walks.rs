@@ -127,9 +127,14 @@ fn expected_elapsed_over_two_clock_regions() {
     );
 }
 
-/// On every strict two-clock behavior `late` is reached in (1, 2) ms and
-/// remains true; the nested region minimum is therefore exactly one.
-#[trace("TC-2491", "FR-922-AC-4")]
+/// By hand (FSpec FR-416): on every strict two-clock behaviour `third` runs
+/// at some `t` in (1, 2) ms (the invariant `x < 1 ms` forces it while its
+/// guard holds) and sets `late`, which stays true. At the position of
+/// `third`, every position at the same instant has `late`, so
+/// `always[0 ms, 0 ms] late` holds there and `eventually[0 ms, 4 ms]` of it
+/// holds: the value is 1 on every behaviour. The window monitor reads it on
+/// both sides: `>= 0.001` is proved 1 and `<= 0.999` refuted.
+#[trace("TC-2491", "FR-922-AC-4", "FR-204-AC-21")]
 #[test]
 fn nested_formula_over_two_clock_regions() {
     let claims = "probabilistic Min using ev on M over (c: M::Call) under every scheduler \
@@ -143,6 +148,6 @@ fn nested_formula_over_two_clock_regions() {
     assert_eq!(
         observed,
         ["proved 1/1".to_owned(), "refuted".to_owned()],
-        "the nested minimum and complementary maximum have their expected settlements",
+        "the nested minimum and complementary maximum have their hand values",
     );
 }

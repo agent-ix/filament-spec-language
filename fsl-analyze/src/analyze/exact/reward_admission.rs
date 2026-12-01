@@ -15,8 +15,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, Identifier, ObjectReference, Rational, Value, ValueType};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
@@ -45,6 +45,7 @@ pub(super) enum Profile {
 /// `Unsupported` outside every reward profile; the exhausted ceiling; the
 /// key owner's, accounting or expansion refusal; an undefined or refused
 /// predicate; or the cancellation cause.
+#[implements("FR-201-AC-45")]
 pub fn admit_expected_reward_subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -64,6 +65,7 @@ pub fn admit_expected_reward_subject(
 ///
 /// # Errors
 /// As [`admit_expected_reward_subject`].
+#[implements("FR-201-AC-45")]
 pub fn admit_expected_reward_subject_with_identity(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -102,7 +104,7 @@ pub fn admit_expected_reward_subject_with_identity(
     let predicate_failed = matches!(&second, ProbabilityDocumentError::UndefinedPredicate(_))
         || matches!(&second, ProbabilityDocumentError::Build(issue)
             if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_)));
-    match subject.mdp(&mut scope) {
+    match subject.mdp(&mut scope, None) {
         // An inapplicable MDP profile must not erase a predicate failure the
         // stopped traversal already observed.
         Err(ProbabilityDocumentError::Unsupported) if predicate_failed => Err(second),
@@ -160,7 +162,7 @@ fn infinite_trace(claim: &CheckedProbabilisticClaim) -> bool {
 fn untimed(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> bool {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     matches!(
-        TimedSystem::new(system, &claim.subject.alias),
+        TimedSystem::for_subject(system, &claim.subject),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     )
 }
@@ -218,7 +220,12 @@ impl Subject<'_, '_> {
     }
 
     /// The cyclic-MDP reading, over every scheduler.
-    fn mdp(&self, scope: &mut Scope<'_>) -> Result<RewardSubject, ProbabilityDocumentError> {
+    #[implements("FSpec-FR-412-AC-5")]
+    fn mdp(
+        &self,
+        scope: &mut Scope<'_>,
+        expand: Option<&BTreeSet<Vec<u8>>>,
+    ) -> Result<RewardSubject, ProbabilityDocumentError> {
         let claim = self.claim;
         if !matches!(claim.scheduler, ProbScheduler::Every)
             || !claim.fairness.is_empty()
@@ -229,7 +236,7 @@ impl Subject<'_, '_> {
         }
         let binding = super::claim_subject::claim_binding(self.system, claim)?;
         let reference = binding.as_ref().map(|bound| &bound.reference);
-        self.enumerate(Profile::CyclicMdp, reference, None, scope, None)
+        self.enumerate(Profile::CyclicMdp, reference, None, scope, expand)
     }
 
     fn enumerate(
@@ -354,6 +361,7 @@ pub(super) struct RewardSubject {
 /// # Errors
 /// As [`admit_expected_reward_subject`].
 #[allow(clippy::too_many_arguments)]
+#[implements("FSpec-FR-412-AC-5")]
 pub(super) fn reward_subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -378,7 +386,7 @@ pub(super) fn reward_subject(
         cancel,
     };
     match (profile, expand) {
-        (Profile::CyclicMdp, _) => subject.mdp(scope),
+        (Profile::CyclicMdp, _) => subject.mdp(scope, expand),
         (_, None) => subject.markov(profile, scope),
         (_, Some(_)) => {
             if !claim.fairness.is_empty() || !untimed(system, claim) || !infinite_trace(claim) {
@@ -432,7 +440,10 @@ pub(super) fn reward_objective(
         .rewards()
         .iter()
         .find(|reward| {
-            reward.name() == name.as_str() && reward.operation().model() == claim.subject.alias
+            reward.name() == name.as_str()
+                && claim
+                    .subject
+                    .owns_operation(reward.operation().model(), reward.operation().key())
         })
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     charge(storage, limits.storage_bytes, name.as_str().len() as u64)?;
@@ -576,6 +587,8 @@ impl Costs<'_, '_> {
         let cancel = self.cancel;
         let row = std::mem::size_of::<Vec<Rational>>() as u64;
         if let Some(workload) = self.workload {
+            let workload = super::claim_subject::evaluator_workload(self.system, workload)
+                .ok_or(ProbabilityDocumentError::Unsupported)?;
             let steps = {
                 let mut admission = ProbabilityKeyAdmission::new(
                     scope.meter,

@@ -149,31 +149,18 @@ struct Objective {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Component {
-    value: WireRational,
-    gain: WireRational,
-    bias: Vec<WireValue>,
+pub(super) struct Component {
+    pub(super) value: WireRational,
+    pub(super) gain: WireRational,
+    pub(super) bias: Vec<WireValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    policy: Option<Vec<WirePolicy>>,
+    pub(super) policy: Option<Vec<WirePolicy>>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WirePolicy {
-    state: String,
-    choice: Box<serde_json::value::RawValue>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireRandomizedPolicy {
-    #[serde(rename = "type")]
-    kind: String,
-    choices: Vec<WireRandomizedChoice>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireRandomizedChoice {
-    choice: Box<serde_json::value::RawValue>,
-    probability: WireRational,
+pub(super) struct WirePolicy {
+    pub(super) state: String,
+    pub(super) choice: Box<serde_json::value::RawValue>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -469,41 +456,26 @@ fn read_rows(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-412-AC-29", "FSpec-FR-412-AC-30")]
 fn parse_long_run_policy_choice(
     bytes: &str,
     cx: &mut Context<'_>,
 ) -> Result<LongRunPolicyChoice, ProbabilityDocumentError> {
-    let parsed: Result<WireRandomizedPolicy, _> = serde_json::from_str(bytes);
-    if let Ok(randomized) = parsed {
-        if randomized.kind != "randomized" || randomized.choices.len() < 2 {
-            return Err(ProbabilityDocumentError::MalformedMember("policy"));
-        }
-        let mut total = rational(0);
-        let mut choices = Vec::with_capacity(randomized.choices.len());
-        for choice in randomized.choices {
-            cx.work(1)?;
-            let action = crate::ProductAction::parse(choice.choice.get().as_bytes())
-                .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-            let probability = ratio(
-                choice.probability,
-                cx.limits.scalar_bits,
-                &mut cx.meter,
-                cx.cancel,
-            )?;
-            if probability <= rational(0) || choices.iter().any(|(seen, _)| seen == &action) {
-                return Err(ProbabilityDocumentError::MalformedMember("policy"));
+    Ok(
+        match super::super::ProbabilisticSchedulerChoice::from_bytes(
+            bytes.as_bytes(),
+            cx.limits,
+            cx.cancel,
+            (&mut cx.meter, &mut cx.storage),
+        )? {
+            super::super::ProbabilisticSchedulerChoice::Deterministic(action) => {
+                LongRunPolicyChoice::Deterministic(action)
             }
-            total = total.add(&probability);
-            choices.push((action, probability));
-        }
-        if total != rational(1) {
-            return Err(ProbabilityDocumentError::MalformedMember("policy"));
-        }
-        return Ok(LongRunPolicyChoice::Randomized(choices));
-    }
-    crate::ProductAction::parse(bytes.as_bytes())
-        .map(LongRunPolicyChoice::Deterministic)
-        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))
+            super::super::ProbabilisticSchedulerChoice::Randomized(distribution) => {
+                LongRunPolicyChoice::Randomized(distribution)
+            }
+        },
+    )
 }
 
 struct Events<'a> {
@@ -515,67 +487,25 @@ struct Events<'a> {
 }
 
 /// Every policy choice of `document` as a canonical document, ready to embed.
+#[implements("FSpec-FR-412-AC-29", "FSpec-FR-412-AC-30")]
 fn policy_choices(
     document: &LongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
 ) -> Result<Vec<Vec<quire_canonical::Document>>, ProbabilityDocumentError> {
     let mut all = Vec::new();
     for component in &document.components {
         let mut rows = Vec::new();
         for row in component.policy.iter().flatten() {
-            let bytes = match &row.choice {
-                LongRunPolicyChoice::Deterministic(choice) => choice
-                    .to_bytes()
-                    .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
+            let choice = match &row.choice {
+                LongRunPolicyChoice::Deterministic(action) => {
+                    super::super::ProbabilisticSchedulerChoice::Deterministic(action.clone())
+                }
                 LongRunPolicyChoice::Randomized(distribution) => {
-                    #[derive(Serialize)]
-                    struct Randomized<'a> {
-                        #[serde(rename = "type")]
-                        kind: &'static str,
-                        choices: Vec<Alternative<'a>>,
-                    }
-                    #[derive(Serialize)]
-                    struct Alternative<'a> {
-                        choice: &'a serde_json::value::RawValue,
-                        probability: WireRational,
-                    }
-                    let mut choices = Vec::with_capacity(distribution.len());
-                    for (choice, probability) in distribution {
-                        let bytes = choice
-                            .to_bytes()
-                            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-                        let raw = serde_json::value::RawValue::from_string(
-                            String::from_utf8(bytes)
-                                .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
-                        )
-                        .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-                        choices.push((
-                            raw,
-                            WireRational {
-                                numerator: probability.numerator().to_string(),
-                                denominator: probability.denominator().to_string(),
-                            },
-                        ));
-                    }
-                    let alternatives = choices
-                        .iter()
-                        .map(|(choice, probability)| Alternative {
-                            choice,
-                            probability: WireRational {
-                                numerator: probability.numerator.clone(),
-                                denominator: probability.denominator.clone(),
-                            },
-                        })
-                        .collect();
-                    super::canonical(
-                        &Randomized {
-                            kind: "randomized",
-                            choices: alternatives,
-                        },
-                        limits.bytes,
-                    )?
+                    super::super::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
                 }
             };
+            let bytes = choice.to_bytes(limits, cancel)?;
             rows.push(
                 quire_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes)
                     .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
@@ -711,7 +641,7 @@ pub fn write_long_run_probability_certificate(
         document,
         weight: None,
         text: writer::Text::new(limits, cancel),
-        choices: policy_choices(document, limits)?,
+        choices: policy_choices(document, limits, cancel)?,
     };
     let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, cancel));
     let result = writer::encode_reserved(&events, limits.bytes, &admission);
@@ -734,7 +664,7 @@ pub fn write_weighted_long_run_probability_certificate(
         document: &document.certificate,
         weight: Some(&document.weight),
         text: writer::Text::new(limits, cancel),
-        choices: policy_choices(&document.certificate, limits)?,
+        choices: policy_choices(&document.certificate, limits, cancel)?,
     };
     let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, cancel));
     let result = writer::encode_reserved(&events, limits.bytes, &admission);
@@ -765,7 +695,7 @@ struct Context<'a> {
     cancel: &'a Cancel,
     meter: filament_exact::Meter,
     storage: u64,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     /// Compare the initial value strictly against the failing side of the bound.
     refutation: bool,
     /// The chain is the one a scheduler witness induces over every scheduler.
@@ -780,7 +710,7 @@ impl<'a> Context<'a> {
             cancel,
             meter: limits.accounting_meter(cancel),
             storage: 0,
-            identity: fsl_foundation::IdentityLimits::default(),
+            identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             refutation: false,
             scheduled: false,
             #[cfg(feature = "test-support")]
@@ -888,7 +818,7 @@ fn subject(
     cx: &mut Context<'_>,
 ) -> Result<Subject, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cx.cancel)?;
@@ -907,7 +837,7 @@ fn subject(
                 | fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
         )
     ) || !matches!(
-        TimedSystem::new(system, &claim.subject.alias),
+        TimedSystem::for_subject(system, &claim.subject),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -1343,7 +1273,7 @@ pub(crate) fn check_long_run_probability_certificate_with_identity(
     item: &ObligationIdentity,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let mut cx = Context::new(limits, cancel);
@@ -2252,9 +2182,10 @@ fn check_mdp(
             false,
             cx.limits,
             cx.cancel,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut cx.meter,
             &mut cx.storage,
+            None,
         )?;
         fair.into_iter()
             .map(|component| {

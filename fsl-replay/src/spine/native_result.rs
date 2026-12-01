@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-267: canonical clause-run result production from the FR-109 report.
 
+use filament_semantic_value::provenance::OccurrenceKey;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -15,6 +16,8 @@ use serde_json::value::RawValue;
 
 use super::call::{CallOutcome, CallRefusal, CallValue};
 use super::{ClauseDisposition, ClauseRunReport};
+use crate::limits::AccountingLimits;
+use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::result::RecordWire;
 use fsl_semantics::model::observation::FrameWitness;
@@ -277,9 +280,25 @@ pub struct ClauseRunRecord(
     Option<Vec<u8>>,
     Option<FrameWitness>,
     Option<TemporalRecord>,
+    Option<OccurrenceKey>,
 );
 
 impl ClauseRunRecord {
+    /// The compiled package's `{name, lock}` identity, when the run compiled
+    /// its unit (FR-267 "Run identity wire").
+    #[implements("FR-267-AC-38")]
+    pub fn package_id(&self) -> Option<&filament_contract_model::ContractSourceV1> {
+        self.0.package_id.as_ref()
+    }
+
+    /// The claim occurrence the run drove, when its selection named a state
+    /// or temporal clause. A document with a claim also has a
+    /// [`Self::package_id`].
+    #[implements("FR-267-AC-38")]
+    pub fn claim(&self) -> Option<&OccurrenceKey> {
+        self.4.as_ref()
+    }
+
     /// The Quire-backed source extraction record, when this run consumed a
     /// Markdown source through extraction.
     #[implements("FR-267-AC-17")]
@@ -466,7 +485,15 @@ impl ClauseRunRecord {
                     location: location.as_deref(),
                 },
                 Outcome::Undefined { reason } => NativeRunOutcome::Undefined(reason),
-                Outcome::Incomplete { limit } => NativeRunOutcome::Incomplete(limit),
+                Outcome::Incomplete {
+                    limit,
+                    value,
+                    setting,
+                } => NativeRunOutcome::Incomplete {
+                    limit,
+                    value: value.as_deref(),
+                    setting: setting.as_deref(),
+                },
             })
     }
 
@@ -513,8 +540,15 @@ pub enum NativeRunOutcome<'a> {
     },
     /// The claim was undefined for this reason.
     Undefined(&'a str),
-    /// Evaluation exhausted this counter.
-    Incomplete(&'a str),
+    /// Evaluation stopped at a limit.
+    Incomplete {
+        /// The limit's name.
+        limit: &'a str,
+        /// Its configured bound, for a limit a setting raises.
+        value: Option<&'a str>,
+        /// The setting that raises it, when one does.
+        setting: Option<&'a str>,
+    },
 }
 
 /// The typed command-error document returned by the strict reader.
@@ -574,6 +608,39 @@ fn read_typed<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, NativeR
             source: error.into_inner(),
         }
     })
+}
+
+/// FR-267 "Run identity wire": the claim `document` binds, refusing a claim
+/// of another role, a claim without its package and either member beside a
+/// compile-stage disposition.
+#[implements("FR-267-AC-40")]
+fn validate_run_identity(
+    document: &ClauseRunDocument,
+) -> Result<Option<OccurrenceKey>, NativeRunReadError> {
+    let invalid = |member, reason| NativeRunReadError::Invalid { member, reason };
+    if matches!(document.disposition.stage, Stage::Compile) {
+        let member = match (&document.package_id, &document.claim) {
+            (Some(_), _) => Some("package_id"),
+            (None, Some(_)) => Some("claim"),
+            (None, None) => None,
+        };
+        if let Some(member) = member {
+            return Err(invalid(
+                member,
+                "a compile-stage document names no package or claim",
+            ));
+        }
+    }
+    let Some(claim) = &document.claim else {
+        return Ok(None);
+    };
+    if document.package_id.is_none() {
+        return Err(invalid("claim", "a claim requires its package_id"));
+    }
+    claim
+        .claim_key()
+        .map(Some)
+        .ok_or_else(|| invalid("claim", "the occurrence role is `claim`"))
 }
 
 /// FR-096's kernel rows always carry a located record and these catalog
@@ -715,6 +782,54 @@ fn catalog_category(code: &str) -> Option<&'static str> {
             )
             .as_str(),
     )
+}
+
+/// The setting that raises the limit an `incomplete` outcome names (FSpec
+/// FR-352 "Members"), or `None` for a limit no setting raises.
+fn raising_setting(limit: &str) -> Option<&'static str> {
+    let expansion = ModelCheckLimit::MaxCandidates;
+    if limit == expansion.as_str() {
+        return Some(expansion.setting());
+    }
+    filament_exact::LimitKind::ALL
+        .into_iter()
+        .chain([filament_exact::LimitKind::LiveOccurrences])
+        .find(|counter| AccountingLimits::limit_field(*counter) == limit)
+        .map(AccountingLimits::setting_name)
+}
+
+/// An `incomplete` outcome carries `value` and `setting` exactly when its
+/// limit is one a setting raises.
+#[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
+fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunReadError> {
+    let Some(Outcome::Incomplete {
+        limit,
+        value,
+        setting,
+    }) = outcome
+    else {
+        return Ok(());
+    };
+    let invalid = |member, reason| Err(NativeRunReadError::Invalid { member, reason });
+    let expected = raising_setting(limit);
+    if setting.as_deref() != expected {
+        return invalid(
+            "disposition.outcome.setting",
+            "setting is the one that raises the limit, absent when none does",
+        );
+    }
+    let canonical = value.as_ref().is_some_and(|value| {
+        value
+            .parse::<u64>()
+            .is_ok_and(|bound| bound.to_string() == *value)
+    });
+    if value.is_some() != expected.is_some() || (value.is_some() && !canonical) {
+        return invalid(
+            "disposition.outcome.value",
+            "value is the bound as a decimal string, present with setting",
+        );
+    }
+    Ok(())
 }
 
 #[ix_trace_rs::string_edge]
@@ -2175,11 +2290,14 @@ pub fn read_native_run_result_bounded(
                 &document.basis,
                 document.witness.is_some(),
             )?;
+            validate_limit_outcome(document.disposition.outcome.as_ref())?;
+            let claim = validate_run_identity(&document)?;
             return Ok(NativeRunResult::Clause(Box::new(ClauseRunRecord(
                 document,
                 deciding_element,
                 None,
                 Some(record),
+                claim,
             ))));
         }
         if document.basis.is_decisive() != document.witness.is_some() {
@@ -2192,6 +2310,7 @@ pub fn read_native_run_result_bounded(
             witness.validate_state()?;
         }
         validate_disposition(&document.disposition)?;
+        validate_limit_outcome(document.disposition.outcome.as_ref())?;
         let frame_witness = document
             .disposition
             .refusal
@@ -2236,11 +2355,13 @@ pub fn read_native_run_result_bounded(
                 reason: "basis disagrees with disposition",
             });
         }
+        let claim = validate_run_identity(&document)?;
         Ok(NativeRunResult::Clause(Box::new(ClauseRunRecord(
             document,
             deciding_element,
             frame_witness,
             None,
+            claim,
         ))))
     } else {
         let shallow = budget.canonical(&DetailSplice(&tree)).map_err(|_| {
@@ -2275,10 +2396,12 @@ pub fn read_native_run_result_bounded(
 }
 
 impl Disposition {
+    #[implements("FR-267-AC-14")]
     fn of(
         value: &ClauseDisposition,
         counterexample: Option<&crate::ClauseRunCounterexample>,
         selection: Option<&super::ClauseRunSelection>,
+        refused_at: Option<u64>,
     ) -> Result<Self, NativeRunResultError> {
         let mut result = Self::new(value.stage(), Category::of(value.category()));
         result.truth = value.truth();
@@ -2688,7 +2811,7 @@ impl Disposition {
                     result.outcome = Some(Outcome::undefined(reason));
                 }
                 CallOutcome::Incomplete(incomplete) => {
-                    result.outcome = Some(Outcome::incomplete(incomplete.limits_field()));
+                    result.outcome = Some(Outcome::metered(&incomplete.record));
                 }
                 CallOutcome::RelationshipIncomplete(_) => {
                     result.outcome = Some(Outcome::incomplete("relationship-correlation"));
@@ -2794,6 +2917,15 @@ impl Disposition {
                 result.outcome = Some(outcome);
             }
         }
+        // FR-267-AC-14: a refused `holds` condition is a temporal row with
+        // its position; the same refusal record remains in `outcome`.
+        if let (Some(position), ClauseDisposition::Evaluate(CallOutcome::Refused(_))) =
+            (refused_at, value)
+        {
+            result.temporal = Some(serde_json::to_value(
+                temporal::TemporalWire::ConditionRefused { position },
+            )?);
+        }
         Ok(result)
     }
 }
@@ -2803,7 +2935,7 @@ fn format_declaration_key(key: &filament_checked::key::DeclarationKey) -> String
 }
 
 fn format_model_selection(
-    selection: &fsl_semantics::model::domain_package::DomainPackageRef,
+    selection: &filament_checked::model::domain_package::DomainPackageRef,
 ) -> String {
     selection.identity.clone()
 }
@@ -3043,9 +3175,11 @@ pub enum ItemRunOutcome {
 /// # Errors
 ///
 /// [`NativeRunResultError`] when the declared document does not encode.
+#[implements("FR-267-AC-41")]
 pub fn item_run_result_value(
     outcome: &ItemRunOutcome,
     usage: &fsl_semantics::model::observation::AdmissionUsage,
+    package_id: Option<&filament_contract_model::ContractSourceV1>,
 ) -> Result<serde_json::Value, NativeRunResultError> {
     use crate::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
     let (disposition, basis, axes) = match outcome {
@@ -3118,6 +3252,8 @@ pub fn item_run_result_value(
             evaluation_consumed: Vec::new(),
         },
         basis,
+        package_id: package_id.cloned(),
+        claim: None,
         witness: None,
         extraction: None,
         ledger: None,
@@ -3220,7 +3356,7 @@ fn verdict_basis(report: &ClauseRunReport) -> bool {
     }
 }
 
-#[implements("FR-267-AC-1")]
+#[implements("FR-267-AC-1", "FR-267-AC-38", "FR-267-AC-39")]
 fn write_document(
     report: &ClauseRunReport,
     selection: Option<&super::ClauseRunSelection>,
@@ -3240,12 +3376,19 @@ fn write_document(
         None => window.and_then(|window| window.correction.clone()),
     };
     let correction = correction.as_ref();
+    // FR-267 "Run identity wire": a compile-stage disposition names neither
+    // a package nor a claim.
+    let binding = report
+        .binding
+        .as_deref()
+        .filter(|_| !matches!(report.disposition.stage(), super::ClauseRunStage::Compile));
     let document = ClauseRunDocument {
         format: RunResultFormat::new(),
         disposition: Disposition::of(
             &report.disposition,
             report.counterexample.as_ref(),
             selection,
+            report.refused_at,
         )?,
         usage: Usage {
             admission: AdmissionUsage {
@@ -3265,6 +3408,10 @@ fn write_document(
                 .collect(),
         },
         basis: report.basis,
+        package_id: binding.map(|binding| binding.package_id.clone()),
+        claim: binding
+            .and_then(|binding| binding.claim.as_ref())
+            .map(crate::outcome::WireLocus::of),
         witness,
         extraction,
         ledger,

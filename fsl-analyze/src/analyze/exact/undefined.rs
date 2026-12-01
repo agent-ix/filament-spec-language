@@ -11,7 +11,14 @@ use fsl_replay::ProbabilityUndefinedWitness;
 use ix_trace_rs::implements;
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-203-AC-33")]
+#[implements(
+    "FR-203-AC-33",
+    "FR-203-AC-18",
+    "FR-203-AC-19",
+    "FR-203-AC-21",
+    "FR-203-AC-22"
+)]
+#[implements("FR-921-AC-29")]
 #[implements("FR-1042-AC-11")]
 pub(super) fn run(
     simulation: ModelSimulationRequest<'_>,
@@ -38,10 +45,14 @@ pub(super) fn run(
     ) {
         return not_yet();
     }
+    let refusal_claim = match &claim.activation {
+        fsl_semantics::check::ClaimActivation::Origin => Some(claim),
+        fsl_semantics::check::ClaimActivation::Each { .. } => None,
+    };
     let checker = check_subject(&simulation, cancel);
-    let system = match ModelSystem::new_with_cancel(simulation, cancel) {
+    let system = match admit_in_scope(simulation, work.clone(), cancel) {
         Ok(system) => system,
-        Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
+        Err(error) => return build_refusal(error, subject),
     };
     let checker = match checker {
         Some(Ok(checker)) => checker,
@@ -58,7 +69,9 @@ pub(super) fn run(
     let (mut witness, scheduler) = match built {
         Ok(built) => built,
         Err(ProducerFailure::Invariant) => return broken(),
-        Err(ProducerFailure::Stopped(error)) => return failure(error, subject, limits),
+        Err(ProducerFailure::Stopped(error)) => {
+            return failure(error, subject, limits, refusal_claim)
+        }
     };
     if let Some(tamper) = tamper {
         tamper(&mut witness.path);
@@ -108,7 +121,10 @@ pub(super) fn run(
                 ),
                 &|state| {
                     system
-                        .state_key(state, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .ok()
                         .map(|(_, key)| key)
                 },
@@ -119,16 +135,22 @@ pub(super) fn run(
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
-        Err(error) => failure(error, subject, limits),
+        Err(error) => failure(error, subject, limits, refusal_claim),
     }
 }
 
+#[implements("FR-203-AC-33", "FR-921-AC-29")]
+#[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 pub(super) fn failure(
     error: ProbabilityWitnessError,
     subject: SubjectLimits<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
+    claim: Option<&fsl_semantics::check::CheckedProbabilisticClaim>,
 ) -> EngineReport {
     match error {
+        ProbabilityWitnessError::Subject(error) => {
+            build_refusal(ProductRefusal::Admission(*error), subject)
+        }
         ProbabilityWitnessError::Build(issue) => settled(&issue, subject),
         ProbabilityWitnessError::Limit { limit, value } => {
             settled(&ExactProbBuildIssue::Limit { limit, value }, subject)
@@ -143,7 +165,10 @@ pub(super) fn failure(
         ProbabilityWitnessError::Refused => {
             EngineReport::Exact(Box::new(ExactReport::ReplayRefused))
         }
-        ProbabilityWitnessError::Graph(error) => graph_failure(error, limits, subject),
+        ProbabilityWitnessError::Graph(error) => match claim {
+            Some(claim) => graph_failure_at_claim(error, limits, subject, Some(claim)),
+            None => graph_failure(error, limits, subject),
+        },
     }
 }
 
@@ -220,7 +245,7 @@ fn materialize_inner(
             let context = claim_subject::monitor_context(claim, reference)?;
             Some(
                 QualifiedBoundedMonitor::from_observation_monitor(
-                    formula.formula(),
+                    &formula.formula().evaluator_view(),
                     &context,
                     monitor,
                     limits.model.max_automaton_states,
@@ -294,7 +319,7 @@ fn materialize_inner(
         };
         let context = claim_subject::monitor_context(claim, reference)?;
         let mut initial_monitor = QualifiedBoundedMonitor::for_observations(
-            formula.formula(),
+            &formula.formula().evaluator_view(),
             &context,
             limits.model.max_automaton_states,
         )
@@ -324,7 +349,10 @@ fn materialize_inner(
             .key(control)
             .map_err(ProbabilityWitnessError::from)?;
         let (raw, _) = system
-            .state_key(initial, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ProbabilityWitnessError::Refused)?;
         keys::formula_state_key(reference, &raw, &control, limits.document, cancel)
             .map_err(ProbabilityWitnessError::from)?
@@ -360,7 +388,7 @@ fn materialize_inner(
         let raw = system
             .state_key_bytes_with_budget(
                 initial,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
                 cancel,
             )
@@ -380,7 +408,10 @@ fn materialize_inner(
         .map_err(ProbabilityWitnessError::from)?
     } else {
         let (raw, _) = system
-            .state_key(initial, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ProbabilityWitnessError::Refused)?;
         keys::model_state_key(reference, &raw, limits.document, cancel)
             .map_err(ProbabilityWitnessError::from)?
@@ -388,7 +419,7 @@ fn materialize_inner(
     let mut state = initial.clone();
     let timed_system = if timed {
         Some(
-            TimedSystem::new(system, &claim.subject.alias)
+            TimedSystem::for_subject(system, &claim.subject)
                 .map_err(|_| ProbabilityWitnessError::Refused)?,
         )
     } else {
@@ -396,14 +427,17 @@ fn materialize_inner(
     };
     let mut timed_state = timed_system.as_ref().and_then(|timed| {
         let initial_key = system
-            .state_key(initial, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .ok()?
             .0;
         timed.initial().into_iter().find(|candidate| {
             system
                 .state_key(
                     candidate.discrete(),
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
                 .ok()
                 .is_some_and(|(candidate, _)| candidate == initial_key)
@@ -413,7 +447,7 @@ fn materialize_inner(
         .key
         .certificate_state
         .as_ref()
-        .and_then(|_| TimedSystem::new(system, &claim.subject.alias).ok())
+        .and_then(|_| TimedSystem::for_subject(system, &claim.subject).ok())
         .map(|_| {
             path.steps.iter().fold(
                 Rational::from_integer(filament_exact::Integer::zero()),
@@ -447,7 +481,10 @@ fn materialize_inner(
                     )
                 } else {
                     system
-                        .state_key(&state, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .map_err(|_| ProbabilityWitnessError::Refused)?
                         .1
                 },
@@ -493,7 +530,10 @@ fn materialize_inner(
                 .map_err(|_| ProbabilityWitnessError::Refused)?
                 .ok_or(ProbabilityWitnessError::Refused)?;
             let post_key = system
-                .state_key(&post, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &post,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| ProbabilityWitnessError::Refused)?
                 .0;
             let mut reached = None;
@@ -503,7 +543,10 @@ fn materialize_inner(
             {
                 if guarded.transition() == &transition
                     && system
-                        .state_key(guarded.post(), fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            guarded.post(),
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .map_err(|_| ProbabilityWitnessError::Refused)?
                         .0
                         == post_key
@@ -536,7 +579,7 @@ fn materialize_inner(
             let raw = system
                 .state_key_bytes_with_budget(
                     &state,
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &mut admission,
                     cancel,
                 )
@@ -545,7 +588,7 @@ fn materialize_inner(
                 .pending_key_bytes_with_budget(
                     action,
                     &draw,
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &mut admission,
                     cancel,
                 )
@@ -688,7 +731,10 @@ fn target_matches_model(
     state: &ModelSimState,
 ) -> Result<bool, ProbabilityWitnessError> {
     let (raw, _) = system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     let Some(certificate) = target.certificate_state.as_ref() else {
         return Ok(raw == target.model);

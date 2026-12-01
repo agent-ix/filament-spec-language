@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{Candidate, EvidenceKind};
@@ -406,7 +407,7 @@ pub struct ProtocolBinding {
     /// The request's `memory` selection (FR-219).
     pub memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
     /// The effective model of each outermost `parallel`, by scoped path.
-    pub effective: Vec<(String, fsl_foundation::MemoryModelName)>,
+    pub effective: Vec<(String, filament_semantic_value::memory::MemoryModelName)>,
 }
 
 /// One Quire RoleAssignment carried beside its FSL role binding.
@@ -462,7 +463,7 @@ pub struct ProbabilisticItem {
     /// Statistical seed; absent for exact evidence.
     pub seed: Option<u64>,
     /// Statistical sampler; absent for exact evidence.
-    pub sampler: Option<fsl_foundation::selection::DefinitionRef>,
+    pub sampler: Option<filament_semantic_value::selection::DefinitionRef>,
     /// Maximum sampled witnesses retained.
     pub max_witnesses: Option<u32>,
     /// Number of workers requested for a statistical run (FR-331), when set.
@@ -595,7 +596,7 @@ pub fn analyze(
     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 > {
     analyze_bound(
-        &super::RunInput::source(package),
+        super::RunInput::source(package),
         &request.binding,
         &request.provision,
         &request.items,
@@ -614,7 +615,7 @@ pub fn analyze(
 /// composition) instead of the run's.
 #[implements("FR-281-AC-9", "FR-281-AC-20")]
 pub(crate) fn analyze_bound<'a>(
-    analysis: &super::RunInput<'a>,
+    analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
     provision: &SourceProvision,
     requested: &[NegotiatedItem],
@@ -679,7 +680,9 @@ pub(crate) fn analyze_bound<'a>(
     admission.map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
     check_provision(package, provision)
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Provision(failure)))?;
-    let shared = read.as_ref().map(crate::provider::Shared::of);
+    let shared = read
+        .as_ref()
+        .map(|read| crate::provider::Shared::of(read, binding.packages, &selections));
     let own = match &read {
         Some(read) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
         None => Err(super::GraphUnavailable::of_not_admitted(own_refusal)),
@@ -724,6 +727,10 @@ pub(crate) fn analyze_bound<'a>(
             )));
         }
     }
+    // The run's own items borrow that one read for their root lookups
+    // (FR-940 "A refused read of the compiled package").
+    let mut own_run: super::RunInput<'_> = analysis;
+    own_run.model.source_read = shared.map(|shared| shared.read);
     let component_runs: BTreeMap<RequestIndex, super::RunInput<'_>> = components
         .iter()
         .map(|(index, package)| (*index, super::RunInput::source(package)))
@@ -732,7 +739,7 @@ pub(crate) fn analyze_bound<'a>(
         .iter()
         .map(|item| match component_runs.get(&item.item.request_index) {
             Some(component) => work(component, binding, provision, item, engines, limits, None),
-            None => work(analysis, binding, provision, item, engines, limits, shared),
+            None => work(&own_run, binding, provision, item, engines, limits, shared),
         })
         .collect::<Vec<_>>();
     let requirements = items
@@ -980,7 +987,7 @@ fn probability_work<'a>(
 fn checked_v2_package(
     shared: Option<crate::provider::Shared<'_>>,
 ) -> Option<Box<filament_contract_model::CheckedPackageV2>> {
-    shared.map(|shared| Box::new(shared.admitted.clone()))
+    shared.map(|shared| Box::new(shared.read.admitted().clone()))
 }
 
 /// The role of `protocol` named `name`. Only a role of that protocol
@@ -1904,10 +1911,7 @@ pub(super) fn contract_checker_bound<'a>(
 /// occurrence none of that node's declarations owns. Structurally equal
 /// declarations share one node, so the whole key (node, `claim`, ordinal)
 /// is matched against every declaration of the node, never the first.
-fn names_other_occurrence(
-    graph: &fsl_semantics::check::CheckedGraph,
-    claim: &OccurrenceKey,
-) -> bool {
+fn names_other_occurrence(graph: &fsl_semantics::CheckedGraph, claim: &OccurrenceKey) -> bool {
     let temporal = || {
         graph
             .temporal_clauses()
@@ -2033,7 +2037,7 @@ mod tests {
                 method: Some(fsl_replay::statistical::StatisticalMethod::Okamoto),
                 seed: Some(7),
                 sampler: Some(
-                    fsl_foundation::selection::DefinitionRef::new(
+                    filament_semantic_value::selection::DefinitionRef::new(
                         "agent-ix",
                         "filament.simulation.sampler/v1",
                     )

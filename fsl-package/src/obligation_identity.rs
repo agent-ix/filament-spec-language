@@ -23,8 +23,8 @@ impl ModelIdentity {
     }
 }
 
-impl From<&fsl_semantics::model::domain_package::DomainPackageRef> for ModelIdentity {
-    fn from(selection: &fsl_semantics::model::domain_package::DomainPackageRef) -> Self {
+impl From<&filament_checked::model::domain_package::DomainPackageRef> for ModelIdentity {
+    fn from(selection: &filament_checked::model::domain_package::DomainPackageRef) -> Self {
         Self(selection.identity.clone())
     }
 }
@@ -72,7 +72,7 @@ impl ObligationIdentity {
     /// source occurrence ordinal exceeds `u32::MAX`.
     #[implements("FR-201-AC-87")]
     pub fn from_claim_occurrence(
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<Self, ObligationIdentityError> {
         let ordinal = claim.origin().ordinal();
         let ordinal = u32::try_from(ordinal)
@@ -121,7 +121,7 @@ mod tests {
     use alloc::borrow::ToOwned;
     use alloc::vec;
     use filament_exact::{Origin, PathSegment, Role};
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
     use ix_trace_rs::trace;
 
     fn node(ordinal: u64) -> NodeKey {

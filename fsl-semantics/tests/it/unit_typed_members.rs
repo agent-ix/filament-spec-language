@@ -117,7 +117,7 @@ fn body_targets(node: &SemanticNode) -> Vec<NodeKey> {
 /// refuses `ill_typed`/`type-mismatch` at `3 s`, and `record R { d: Quantity<Time> }`
 /// `missing_declaration`/`missing-name`. Not covered: the AC's
 /// `Map<Text, Quantity<ms>>`, which source cannot write (STD-493 item 12).
-#[trace("TC-685")]
+#[trace("TC-685", "FSpec-TC-187", "FSpec-FR-142-AC-14")]
 #[test]
 fn quantity_types_check_in_every_position_over_the_one_unit_node() {
     let body = format!(
@@ -844,7 +844,7 @@ fn unit_bounds_reach_records_aliases_of_aliases_and_every_node() {
 fn bounds_after(
     edit: impl FnOnce(&mut Vec<Value>),
 ) -> (
-    fsl_semantics::check::CheckedGraph,
+    fsl_semantics::CheckedGraph,
     Vec<fsl_semantics::model::state::MemberBound>,
 ) {
     use fsl_semantics::model::state::StateModel;

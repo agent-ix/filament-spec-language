@@ -64,7 +64,7 @@ fn mass(result: Result<ProbabilityWitnessReplay, ProbabilityWitnessError>) -> Ra
     let ProbabilityWitnessReplay::Reproduced(token) = result.expect("replay completes") else {
         panic!("must reproduce")
     };
-    token.mass().clone()
+    token.mass().expect("replayed path-set mass").clone()
 }
 #[trace("TC-637", "FR-202-AC-9")]
 #[test]
@@ -104,7 +104,15 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
         panic!("one refuted item");
     };
     let wire = item.wire.as_ref().expect("a path set is spelled");
-    assert_eq!(wire["type"], "probabilistic");
+    assert!(
+        wire.get("type").is_none(),
+        "FR-413 has no extra discriminator"
+    );
+    assert_valid(
+        &provider_definition("ProbabilisticCounterexample"),
+        wire,
+        "the complete native probabilistic counterexample",
+    );
     assert_eq!(wire["initial_state"], 0);
     assert!(wire["binding"].is_object(), "the over binding");
     assert_eq!(wire["bound"]["comparison"], "less-or-equal");
@@ -963,6 +971,190 @@ fn a_fair_every_scheduler_refutation_replays_through_the_fairness_check() {
     }
 }
 
+/// FR-413-AC-5: a fair maximum's zero-valued state uses a uniform randomized
+/// policy, and every randomized wire entry spells its transition identities
+/// in scheduler-row order with exact probabilities totaling one.
+#[trace("TC-364", "FR-413-AC-5")]
+#[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
+#[test]
+fn a_fair_maximum_spells_randomized_scheduler_identity_alternatives() {
+    let bool_type = prob_world::BOOLEAN.to_owned();
+    let model = prob_world::Model {
+        package: "test/fair-randomized-identities",
+        object: "W",
+        population: "ws",
+        key: "w",
+        integers: Vec::new(),
+        fields: vec![
+            ("start", bool_type.clone()),
+            ("goal", bool_type.clone()),
+            ("zero", bool_type.clone()),
+        ],
+        operations: vec![
+            prob_world::Operation {
+                name: "branch",
+                parameters: vec![("success", bool_type)],
+                modifies: vec!["start", "goal", "zero"],
+                deletes: false,
+            },
+            prob_world::Operation {
+                name: "take_a",
+                parameters: Vec::new(),
+                modifies: vec!["zero"],
+                deletes: false,
+            },
+            prob_world::Operation {
+                name: "take_b",
+                parameters: Vec::new(),
+                modifies: vec!["zero"],
+                deletes: false,
+            },
+        ],
+        body: "\
+            pre BranchAtStart using v on M::W::branch { self.start }\n\
+            post Branched using v on M::W::branch { self.start = false and self.goal = success and self.zero = not success }\n\
+            random W::branch(success) ~ { true: 1, false: 1 };\n\
+            pre TakeAAtZero using v on M::W::take_a { self.zero }\n\
+            post TookAAtZero using v on M::W::take_a { self.zero }\n\
+            pre TakeBAtZero using v on M::W::take_b { self.zero }\n\
+            post TookBAtZero using v on M::W::take_b { self.zero }\n\
+            terminal Done using v on M when { self.goal };\n\
+            probabilistic FairMaximum using inf on M over (w: M::W) under every scheduler fair strong W::take_a on origin { probability <= rational(1, 4) [ eventually holds(w.goal) ] }\n"
+            .to_owned(),
+        initial: json!({
+            "start": {"boolean": true},
+            "goal": {"boolean": false},
+            "zero": {"boolean": false},
+        }),
+    };
+    let world = World::new(&model);
+    let record = analyze_items(
+        &Engines::fsl().expect("the exact engine is admitted"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request("FairMaximum", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert_eq!(
+        record.terminal().expect("the fair maximum settles").value(),
+        &TerminalValue::Refuted
+    );
+    let token = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the fair refutation has a reproduced witness");
+    let evidence = token.evidence();
+    let randomized_states = evidence
+        .scheduler
+        .iter()
+        .filter_map(|(state, choice)| {
+            matches!(
+                choice,
+                fsl_replay::ProbabilisticSchedulerChoice::Randomized(_)
+            )
+            .then_some(state)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        randomized_states.len(),
+        1,
+        "the zero-valued branch is randomized"
+    );
+    assert_ne!(
+        randomized_states[0], &evidence.initial_key,
+        "the randomized entry is the reached non-target state, not the positive initial state"
+    );
+    let wire = token
+        .wire
+        .as_ref()
+        .expect("the counterexample has its FR-413 wire spelling");
+    let entries = wire["scheduler"]["entries"]
+        .as_array()
+        .expect("the witness scheduler entries are written");
+    let randomized = entries
+        .iter()
+        .filter(|entry| entry["choice"]["type"] == "randomized")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        randomized.len(),
+        1,
+        "the zero-valued state has one random entry"
+    );
+
+    for entry in randomized {
+        let alternatives = entry["choice"]["choices"]
+            .as_array()
+            .expect("a randomized choice contains ordered alternatives");
+        assert_eq!(alternatives.len(), 2);
+        let transition_nodes = alternatives
+            .iter()
+            .map(|alternative| {
+                let choice = &alternative["choice"];
+                assert_eq!(choice["type"], "transition");
+                let operation: serde_json::Value = serde_json::from_str(
+                    choice["operation"]
+                        .as_str()
+                        .expect("the transition operation identity is spelled"),
+                )
+                .expect("the operation identity is canonical JSON");
+                operation["node"]
+                    .as_str()
+                    .expect("the operation identity names its declaration")
+                    .to_owned()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            transition_nodes,
+            [
+                "ix://test/fair-randomized-identities/W/take_a",
+                "ix://test/fair-randomized-identities/W/take_b",
+            ],
+            "alternatives retain the model's canonical transition-row order"
+        );
+        let probabilities = alternatives
+            .iter()
+            .map(|alternative| {
+                let probability = &alternative["probability"];
+                Rational::new(
+                    Integer::from(
+                        probability["numerator"]
+                            .as_str()
+                            .expect("exact numerator")
+                            .parse::<i64>()
+                            .expect("small numerator"),
+                    ),
+                    Integer::from(
+                        probability["denominator"]
+                            .as_str()
+                            .expect("exact denominator")
+                            .parse::<i64>()
+                            .expect("small denominator"),
+                    ),
+                )
+                .expect("an exact rational probability")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(probabilities, [ratio(1, 2), ratio(1, 2)]);
+        let total = probabilities
+            .iter()
+            .fold(ratio(0, 1), |sum, probability| sum.add(probability));
+        assert_eq!(total, ratio(1, 1));
+    }
+
+    assert!(matches!(
+        world.checker().replay_witness(
+            &evidence.item,
+            evidence,
+            &ExactProbLimits::default(),
+            &Cancel::new()
+        ),
+        Ok(ProbabilityWitnessReplay::Reproduced(_))
+    ));
+}
+
 /// FR-413-AC-5: a witness the fairness walk cannot cover (no entry at a
 /// reached state) is not a fair witness and settles `inconclusive`,
 /// `replay-parity`, not a refusal.
@@ -1029,7 +1221,10 @@ fn source_enum_draws_and_arguments_are_spelled_in_probabilistic_counterexamples(
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let state_key = |state: &ModelSimState| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .ok()
             .map(|(_, key)| key)
     };

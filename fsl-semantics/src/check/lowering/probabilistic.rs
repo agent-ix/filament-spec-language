@@ -14,22 +14,28 @@ use std::collections::{hash_map, BTreeMap};
 
 use filament_exact::{NodeKey, PathSegment, Rational, ValueType};
 use fsl_forms::DeclaredClauseKind;
+use ix_trace_rs::implements;
 
 use super::temporal::{stage_fault, FormulaCondition, FormulaInput};
+use super::timed_clause::ClaimConstraintInput;
 use super::{
-    literal_operand_text, Binder, Binders, FunctionInput, Lowering, ModelClause, NodeContent,
-    NodeRef, SemanticNode, FUNCTION_BODY,
+    collection_kind, literal_operand_text, Binder, Binders, FunctionInput, Lowering, ModelClause,
+    NodeContent, NodeRef, PlaceStep, SemanticNode, FUNCTION_BODY,
 };
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
-    Binding, BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag,
+    Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, LiteralValue, MemberTerm,
+    NodeTag, TupleMember, TupleTerm,
 };
 use crate::check::probabilistic::{
     Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedProbabilisticModel,
-    CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ReachTarget, Reward,
-    Statement, Weighting,
+    CheckedTemporalFormula, ClaimActivation, ClaimClockPart, Event, FractionMeasure, ProbForm,
+    ReachTarget, Reward, Statement, Weighting,
 };
 use crate::check::refusal::SemanticCheckRefusal;
+use crate::check::timed_model::clock_fields;
+use crate::check::timed_model::ClockOp;
+use crate::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 /// What lowering wrote for one reward: the node of the object type that
@@ -583,12 +589,130 @@ impl Lowering<'_> {
         predicate: &CheckedPredicate,
         cx: &StatementCx<'_>,
     ) -> Result<Statement, SemanticCheckRefusal> {
+        if let Some(parts) = predicate.clock_parts() {
+            return self.clock_predicate_statement(parts, cx);
+        }
         let mut binders = Binders::new(predicate.slot_names(), cx.scope);
         let body = predicate
             .body()
             .ok_or_else(|| stage_fault(cx.at, "a-package-predicate-has-no-source-body-to-lower"))?;
         let term = self.expression(body, &mut binders)?;
         self.statement_ref(term, cx)
+    }
+
+    /// The reference to the `clock_predicate` expression node of a claim
+    /// predicate that reads a clock (FSpec FR-322 "Clock-reading predicate
+    /// expression"): `parts`, one aggregate for each part holding the
+    /// `predicate` binding (the node of its data predicate, or of the
+    /// literal `true`) and a reference to each of its `clock_constraint`
+    /// nodes. A part's constraints are listed in the order of
+    /// [`ClockConstraintOrder`], which the package writer sorts them by, and
+    /// the parts by their key nodes in turn, so the node holds the key the
+    /// writer gives it.
+    #[implements("FR-254-AC-14")]
+    fn clock_predicate_statement(
+        &mut self,
+        parts: &[ClaimClockPart],
+        cx: &StatementCx<'_>,
+    ) -> Result<Statement, SemanticCheckRefusal> {
+        let broken = |rule: &'static str| stage_fault(cx.at, rule);
+        let subject = &cx.claim.subject;
+        let fields = self
+            .models
+            .iter()
+            .find(|model| {
+                model.alias() == Some(subject.alias.as_str())
+                    && model.selection().identity == subject.package.identity
+            })
+            .map(clock_fields)
+            .ok_or_else(|| broken("clock-predicate-subject-model-is-admitted"))?;
+        let owner = cx
+            .claim
+            .over
+            .as_ref()
+            .and_then(|_| cx.scope.first())
+            .and_then(|binder| binder.parameter.admitted().cloned())
+            .ok_or_else(|| broken("clock-predicate-has-an-over-parameter"))?;
+        let unit = cx
+            .claim
+            .time_unit
+            .clone()
+            .ok_or_else(|| broken("clock-predicate-claim-has-a-time-unit"))?;
+        let mut lowered: Vec<(NodeKey, Vec<NodeKey>)> = Vec::new();
+        for part in parts {
+            let data = match part.data() {
+                Some(data) => self.predicate_statement(data, cx)?,
+                None => self.statement_ref(
+                    LeafTerm::literal(cx.boolean.clone(), LiteralValue::Boolean(true)),
+                    cx,
+                )?,
+            };
+            let Statement::Ref(data) = data else {
+                return Err(broken("claim-predicate-is-keyed"));
+            };
+            let mut constraints: Vec<(ClockConstraintOrder, NodeKey)> = Vec::new();
+            for constraint in part.clocks() {
+                let field = fields
+                    .get(constraint.clock().index())
+                    .ok_or_else(|| broken("clock-predicate-constraint-names-a-clock"))?;
+                let input = ClaimConstraintInput {
+                    declaring: field.owner(),
+                    path: field.path(),
+                    owner: owner.clone(),
+                    comparison: constraint.op(),
+                    bound: constraint.bound(),
+                    unit: unit.clone(),
+                    span: constraint
+                        .span()
+                        .ok_or_else(|| broken("clock-predicate-constraint-is-written"))?,
+                };
+                let order = ClockConstraintOrder::new(
+                    field.path().iter().map(place_step_order).collect(),
+                    clock_comparison_rank(constraint.op()),
+                    constraint.bound().clone(),
+                );
+                constraints.push((order, self.claim_constraint(&input, cx.at)?));
+            }
+            constraints.sort();
+            constraints.dedup_by(|left, right| left.1 == right.1);
+            lowered.push((data, constraints.into_iter().map(|(_, key)| key).collect()));
+        }
+        // Parts ascend by their key nodes in turn, a prefix first, as the
+        // package writer orders them.
+        let part_keys = |(data, constraints): &(NodeKey, Vec<NodeKey>)| {
+            std::iter::once(data.clone())
+                .chain(constraints.iter().cloned())
+                .collect::<Vec<_>>()
+        };
+        lowered.sort_by(|left, right| clock_part_order(&part_keys(left), &part_keys(right)));
+        lowered.dedup();
+        let mut members = Vec::with_capacity(lowered.len());
+        for (data, constraints) in lowered {
+            let predicate =
+                GroupMember::Binding(Binding::new("predicate", LeafTerm::reference(data)));
+            members.push(TupleMember::Group(GroupTerm::new(
+                std::iter::once(predicate)
+                    .chain(
+                        constraints
+                            .into_iter()
+                            .map(|key| GroupMember::Leaf(LeafTerm::reference(key))),
+                    )
+                    .collect(),
+            )));
+        }
+        let key = self.insert(
+            cx.at,
+            NodeTag::Expression,
+            "clock_predicate",
+            Some(cx.boolean.clone()),
+            None,
+            BodyTerm::aggregate(vec![MemberTerm::binding(
+                "parts",
+                BindingValue::Tuple(TupleTerm::new(members)),
+            )]),
+        )?;
+        self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone());
+        Ok(Statement::Ref(key))
     }
 
     fn bound_statement(
@@ -894,5 +1018,38 @@ impl Lowering<'_> {
             cx.boolean.clone(),
             cx.scope,
         )
+    }
+}
+
+/// The rank of a clock comparison in a constraint's order key: `<`, `<=`,
+/// `=`, `>=`, `>` are 0 to 4, the order the package's `ClockComparison`
+/// declares.
+const fn clock_comparison_rank(op: ClockOp) -> u64 {
+    match op {
+        ClockOp::Less => 0,
+        ClockOp::LessOrEqual => 1,
+        ClockOp::Equal => 2,
+        ClockOp::GreaterOrEqual => 3,
+        ClockOp::Greater => 4,
+    }
+}
+
+/// A place step as the constraint order key reads it: a field named by a
+/// position is a tuple step, as the `clock_place` node writes it.
+fn place_step_order(step: &PlaceStep) -> ClockStepOrder {
+    let count = |value: u64| Rational::from_integer(filament_exact::Integer::from(value));
+    match step {
+        PlaceStep::Field(name) => match name.parse::<u64>() {
+            Ok(position) => ClockStepOrder::Tuple(count(position)),
+            Err(_) => ClockStepOrder::Field(name.as_str().into()),
+        },
+        PlaceStep::Union(case) => ClockStepOrder::Union(case.as_str().into()),
+        PlaceStep::Slot(shape) => ClockStepOrder::Slot {
+            collection: collection_kind(*shape).into(),
+            minimum: count(shape.min),
+            maximum: shape.max.map_or(SlotMaximum::Unbounded, |maximum| {
+                SlotMaximum::Bounded(count(maximum))
+            }),
+        },
     }
 }

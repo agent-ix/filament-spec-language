@@ -338,7 +338,12 @@ fn document_outcome(outcome: &CallOutcome) -> serde_json::Value {
             "value": {"kind": "integer", "decimal": value.to_string()},
         }),
         CallOutcome::Incomplete(incomplete) => {
-            serde_json::json!({"kind": "incomplete", "limit": incomplete.limits_field()})
+            serde_json::json!({
+                "kind": "incomplete",
+                "limit": incomplete.limits_field(),
+                "value": incomplete.record.limit.to_string(),
+                "setting": incomplete.setting_name(),
+            })
         }
         other => panic!("the AC-1, AC-4 and AC-6 requests complete or stop: {other:?}"),
     }
@@ -385,7 +390,12 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
         serde_json::json!({"kind": "completed", "value": {"kind": "boolean", "value": false}}),
         serde_json::json!({"kind": "completed", "value": {"kind": "boolean", "value": true}}),
         serde_json::json!({"kind": "completed", "value": {"kind": "integer", "decimal": "4"}}),
-        serde_json::json!({"kind": "incomplete", "limit": "work_units"}),
+        serde_json::json!({
+            "kind": "incomplete",
+            "limit": "work_units",
+            "value": "0",
+            "setting": "accounting.work_units",
+        }),
     ];
     for ((function, named, values, work_units, kind), expected) in cases.into_iter().zip(expected) {
         let call = Call::new(
@@ -867,7 +877,7 @@ impl Translator {
     /// The first construct, in node order, this backend does not translate.
     fn refusal(
         &self,
-        graph: &fsl_semantics::check::CheckedGraph,
+        graph: &fsl_semantics::CheckedGraph,
         node: fsl_semantics::check::CheckedNode<'_>,
     ) -> Option<UntranslatableConstruct> {
         use filament_checked::node::NodeKind;
@@ -1265,6 +1275,7 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
 #[test]
 fn the_native_result_renders_the_unsupported_and_prepare_limit_refusals() {
     let report = |refusal: RunRefusal| crate::spine::ClauseRunReport {
+        binding: None,
         usage: Default::default(),
         basis: crate::proof_result::SettlementBasis::Unavailable,
         witness: None,

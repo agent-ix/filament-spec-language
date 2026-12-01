@@ -43,12 +43,13 @@ use crate::temporal::{
     AtomReading, InsufficientDataEvaluation, TemporalOutcome, TemporalPosition, UndefinedCause,
     UndefinedEvaluation,
 };
-use filament_exact::{Integer, Rational};
-use fsl_foundation::bound::TimedInterval;
-use fsl_semantics::check::{
-    BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause, ClockOp, FormulaNode,
-    FormulaNodeId, TimedPropertyForm, UnaryTemporal,
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::{
+    BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, UnaryTemporal,
 };
+use filament_exact::{Integer, Rational};
+use filament_semantic_value::bound::TimedInterval;
+use fsl_semantics::source::{TemporalClauseNode, TimedPropertyForm};
 
 /// Why a clause has no TT-2 window automaton.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -249,7 +250,7 @@ impl WindowClaim {
             .nodes()
             .iter()
             .enumerate()
-            .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
+            .filter(|(_, node)| matches!(node, FormulaNode::Holds))
             .filter_map(|(index, _)| formula.node_id(index))
             .collect();
         Ok(Self {
@@ -527,16 +528,17 @@ impl WindowClaim {
 /// refuses it, [`WindowRefusal::Broken`] for a broken invariant.
 #[doc(hidden)]
 pub fn bounded_window_verdict(
-    clause: &CheckedTemporalClause,
+    node: &TemporalClauseNode,
     stamps: &[Rational],
     atoms: &mut dyn FnMut(FormulaNodeId, usize) -> AtomReading,
 ) -> Result<TemporalOutcome, WindowRefusal> {
     if !matches!(
-        clause.timed_form(),
+        node.clause().timed_form(),
         Some(TimedPropertyForm::BoundedWindow { .. })
     ) {
         return Err(WindowRefusal::UnsupportedForm);
     }
+    let clause = node.clause().evaluator_view();
     bounded_formula_verdict(clause.formula(), stamps, atoms)
 }
 
@@ -644,8 +646,8 @@ fn top(
     let mut recurse = |child: FormulaNodeId| top(formula, child, obligations);
     Ok(match form {
         FormulaNode::Constant(value) => Expr::Constant(*value),
-        FormulaNode::Holds { .. } => origin(obligations, Expr::Atom(node)),
-        FormulaNode::Aggregate { .. } => return Err(WindowRefusal::UnsupportedForm),
+        FormulaNode::Holds => origin(obligations, Expr::Atom(node)),
+        FormulaNode::Aggregate => return Err(WindowRefusal::UnsupportedForm),
         FormulaNode::Not(inner) => Expr::Not(Box::new(recurse(*inner)?)),
         FormulaNode::And(left, right) => {
             Expr::And(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
@@ -754,8 +756,8 @@ fn state(formula: &CheckedFormula, node: FormulaNodeId) -> Result<Expr, WindowRe
     let recurse = |child: FormulaNodeId| state(formula, child);
     Ok(match form {
         FormulaNode::Constant(value) => Expr::Constant(*value),
-        FormulaNode::Holds { .. } => Expr::Atom(node),
-        FormulaNode::Aggregate { .. } => return Err(WindowRefusal::UnsupportedForm),
+        FormulaNode::Holds => Expr::Atom(node),
+        FormulaNode::Aggregate => return Err(WindowRefusal::UnsupportedForm),
         FormulaNode::Not(inner) => Expr::Not(Box::new(recurse(*inner)?)),
         FormulaNode::And(left, right) => {
             Expr::And(Box::new(recurse(*left)?), Box::new(recurse(*right)?))

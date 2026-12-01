@@ -23,6 +23,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
+use ix_trace_rs::implements;
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
@@ -1124,6 +1125,7 @@ impl<'p> BarePackage<'p> {
     /// [`BareSelectionFailure`]: a witness refusal, `MissingNode` for a key
     /// the package holds no node for, `MalformedNode` for a node that is no
     /// state clause, or the first unsupported projection.
+    #[implements("FR-940-AC-39", "FR-391-AC-7")]
     #[ix_trace_rs::string_edge]
     pub fn project_state_clause(
         &self,
@@ -1202,7 +1204,8 @@ impl<'p> BarePackage<'p> {
             self.exact_type_projections(),
             self.dependency_views(),
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(SlotSelectionFailure::Fault)?
+        .with_populations(self);
         let root_key = graph
             .key(body)
             .map_err(|_| fault("bare-package-has-structural-keys"))?;
@@ -1354,7 +1357,7 @@ impl<'p> BarePackage<'p> {
     /// read yet: a non-operation fairness target, an interval or an aggregate atom.
     pub fn temporal_clause_form(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
         self.read_temporal_clause_form(claim, false)
     }
@@ -1462,7 +1465,7 @@ impl<'p> BarePackage<'p> {
     /// As [`Self::temporal_clause_form`], less the step interval.
     pub fn temporal_clause_run_form(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
         self.read_temporal_clause_form(claim, true)
     }
@@ -1472,7 +1475,7 @@ impl<'p> BarePackage<'p> {
     /// a particular use; callers may compare supplied text, never pair ranks.
     pub fn temporal_atom_sources(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
         position: usize,
     ) -> Result<
         Vec<crate::occurrence_source::OccurrenceSource>,
@@ -1532,7 +1535,7 @@ impl<'p> BarePackage<'p> {
     #[ix_trace_rs::string_edge]
     fn read_temporal_clause_form(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
         intervals: bool,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
         let package = self.package();
@@ -1777,10 +1780,11 @@ impl<'p> BarePackage<'p> {
 }
 
 /// The step interval a package operator carries; a timed interval has none.
-fn checked_interval(
+#[implements("FR-940-AC-39", "FR-940-AC-58")]
+pub(crate) fn checked_interval(
     interval: &crate::CheckedOperationInterval,
 ) -> Option<fsl_semantics::check::CheckedInterval> {
-    use fsl_foundation::bound::{TemporalInterval, TemporalUpper};
+    use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};
 
     match interval {
         crate::CheckedOperationInterval::Integer { lower, upper } => {
@@ -1805,13 +1809,15 @@ fn checked_interval(
             let lower = rational(lower)?;
             let lower_closed = *lower_end == crate::CheckedIntervalEnd::Closed;
             let interval = match upper {
-                Some(upper) => fsl_foundation::bound::TimedInterval::new(
+                Some(upper) => filament_semantic_value::bound::TimedInterval::new(
                     lower,
                     lower_closed,
                     rational(upper)?,
                     *upper_end == crate::CheckedIntervalEnd::Closed,
                 ),
-                None => fsl_foundation::bound::TimedInterval::unbounded(lower, lower_closed),
+                None => {
+                    filament_semantic_value::bound::TimedInterval::unbounded(lower, lower_closed)
+                }
             }
             .ok()?;
             Some(fsl_semantics::check::CheckedInterval::Timed(interval))

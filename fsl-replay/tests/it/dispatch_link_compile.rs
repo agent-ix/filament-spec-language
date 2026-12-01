@@ -1364,6 +1364,25 @@ fn run_pre(
     name: &str,
     receiver: EffectiveId,
 ) -> (FamilyOutcome<Quire>, u64) {
+    let observations = pre_observations(checked, name, receiver);
+    let mut meter = Meter::new(fsl_replay::spine::default_accounting(1_000_000));
+    let evaluation = checked
+        .package()
+        .evaluate_clause(
+            &QualifiedName::unqualified(name).unwrap(),
+            &observations,
+            &mut meter,
+        )
+        .unwrap_or_else(|failure| panic!("{name} evaluates, got {failure:?}"))
+        .evaluation;
+    (evaluation.outcome, meter.consumed(LimitKind::WorkUnits))
+}
+
+fn pre_observations(
+    checked: &CheckedUnit,
+    name: &str,
+    receiver: EffectiveId,
+) -> AdmittedObservations {
     let package = checked.package();
     let graph = package.graph();
     let clause = graph.state_clause(name).expect("the clause");
@@ -1385,7 +1404,7 @@ fn run_pre(
         )
         .expect("a closed environment"),
     );
-    let observations = AdmittedObservations {
+    AdmittedObservations {
         usage: AdmissionUsage::default(),
         clause: clause.identity(),
         current: None,
@@ -1410,17 +1429,69 @@ fn run_pre(
         result: None,
         created: Vec::new(),
         deleted: Vec::new(),
-    };
-    let mut meter = Meter::new(fsl_replay::spine::default_accounting(1_000_000));
-    let evaluation = package
-        .evaluate_clause(
-            &QualifiedName::unqualified(name).unwrap(),
+    }
+}
+
+#[trace("TC-1269", "FR-107-AC-22", "FR-107-AC-23", "FR-109-AC-16")]
+#[test]
+fn observed_dispatch_records_the_actual_effective_precondition_and_body() {
+    use fsl_eval::value::{ConsequentContextKind, ConsequentObservationLimits, ConsequentState};
+    let document = package(
+        vec![
+            query("ConfigVersion", "size", &[], None),
+            query("ConfigVersion", "probe", &[], None),
+        ],
+        &[],
+    );
+    let declarations = "body sizeA using v on Config::ConfigVersion::size() { if true implies true then 1 else 0 }\npre before using v on Config::ConfigVersion::size { false implies true }\npre c using v on Config::ConfigVersion::probe { self.size() > 0 }\n";
+    let checked = compiled(&document, declarations, SpineLimits::default());
+    let receiver = checked
+        .package()
+        .graph()
+        .state_clause("c")
+        .unwrap()
+        .context();
+    let (ordinary, work) = run_pre(&checked, "c", receiver.clone());
+    assert!(matches!(
+        ordinary,
+        FamilyOutcome::Evaluated(Outcome::Completed(Quire::Boolean(true)))
+    ));
+    let observations = pre_observations(&checked, "c", receiver);
+    let mut meter = Meter::new(spine::default_accounting(1_000_000));
+    let observed = checked
+        .package()
+        .evaluate_clause_observed(
+            &QualifiedName::unqualified("c").unwrap(),
             &observations,
             &mut meter,
+            ConsequentObservationLimits {
+                retained_bytes: 1_000_000,
+                work_units: 100_000,
+            },
         )
-        .unwrap_or_else(|failure| panic!("{name} evaluates, got {failure:?}"))
-        .evaluation;
-    (evaluation.outcome, meter.consumed(LimitKind::WorkUnits))
+        .expect("observed native dispatch");
+    assert!(matches!(
+        observed.evaluation.outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Quire::Boolean(true)))
+    ));
+    assert_eq!(meter.consumed(LimitKind::WorkUnits), work);
+    let observation = observed.consequent_observation().unwrap();
+    let events = observation.events().expect("complete native observation");
+    assert_eq!(
+        events.iter().map(|event| event.state).collect::<Vec<_>>(),
+        [ConsequentState::Skipped, ConsequentState::Entered]
+    );
+    assert_ne!(events[0].context, events[1].context);
+    for event in events {
+        let context =
+            &observation.contexts()[event.context.expect("actual dispatched body context")];
+        assert!(matches!(&context.kind, ConsequentContextKind::Call { .. }));
+        assert!(checked
+            .package()
+            .graph()
+            .occurrence_region(event.implication.node().clone(), event.implication.origin())
+            .is_some());
+    }
 }
 
 /// [`run_pre`]'s completed Boolean.

@@ -44,6 +44,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{
     analyze, check_loop, Analysis, EdgeLabel, FairnessError, Graph, Identity, LassoFairness,
@@ -57,7 +58,6 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem, WalkMemo};
 use fsl_eval::simulation::{Limit, Outcome, SampleProvenance, StopReason, TransitionSystem};
 use fsl_eval::temporal::{evaluate_tuple, ComponentTrace, TemporalOutcome};
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     ExistentialInstanceOutcome, ExistentialOutcome, IncompleteCause, LassoWitness, ModelCheckLimit,
     ModelCheckLimits, ModelLasso, ModelPath, ModelStep, OpenCause, ReachedLimit, RunEnd, RunStats,
@@ -82,6 +82,8 @@ use crate::model_check::ModelCheckRefusal;
 pub struct SingleExistentialRequest<'a> {
     /// The checked clause: one `exists` over the subject's behaviours.
     pub clause: &'a CheckedHyperClause,
+    /// The provider clause retained for evaluator product lifetimes.
+    pub evaluator_clause: &'a filament_checked::model::hyper::CheckedHyperClause,
     /// The model subject the one trace variable ranges over.
     pub subject: ModelSubject<'a>,
     /// The seam to the body's `holds` atoms.
@@ -222,9 +224,9 @@ struct Product<'x, 'a> {
 
 impl Product<'_, '_> {
     fn state_at(&self, id: ProductStateId) -> Result<HyperState, ModelCheckRefusal> {
-        self.graph
-            .state_at(&self.product, id)
-            .map_err(|error| error.model_refusal(fsl_foundation::IdentityLimits::default()))
+        self.graph.state_at(&self.product, id).map_err(|error| {
+            error.model_refusal(filament_semantic_value::identity_limits::IdentityLimits::default())
+        })
     }
 }
 
@@ -270,6 +272,7 @@ struct Run<'r, 'a> {
 }
 
 impl<'a> Run<'_, 'a> {
+    #[implements("FR-181-AC-1")]
     fn decide(
         &self,
         bindings: &[Vec<ParameterBinding>],
@@ -311,7 +314,7 @@ impl<'a> Run<'_, 'a> {
                         .iter()
                         .map(|state| {
                             self.system
-                                .state_key(state, fsl_foundation::IdentityLimits::default())
+                                .state_key(state, filament_semantic_value::identity_limits::IdentityLimits::default())
                                 .map(|(bytes, _)| {
                                     fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
                                 })
@@ -339,8 +342,11 @@ impl<'a> Run<'_, 'a> {
                     .enumerate()
                     .map(|(index, member)| {
                         let state = product.state_at(ProductStateId(index))?;
-                        let key = fsl_replay::product_state_key(&product.product.key(&state))
-                            .map_err(|_| fault("HP-5-certificate-key"))?;
+                        let key = fsl_replay::ProductStateKey(
+                            fsl_eval::simulation::StateKey::from_canonical_bytes(
+                                member.key.clone(),
+                            ),
+                        );
                         Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
@@ -349,13 +355,17 @@ impl<'a> Run<'_, 'a> {
                     .edges()
                     .iter()
                     .map(|edge| {
-                        (
+                        Ok::<_, ModelCheckRefusal>((
                             edge.source.index(),
                             edge.target.index(),
-                            edge.transition.clone(),
-                        )
+                            product
+                                .graph
+                                .transition(edge)
+                                .cloned()
+                                .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?,
+                        ))
                     })
-                    .collect::<Vec<_>>();
+                    .collect::<Result<Vec<_>, _>>()?;
                 Some(
                     fsl_replay::product_certificate(fsl_replay::ProductEvidence {
                         clause: self.request.clause,
@@ -460,7 +470,7 @@ impl<'a> Run<'_, 'a> {
     /// Walk `trace` from `initial` to its first revisit of a state.
     fn walk(
         &self,
-        sampler: &fsl_foundation::selection::DefinitionRef,
+        sampler: &filament_semantic_value::selection::DefinitionRef,
         initial: usize,
         trace: u64,
     ) -> Result<Result<Walked, Halt>, ModelCheckRefusal> {
@@ -484,10 +494,10 @@ impl<'a> Run<'_, 'a> {
                     stop = Some(Ok(halt));
                     return true;
                 }
-                let key = match self
-                    .system
-                    .state_key(state, fsl_foundation::IdentityLimits::default())
-                {
+                let key = match self.system.state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ) {
                     Ok((key, _)) => key,
                     Err(refusal) => {
                         stop = Some(Err(ModelCheckRefusal::Encoding(refusal)));
@@ -545,6 +555,7 @@ impl<'a> Run<'_, 'a> {
     /// Whether `candidate` is a witness for `initial` (FR-181 Phase 0): its
     /// loop is fair under the clause's fairness set and the evaluator reads
     /// the body true on it. `Err` is a stop of the evaluation.
+    #[implements("FR-181-AC-15")]
     fn witness(
         &self,
         instance: &[ParameterBinding],
@@ -571,8 +582,8 @@ impl<'a> Run<'_, 'a> {
             }
             let mut here: Vec<ModelTransition> = expansion
                 .successors
-                .into_iter()
-                .map(|(transition, _)| transition)
+                .iter()
+                .map(|(transition, _)| transition.clone())
                 .collect();
             here.sort();
             here.dedup();
@@ -596,8 +607,13 @@ impl<'a> Run<'_, 'a> {
             prefix: widen(entry),
             loop_len: widen(length - entry),
         };
-        let outcome = evaluate_tuple(self.request.clause, &[component], &mut letters, &mut meter)
-            .map_err(|_| fault("the-evaluator-reads-the-candidate"))?;
+        let outcome = evaluate_tuple(
+            self.request.evaluator_clause,
+            &[component],
+            &mut letters,
+            &mut meter,
+        )
+        .map_err(|_| fault("the-evaluator-reads-the-candidate"))?;
         match outcome {
             TemporalOutcome::Holds => {}
             TemporalOutcome::Violated { .. } | TemporalOutcome::Undefined(_) => {
@@ -703,13 +719,12 @@ impl<'a> Run<'_, 'a> {
         shared: &mut Totals,
         mine: &mut Totals,
     ) -> Result<Explored<'x, 'a>, ModelCheckRefusal> {
-        let clause = self.request.clause;
         let limits = &self.request.limits;
         let built = HyperProduct::new(HyperInputs {
             systems: vec![&self.system],
             instance,
-            body: clause.body(),
-            profile: clause.profile(),
+            body: self.request.evaluator_clause.formula(),
+            profile: self.request.evaluator_clause.profile(),
             sense: BodySense::Itself,
             letters: self.request.letters,
             matcher: None,
@@ -989,7 +1004,10 @@ impl<'a> Decision<'_, '_, 'a> {
             .ok_or_else(|| fault("a-product-state-has-its-component"))?;
         self.run
             .system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map(|(bytes, _)| fsl_eval::simulation::StateKey::from_canonical_bytes(bytes))
             .map_err(ModelCheckRefusal::Encoding)
     }
@@ -1056,7 +1074,10 @@ impl<'a> Decision<'_, '_, 'a> {
         let graph = &self.product.graph;
         let mut seen: BTreeSet<&ModelTransition> = BTreeSet::new();
         for edge in graph.edges() {
-            if let [ComponentStep::Model(transition)] = edge.transition.0.as_slice() {
+            if let Some([ComponentStep::Model(transition)]) = graph
+                .transition(edge)
+                .map(|transition| transition.0.as_slice())
+            {
                 seen.insert(transition);
             }
         }
@@ -1101,7 +1122,10 @@ impl<'a> Decision<'_, '_, 'a> {
         for index in 0..graph.states().len() {
             let source = ProductStateId(index);
             for edge in graph.outgoing(source) {
-                let label = match edge.transition.0.as_slice() {
+                let transition = graph
+                    .transition(edge)
+                    .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
+                let label = match transition.0.as_slice() {
                     [ComponentStep::Model(transition)] => {
                         EdgeLabel::Transition(identity(transition)?)
                     }
@@ -1244,9 +1268,14 @@ impl<'a> Decision<'_, '_, 'a> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let stem = self.stem(part, ProductStateId(entry.index()))?;
-        let terminal = loop_path
-            .iter()
-            .any(|edge| matches!(edge.transition.0.as_slice(), [ComponentStep::Stutter]));
+        let terminal = loop_path.iter().any(|edge| {
+            self.product
+                .graph
+                .transition(edge)
+                .is_some_and(|transition| {
+                    matches!(transition.0.as_slice(), [ComponentStep::Stutter])
+                })
+        });
         let mut steps = self.model_steps(&stem)?;
         let loop_entry = steps.len();
         if !terminal {
@@ -1273,7 +1302,12 @@ impl<'a> Decision<'_, '_, 'a> {
     ) -> Result<Vec<ModelStep>, ModelCheckRefusal> {
         let mut steps = Vec::with_capacity(edges.len());
         for edge in edges {
-            match edge.transition.0.as_slice() {
+            let transition = self
+                .product
+                .graph
+                .transition(edge)
+                .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
+            match transition.0.as_slice() {
                 [ComponentStep::Model(transition)] => steps.push(ModelStep {
                     transition: transition.clone(),
                     post_state: self.model_state_key(edge.target)?,
@@ -1314,9 +1348,13 @@ impl<'a> Decision<'_, '_, 'a> {
         };
         let state = self.product.state_at(at)?;
         let (locus, transition, cause) = match &state.property {
-            Property::Undefined { atom, cause, .. } => {
-                (UndefinedLocus::Atom(*atom), None, cause.clone())
-            }
+            Property::Undefined { atom, cause, .. } => (
+                UndefinedLocus::Atom(fsl_semantics::source::FormulaNodeId::from_arena_index(
+                    atom.index(),
+                )),
+                None,
+                cause.clone(),
+            ),
             _ => {
                 let Some(contract) = Self::undefined_contract_of(&node.findings) else {
                     return Err(fault("an-undefined-state-is-undefined"));
@@ -1407,8 +1445,8 @@ fn decide_closed(
     use fsl_eval::hyper::{
         closed_executions, horizon, judge_closed_tuple, ClosedInputs, ClosedStop, ClosedVerdict,
     };
-    let clause = request.clause;
-    let depth = horizon(clause.body()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
+    let evaluator_clause = request.evaluator_clause;
+    let depth = horizon(evaluator_clause.formula()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
     let limits = request.limits;
     let mut stats = RunStats::default();
     let executions = match closed_executions(
@@ -1527,7 +1565,7 @@ fn decide_closed(
     let mut outcomes = Vec::with_capacity(bindings.len());
     for binding in bindings {
         let inputs = ClosedInputs {
-            clause,
+            clause: evaluator_clause,
             instance: binding,
             letters: request.letters,
             matcher: &matcher,
@@ -1559,7 +1597,7 @@ fn decide_closed(
                             .map_err(|_| fault("a-position-fits-usize"))?;
                         let state_key = fsl_eval::hyper::closed_state_key(
                             system,
-                            clause,
+                            evaluator_clause,
                             execution,
                             found.position,
                         )
@@ -1584,7 +1622,11 @@ fn decide_closed(
                                 site: UndefinedSite {
                                     position: found.position,
                                     state_key,
-                                    locus: UndefinedLocus::Atom(atom),
+                                    locus: UndefinedLocus::Atom(
+                                        fsl_semantics::check::FormulaNodeId::from_arena_index(
+                                            atom.index(),
+                                        ),
+                                    ),
                                     transition: None,
                                     time: None,
                                 },

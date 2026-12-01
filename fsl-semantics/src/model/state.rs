@@ -42,10 +42,31 @@ use filament_checked::node::EndSide;
 #[derive(Clone, Debug)]
 pub struct ModelState {
     /// Each listed population's objects, by the object's declared key.
-    pub populations: BTreeMap<DeclarationKey, BTreeMap<String, StateObject>>,
+    pub populations: BTreeMap<DeclarationKey, Arc<StateObjects>>,
     /// The relationship extents the state lists, one per listed
     /// relationship.
     pub extents: Vec<RelationshipExtent<DeclarationKey>>,
+}
+
+/// The objects of one population, with immutable keys and objects shared
+/// between states until an object is written.
+pub type StateObjects = BTreeMap<Arc<str>, Arc<StateObject>>;
+
+impl ModelState {
+    /// The object to write, detaching this state's population and object
+    /// from the other states that share them. An absent object stays absent.
+    #[implements("FR-120-AC-11")]
+    pub fn object_mut(
+        &mut self,
+        population: &DeclarationKey,
+        key: &str,
+    ) -> Option<&mut StateObject> {
+        let objects = self.populations.get_mut(population)?;
+        if !objects.contains_key(key) {
+            return None;
+        }
+        Arc::make_mut(objects).get_mut(key).map(Arc::make_mut)
+    }
 }
 
 /// One object of a [`ModelState`].
@@ -876,7 +897,7 @@ impl StateModel {
     /// policies, original normalization denials, native wrapper denials, and
     /// failed vector reservation distinctly.
     pub fn from_normalized_models(
-        selections: &[crate::model::domain_package::DomainPackageRef],
+        selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: TypeEnvironment,
         owners: &Arc<Vec<NormalizedModel>>,
         budget: &mut NativeJoinBudget,
@@ -897,7 +918,7 @@ impl StateModel {
     /// # Errors
     /// The same typed refusals as [`Self::from_normalized_models`].
     pub fn from_normalized_models_shared_types(
-        selections: &[crate::model::domain_package::DomainPackageRef],
+        selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: &Arc<TypeEnvironment>,
         owners: &Arc<Vec<NormalizedModel>>,
         budget: &mut NativeJoinBudget,
@@ -933,7 +954,7 @@ impl StateModel {
     }
 
     fn from_retained_parts(
-        selections: &[crate::model::domain_package::DomainPackageRef],
+        selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: StateTypes,
         owners: &Arc<Vec<NormalizedModel>>,
         budget: &mut NativeJoinBudget,
@@ -1093,13 +1114,13 @@ impl StateModel {
     pub fn population_domain_key(
         &self,
         population: &crate::check::PopulationDomain,
-    ) -> Option<fsl_foundation::bound::DomainKey> {
+    ) -> Option<filament_semantic_value::bound::DomainKey> {
         let member = self.type_key(population.object())?;
         let member_type = self.views.iter().find_map(|view| {
             crate::check::lowering::AdmittedModel::from_view(&view.view).model_node_key(member)
         })?;
         let ordinal = u32::try_from(population.ordinal).ok()?;
-        Some(fsl_foundation::bound::DomainKey::Population {
+        Some(filament_semantic_value::bound::DomainKey::Population {
             member_type,
             ordinal,
         })
@@ -1630,13 +1651,13 @@ impl StateModel {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod retained_owner_tests {
     use super::*;
     use crate::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
-    use crate::model::domain_package::DomainPackageRef;
     use crate::model::intake::package_input;
     use crate::model::observation::admit_current_snapshot_with_provenance;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -1972,5 +1993,100 @@ mod retained_owner_tests {
             owners[0].consumed(NormalizationLimitKind::WorkUnits),
             original.work_units
         );
+    }
+}
+
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod shared_state_tests {
+    use super::{ModelState, StateObject};
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::{Integer, Value};
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    fn declaration(node: &str) -> DeclarationKey {
+        DeclarationKey {
+            package: "test/shared-state".to_owned(),
+            node: node.to_owned(),
+        }
+    }
+
+    #[test]
+    #[trace("FR-120-AC-11")]
+    fn writing_one_object_preserves_parent_siblings_and_unchanged_storage() {
+        let first_population = declaration("first");
+        let second_population = declaration("second");
+        let field = declaration("Object/value");
+        let object = |value: i64| {
+            Arc::new(StateObject {
+                type_identity: declaration("Object"),
+                fields: BTreeMap::from([(field.clone(), Value::Integer(Integer::from(value)))]),
+            })
+        };
+        let parent = ModelState {
+            populations: BTreeMap::from([
+                (
+                    first_population.clone(),
+                    Arc::new(BTreeMap::from([
+                        (Arc::<str>::from("a"), object(0)),
+                        (Arc::<str>::from("b"), object(1)),
+                    ])),
+                ),
+                (
+                    second_population.clone(),
+                    Arc::new(BTreeMap::from([(Arc::<str>::from("c"), object(2))])),
+                ),
+            ]),
+            extents: Vec::new(),
+        };
+        let mut first = parent.clone();
+        let mut sibling = parent.clone();
+        first
+            .object_mut(&first_population, "a")
+            .expect("a exists")
+            .fields
+            .insert(field.clone(), Value::Integer(Integer::from(3_i64)));
+        sibling
+            .object_mut(&first_population, "a")
+            .expect("a exists")
+            .fields
+            .insert(field.clone(), Value::Integer(Integer::from(4_i64)));
+        let value =
+            |state: &ModelState| match &state.populations[&first_population]["a"].fields[&field] {
+                Value::Integer(value) => value.clone(),
+                other => panic!("integer field: {other:?}"),
+            };
+        assert_eq!(value(&parent), Integer::from(0_i64));
+        assert_eq!(value(&first), Integer::from(3_i64));
+        assert_eq!(value(&sibling), Integer::from(4_i64));
+        for child in [&first, &sibling] {
+            assert!(Arc::ptr_eq(
+                &parent.populations[&second_population],
+                &child.populations[&second_population]
+            ));
+            assert!(!Arc::ptr_eq(
+                &parent.populations[&first_population],
+                &child.populations[&first_population]
+            ));
+            assert!(Arc::ptr_eq(
+                &parent.populations[&first_population]["b"],
+                &child.populations[&first_population]["b"]
+            ));
+            let (parent_key, _) = parent.populations[&first_population]
+                .get_key_value("a")
+                .expect("parent a");
+            let (child_key, _) = child.populations[&first_population]
+                .get_key_value("a")
+                .expect("child a");
+            assert!(Arc::ptr_eq(parent_key, child_key));
+        }
+        assert!(!Arc::ptr_eq(
+            &first.populations[&first_population]["a"],
+            &sibling.populations[&first_population]["a"]
+        ));
+        let before = sibling.populations[&first_population].len();
+        assert!(sibling.object_mut(&first_population, "absent").is_none());
+        assert_eq!(sibling.populations[&first_population].len(), before);
     }
 }

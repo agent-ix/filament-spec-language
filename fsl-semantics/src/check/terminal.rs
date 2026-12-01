@@ -18,9 +18,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
-use fsl_forms::{ExpressionForm, StateClauseKind};
-use fsl_foundation::selection::ProfileSelection;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::temporal::StateClauseKind;
+use fsl_forms::ExpressionForm;
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 use ix_trace_rs::string_edge;
 
@@ -28,7 +29,7 @@ use super::ir::{CheckedBody, CheckedNode};
 use super::node_key::{BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag};
 use super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::state_clause::{ClauseDeclarations, ClauseView, PopulationDomain};
-use super::CheckedGraph;
+use super::FslCheckedGraph;
 use super::SemanticNode;
 use crate::family::CheckContext;
 
@@ -45,7 +46,7 @@ pub struct TerminalClauseDeclaration {
     /// model alias to (FR-480 "Selections and imports").
     pub package: String,
     /// The profile selection the `using` alias resolved to.
-    pub selection: ProfileSelection,
+    pub selection: AuthoredProfileSelection,
     /// The span of the whole declaration.
     pub span: Span,
     /// Which terminal states the declaration marks intended.
@@ -92,6 +93,16 @@ impl CheckedTerminalPredicate {
     /// The number of evaluation slots of the body.
     pub fn slots(&self) -> usize {
         self.slots
+    }
+
+    /// Project evaluator data while retaining the source graph's body and
+    /// clause ownership on this FSL record.
+    pub fn evaluator_view(&self) -> filament_checked::model::terminal::CheckedTerminalPredicate {
+        filament_checked::construct::checked_terminal_predicate(
+            self.parameters.clone(),
+            self.body.evaluator_view().clone(),
+            self.slots,
+        )
     }
 }
 
@@ -381,7 +392,7 @@ impl std::fmt::Display for TerminalMismatch {
     }
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// FR-411 "Deadlock-freedom verdict join": each selected model's
     /// terminal node key, the node its declaration's `claim` occurrence
     /// names. Its ordinal is within the model identity's declarations sorted

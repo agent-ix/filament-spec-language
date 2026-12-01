@@ -138,7 +138,7 @@ fn bounded_always_health_replays_exact_rejecting_and_accepting_cylinders() {
                 &system
                     .state_key(
                         &model_only.initial,
-                        fsl_foundation::IdentityLimits::default(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                     )
                     .unwrap()
                     .0,
@@ -216,7 +216,9 @@ fn replay(
 }
 fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()).unwrap() {
-        ProbabilityWitnessReplay::Reproduced(token) => token.mass().clone(),
+        ProbabilityWitnessReplay::Reproduced(token) => {
+            token.mass().expect("replayed path-set mass").clone()
+        }
         ProbabilityWitnessReplay::Parity => panic!("expected reproduced bounded refutation"),
     }
 }
@@ -244,13 +246,16 @@ fn cyclic_model_has_finite_debt_products_and_replays_both_bounds_and_workload() 
             let system = ModelSystem::new(world.subject().simulation).unwrap();
             assert_eq!(
                 system
-                    .state_key(&witness.initial, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &witness.initial,
+                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                    )
                     .unwrap()
                     .0,
                 system
                     .state_key(
                         &path.steps[0].post,
-                        fsl_foundation::IdentityLimits::default()
+                        filament_semantic_value::identity_limits::IdentityLimits::default()
                     )
                     .unwrap()
                     .0
@@ -279,7 +284,10 @@ fn full_key_source_and_semantic_cylinder_mutations_never_reproduce() {
     changed.initial_key = ProbabilityProductKey::for_model_state(
         original.binding.as_ref(),
         &system
-            .state_key(&original.initial, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &original.initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .unwrap()
             .0,
     )
@@ -422,7 +430,8 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
         panic!("formula")
     };
     let context = monitor_context(claim, reference).unwrap();
-    let mut monitor = QualifiedBoundedMonitor::new(formula.formula(), &context, 1000).unwrap();
+    let evaluator_formula = formula.formula().evaluator_view();
+    let mut monitor = QualifiedBoundedMonitor::new(&evaluator_formula, &context, 1000).unwrap();
     let predicate = formula.condition(monitor.atom().index()).unwrap();
     let read = |state| {
         matches!(
@@ -437,7 +446,10 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
         ProbabilityProductKey::for_formula_state(
             reference,
             &system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .unwrap()
                 .0,
             &monitor.key(control).unwrap(),
@@ -853,13 +865,17 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
     ] {
         let mut altered = context.clone();
         altered.binding = vec![binding];
-        let mut monitor = QualifiedBoundedMonitor::new(formula.formula(), &altered, 1000).unwrap();
+        let evaluator_formula = formula.formula().evaluator_view();
+        let mut monitor = QualifiedBoundedMonitor::new(&evaluator_formula, &altered, 1000).unwrap();
         let root = monitor.start(false).unwrap();
         let mut counterfeit = witness.clone();
         counterfeit.initial_key = ProbabilityProductKey::for_formula_state(
             witness.binding.as_ref(),
             &system
-                .state_key(&witness.initial, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &witness.initial,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .unwrap()
                 .0,
             &monitor.key(root).unwrap(),

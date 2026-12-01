@@ -39,14 +39,15 @@ use fsl_eval::hyper::{
 use fsl_eval::simulation::{ConstraintValue, TransitionSystem};
 use fsl_replay::{
     AppliedReduction, HyperCounterexample, HyperCounterexampleKind, HyperOutcome, HyperStep,
-    HyperTrace, HyperUndefined, IncompleteCause, ModelCheckLimit, ModelStep, ReachedLimit,
-    StepMark, UndecidedCause,
+    HyperTrace, HyperUndefined, IncompleteCause, InstanceVerdict, ModelCheckLimit, ModelStep,
+    ReachedLimit, Step, StepMark, UndecidedCause,
 };
 use ix_trace_rs::implements;
 
 use super::closed_read::{closed_found_state_key, read_closed_undefined, ClosedRead};
 use super::{
-    ends_search, exhausted, fault, restated, stopped, widen, Ending, HyperRefusal, Run, Totals,
+    combined, exhausted, fault, instance_fold, instance_verdict, stopped, widen, Ending,
+    HyperRefusal, Run, Totals,
 };
 use crate::model_check::ModelCheckRefusal;
 
@@ -83,15 +84,17 @@ impl Run<'_, '_> {
         instances: &[Vec<ParameterBinding>],
         mut totals: Totals,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
-        let clause = self.request.clause;
-        let depth = horizon(clause.body()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
+        let source_clause = self.request.clause;
+        let evaluator_clause = self.request.evaluator_clause;
+        let depth =
+            horizon(evaluator_clause.formula()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
         let limits = self.request.limits;
         if !self.witness && !self.projected {
             return self.decide_closed_universal(instances, depth, totals);
         }
         let mut lists: Vec<Vec<ClosedExecution>> = Vec::with_capacity(self.systems.len());
         for (index, system) in self.systems.iter().enumerate() {
-            let skips: BTreeSet<String> = clause
+            let skips: BTreeSet<String> = evaluator_clause
                 .align_skip()
                 .iter()
                 .filter_map(|key| system.operation_text_of(key))
@@ -106,14 +109,14 @@ impl Run<'_, '_> {
             }
         }
         totals.depth = depth;
-        let universals = clause.universals();
+        let universals = source_clause.universals();
         let mut matched = false;
-        // The outcome of the first instance that neither held nor was
-        // refuted (FR-177 "Instances").
-        let mut first_open = None;
+        let mut fold = instance_fold(instances)?;
         'instances: for instance in instances {
+            // What this instance ended with, `None` while it holds.
+            let mut ended = None;
             let inputs = ClosedInputs {
-                clause,
+                clause: evaluator_clause,
                 instance,
                 letters: self.request.letters,
                 matcher: self.request.matcher,
@@ -131,11 +134,14 @@ impl Run<'_, '_> {
                 totals.edges = totals.edges.saturating_add(1);
                 if totals.edges > widen(limits.limits.max_transitions) {
                     // Every later instance would stop at the same limit.
-                    first_open.get_or_insert(exhausted(
-                        ModelCheckLimit::MaxTransitions,
-                        widen(limits.limits.max_transitions),
-                        &totals,
-                    ));
+                    fold.push(InstanceVerdict::RunStop {
+                        outcome: Some(exhausted(
+                            ModelCheckLimit::MaxTransitions,
+                            widen(limits.limits.max_transitions),
+                            &totals,
+                        )),
+                        cancel: false,
+                    });
                     break 'instances;
                 }
                 let mut universal: Vec<&ClosedExecution> = Vec::with_capacity(universals);
@@ -163,10 +169,9 @@ impl Run<'_, '_> {
                 };
                 match reading {
                     Reading::Continue => {}
-                    Reading::Ended(outcome) if ends_search(&outcome) => return Ok(outcome),
                     Reading::Ended(outcome) => {
-                        first_open.get_or_insert(outcome);
-                        continue 'instances;
+                        ended = Some(outcome);
+                        break;
                     }
                     Reading::Undefined {
                         found,
@@ -181,7 +186,8 @@ impl Run<'_, '_> {
                                     .ok_or_else(|| fault("a-partner-execution-is-listed"))?,
                             );
                         }
-                        return self.undefined_outcome(instance, &tuple, *found, &totals);
+                        ended = Some(self.undefined_outcome(instance, &tuple, *found, &totals)?);
+                        break;
                     }
                     Reading::Refuted(position) => {
                         let counterexample = HyperCounterexample {
@@ -190,18 +196,22 @@ impl Run<'_, '_> {
                             traces: self.closed_traces(&universal)?,
                             trace_position: position,
                         };
-                        return Ok(HyperOutcome::Violated {
+                        ended = Some(HyperOutcome::Violated {
                             counterexample: Box::new(counterexample),
                             stats: totals.stats(),
                         });
+                        break;
                     }
                 }
             }
+            if fold.push(instance_verdict(ended)) == Step::Stop {
+                break;
+            }
         }
-        if let Some(outcome) = first_open {
-            return Ok(restated(outcome, &totals));
+        if let Some(outcome) = combined(fold, &totals)? {
+            return Ok(outcome);
         }
-        if !clause.mu_universal().is_empty() && !matched {
+        if !source_clause.mu_universal().is_empty() && !matched {
             return Ok(HyperOutcome::Undecided {
                 cause: UndecidedCause::VacuousMatch,
                 stats: totals.stats(),
@@ -222,15 +232,16 @@ impl Run<'_, '_> {
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let selected = self.symmetric || self.request.reductions.constraint.is_some();
         totals.depth = depth;
-        let clause = self.request.clause;
+        let source_clause = self.request.clause;
+        let evaluator_clause = self.request.evaluator_clause;
         let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
         let mut matched = false;
         let mut reductions = Vec::new();
-        let mut first_open = None;
+        let mut fold = instance_fold(instances)?;
         for instance in instances {
             let cut = totals.boundary;
             let inputs = ClosedInputs {
-                clause,
+                clause: evaluator_clause,
                 instance,
                 letters: self.request.letters,
                 matcher: self.request.matcher,
@@ -247,10 +258,9 @@ impl Run<'_, '_> {
                 Ok(scope) => scope,
                 Err(stop) => {
                     let outcome = self.closed_graph_stop(stop, &totals)?;
-                    if ends_search(&outcome) {
-                        return Ok(outcome);
+                    if fold.push(instance_verdict(Some(outcome))) == Step::Stop {
+                        break;
                     }
-                    first_open.get_or_insert(outcome);
                     continue;
                 }
             };
@@ -276,14 +286,15 @@ impl Run<'_, '_> {
                     stabiliser: self.stabiliser_of(instance).classes,
                 });
             }
-            if totals.boundary > cut {
-                first_open.get_or_insert_with(|| Self::constraint_reached(&totals));
+            let ended = (totals.boundary > cut).then(|| Self::constraint_reached(&totals));
+            if fold.push(instance_verdict(ended)) == Step::Stop {
+                break;
             }
         }
-        if let Some(outcome) = first_open {
-            return Ok(restated(outcome, &totals));
+        if let Some(outcome) = combined(fold, &totals)? {
+            return Ok(outcome);
         }
-        if !clause.mu_universal().is_empty() && !matched {
+        if !source_clause.mu_universal().is_empty() && !matched {
             return Ok(HyperOutcome::Undecided {
                 cause: UndecidedCause::VacuousMatch,
                 stats: totals.stats(),
@@ -294,9 +305,9 @@ impl Run<'_, '_> {
                 stats: totals.stats(),
             });
         }
-        if !self.copy.classes.is_empty() {
+        if !self.copy.classes().is_empty() {
             reductions.push(AppliedReduction::CopySwap {
-                classes: self.copy.classes.clone(),
+                classes: self.copy.classes().to_vec(),
             });
         }
         Ok(HyperOutcome::HoldsReduced {
@@ -577,7 +588,7 @@ impl Run<'_, '_> {
         totals: &Totals,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let inputs = ClosedInputs {
-            clause: self.request.clause,
+            clause: self.request.evaluator_clause,
             instance,
             letters: self.request.letters,
             matcher: self.request.matcher,
@@ -634,9 +645,10 @@ impl Run<'_, '_> {
             let execution = tuple
                 .get(*component)
                 .ok_or_else(|| fault("an-undefined-component-is-traced"))?;
-            let key = closed_found_state_key(system, self.request.clause, execution, &found)
-                .map_err(ModelCheckRefusal::Encoding)?
-                .ok_or_else(|| fault("an-undefined-position-is-a-state"))?;
+            let key =
+                closed_found_state_key(system, self.request.evaluator_clause, execution, &found)
+                    .map_err(ModelCheckRefusal::Encoding)?
+                    .ok_or_else(|| fault("an-undefined-position-is-a-state"))?;
             state_keys.push(key);
             named.push(
                 variables

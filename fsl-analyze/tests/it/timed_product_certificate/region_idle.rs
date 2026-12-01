@@ -242,13 +242,14 @@ fn the_tickets_claims_are_refuted() {
 /// the checker's plain-LCD scale and tail rule, and one it does not must keep
 /// the grid walk; a one-sided change makes the certificate rejected, which
 /// settles `Inconclusive` instead of a verdict. A plain window, an `until` and
-/// a window opening later, each on both sides. A nested monitor is held off
-/// the strict grid walk on both sides until QSL-3324's window monitor, and
-/// settles `incomplete` with no verdict, cause `route-unavailable{reason:
-/// region-mdp}` since its required region MDP is not built (FSpec
-/// FR-331-AC-74); the wiring commit that removes that guard returns it to the
-/// verdict list.
-#[trace("FR-196-AC-22")]
+/// a window opening later, each on both sides. The nested `always[0, 4]
+/// eventually[2, 2] late` is read by FR-196's window monitor on both sides.
+/// By hand (FSpec FR-416): position 0 at 0 ms needs a position at exactly
+/// 2 ms with `late`; a scheduler that puts no stutter there gives 0, and one
+/// that runs `step` at `t` in (0, 1) and stutters at 2, `t + 2`, 4, `t + 4`
+/// and 6 ms gives 1. Minimum 0 and maximum 1: `>= 0.001` and `<= 0.999` are
+/// both refuted.
+#[trace("FR-196-AC-22", "FR-204-AC-21")]
 #[test]
 fn plain_and_non_plain_claims_are_certified_by_the_matching_checker_rule() {
     let formulas = [
@@ -285,10 +286,7 @@ fn plain_and_non_plain_claims_are_certified_by_the_matching_checker_rule() {
     }
     for side in ["Low", "High"] {
         let settled = outcome(&settle(&world, &format!("{side}Nested")));
-        assert_eq!(
-            settled, "Incomplete(RouteUnavailableRegionMdp)",
-            "{side} {nested}"
-        );
+        assert_eq!(settled, "refuted", "{side} {nested}");
     }
 }
 

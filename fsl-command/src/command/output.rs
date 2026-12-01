@@ -589,7 +589,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             _ if error.cause.code() == fsl_foundation::Code::UnknownEdition => {
                 Some("unsupported-selection")
             }
+            RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
+            RunCause::AnalyzeEmission(cause) => cause.cause(),
             RunCause::Spine(failure) => failure.refusal.cause(),
             RunCause::Replay(failure) => {
                 if replay_unknown_edition_details(&failure.refusal).is_some() {
@@ -1189,9 +1191,14 @@ fn spine_run_document(
             }
         }
         CallOutcome::Undefined { reason, .. } => types::SpineOutcome::Undefined { reason },
-        CallOutcome::Incomplete(incomplete) => types::SpineOutcome::Incomplete {
-            limit: incomplete.limits_field(),
-        },
+        CallOutcome::Incomplete(incomplete) => {
+            let (limit, value, setting) = fsl_replay::AccountingLimits::reached(&incomplete.record);
+            types::SpineOutcome::Incomplete {
+                limit,
+                value: value.to_string(),
+                setting,
+            }
+        }
         CallOutcome::RelationshipIncomplete(reasons) => types::SpineOutcome::IncompleteReasons {
             reasons: reasons.clone(),
         },
@@ -1221,17 +1228,18 @@ fn spine_run_document(
 
 /// FR-640: the clock-selection refusal `refusal` carries, the program's own
 /// or one of a library unit it compiles with (FR-099).
+#[implements("FR-356-AC-10")]
 fn clock_selection_refusal(
-    refusal: &fsl_replay::spine::CompileRefusal,
+    mut refusal: &fsl_replay::spine::CompileRefusal,
 ) -> Option<&fsl_replay::spine::ClockSelectionRefusal> {
+    while let fsl_replay::spine::CompileRefusal::Dependency { refusal: inner, .. } = refusal {
+        refusal = &**inner;
+    }
     match refusal {
         fsl_replay::spine::CompileRefusal::Emit(
             fsl_replay::spine::EmitRefusal::ClockSelection(refusal),
             _,
         ) => Some(refusal.as_ref()),
-        fsl_replay::spine::CompileRefusal::Dependency { refusal, .. } => {
-            clock_selection_refusal(refusal)
-        }
         _ => None,
     }
 }
@@ -1242,9 +1250,13 @@ fn clock_selection_refusal(
 fn replay_unknown_edition_details(
     refusal: &fsl_replay::ReplayRefusal,
 ) -> Option<(String, String, String)> {
+    #[implements("FR-356-AC-10")]
     fn diagnostic(
-        refusal: &fsl_replay::spine::CompileRefusal,
+        mut refusal: &fsl_replay::spine::CompileRefusal,
     ) -> Option<&fsl_cst::CompleteDiagnostic> {
+        while let fsl_replay::spine::CompileRefusal::Dependency { refusal: inner, .. } = refusal {
+            refusal = &**inner;
+        }
         match refusal {
             fsl_replay::spine::CompileRefusal::Source(diagnostic)
                 if diagnostic.code == fsl_cst::CompleteCode::UnknownEdition =>
@@ -1254,7 +1266,6 @@ fn replay_unknown_edition_details(
             fsl_replay::spine::CompileRefusal::SourceDiagnostics { diagnostics } => diagnostics
                 .iter()
                 .find(|diagnostic| diagnostic.code == fsl_cst::CompleteCode::UnknownEdition),
-            fsl_replay::spine::CompileRefusal::Dependency { refusal, .. } => diagnostic(refusal),
             _ => None,
         }
     }
@@ -1299,6 +1310,58 @@ mod tests {
             ir::SourceRevision::new(1).unwrap(),
         );
         FormalSource::new(source, identity)
+    }
+
+    /// FR-621-AC-17, FR-254-AC-17: a run whose result's node ids cannot be
+    /// held names the emitter's own code and catalog cause: an emit limit its
+    /// limit kind's, a clock-reading claim `not-yet-implemented`. A package
+    /// that emitted no graph has no emitter cause to name.
+    #[test]
+    #[trace("TC-3154", "FR-621-AC-17", "TC-709", "FR-254-AC-17")]
+    fn an_emission_stop_renders_the_emitters_code_and_cause() {
+        use fsl_analyze::analyze::GraphUnavailable;
+        let limit =
+            fsl_package::EmitRefusal::OutputLimit(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::EmitOutputBytes,
+                1,
+                2,
+            ));
+        for (stop, code, cause) in [
+            (
+                GraphUnavailable::EmitRefused(Box::new(limit)),
+                "stage_limit_exceeded",
+                serde_json::json!("input-bytes-exceeded"),
+            ),
+            (
+                GraphUnavailable::EmitRefused(Box::new(fsl_package::clock_claim_unnamed())),
+                "unsupported_construct",
+                serde_json::json!("not-yet-implemented"),
+            ),
+            (
+                GraphUnavailable::NotEmitted,
+                "invalid_package",
+                serde_json::Value::Null,
+            ),
+        ] {
+            let failed = RunError {
+                cause: RunCause::AnalyzeEmission(stop),
+                sources: crate::Sources::default(),
+            };
+            let document = error(&failed, false).expect("the failure serializes");
+            assert_eq!(document["code"], code, "{document}");
+            assert_eq!(document["cause"], cause, "{document}");
+            // FR-286: the outcome document of the same stop names them too.
+            let outcome: serde_json::Value = serde_json::from_slice(
+                &failed
+                    .outcome_document(fsl_replay::Operation::Analyze)
+                    .to_bytes()
+                    .expect("the outcome serializes"),
+            )
+            .expect("the outcome is JSON");
+            let diagnostic = &outcome["diagnostics"][0];
+            assert_eq!(diagnostic["code"], code, "{outcome}");
+            assert_eq!(diagnostic["cause"], cause, "{outcome}");
+        }
     }
 
     /// Assert `spine_run_result`'s whole stdout document and exit code for
@@ -1503,7 +1566,7 @@ mod tests {
         use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
         use fsl_semantics::model::refusal::OfferedSelection;
 
-        let expected = fsl_semantics::model::domain_package::DomainPackageRef {
+        let expected = filament_checked::model::domain_package::DomainPackageRef {
             identity: "test/orders".to_owned(),
         };
         let model = RunError {
@@ -1966,5 +2029,39 @@ mod tests {
             );
         }
         assert!(refused.is_empty(), "{}", refused.join("\n"));
+    }
+
+    /// FR-356-AC-10: a 100,000-link `Dependency` refusal chain is followed
+    /// to its innermost clock refusal on a 512 KiB stack, and dropped there.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_100000_link_dependency_chain_reaches_its_clock_refusal_on_a_small_stack() {
+        let clock = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut refusal = fsl_replay::spine::CompileRefusal::Emit(
+                    fsl_replay::spine::EmitRefusal::ClockSelection(Box::new(
+                        fsl_replay::spine::ClockSelectionRefusal {
+                            cause: fsl_replay::spine::ClockSelectionCause::UnusedClockSelection,
+                            clock: "innermost".to_owned(),
+                            declaration: None,
+                            supplied: None,
+                            unit: None,
+                        },
+                    )),
+                    None,
+                );
+                for _ in 0..100_000 {
+                    refusal = fsl_replay::spine::CompileRefusal::Dependency {
+                        path: Vec::new(),
+                        refusal: fsl_replay::spine::NestedRefusal::new(refusal),
+                    };
+                }
+                clock_selection_refusal(&refusal).map(|found| found.clock.clone())
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(clock.as_deref(), Some("innermost"));
     }
 }

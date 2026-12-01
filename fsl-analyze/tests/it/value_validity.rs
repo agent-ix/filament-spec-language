@@ -1523,6 +1523,143 @@ fn negotiated_refusals_run_no_arm() {
     }
 }
 
+/// TC-1284 / FSpec TC-192 DIV-07: Contract Codegen settles the missing-bound
+/// request as `requires-bound`; routing gives it no target, and the analyzer
+/// records the disposition without running a value-check arm.
+#[trace("TC-1284", "FR-495-AC-7", "FSpec-TC-192")]
+#[test]
+fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
+    use filament_contract_codegen::{
+        negotiate_item, BackendDescriptor, BackendProfile, Candidate, Candidates, CapabilityKind,
+        Disposition as CodegenDisposition, ExtentClassification, ExtentDomain, ItemRequirements,
+        Mode as CodegenMode, ProviderOrigin as CodegenProviderOrigin, RequestItem, RequestedKind,
+    };
+    use fsl_foundation::bound::DomainKind;
+    use fsl_route::routing::Disposition;
+    use fsl_route::{
+        BackendDescriptor as FslBackendDescriptor, Candidate as FslCandidate, Mode, ProviderOrigin,
+        Registry,
+    };
+    use std::collections::BTreeSet;
+
+    let backend = "kani";
+    let (package, _) = package_with_source_mode(
+        "function q using v(a: Integer, b: Integer): Integer pure \
+         { if b != 0 then a div b else 0 }",
+        CheckMode::Linked,
+    );
+    let descriptor = FslBackendDescriptor::new(
+        FslCandidate::new(fsl_foundation::BackendId::new(backend)),
+        ProviderOrigin::Linked,
+        [(
+            fsl_semantics::check::Capability::ValueValidity,
+            Mode::Bounded,
+        )],
+        Some(BTreeSet::from([DomainKind::Integer])),
+        None,
+    )
+    .expect("the bounded integer backend registers");
+    let mut registry = Registry::new();
+    registry
+        .register(descriptor)
+        .expect("one backend registration");
+    let items = fsl_route::request::items_from_requirements(
+        package.graph().requirements(),
+        &registry,
+        None,
+    );
+    let division = items
+        .iter()
+        .find(|item| {
+            item.unbounded().len() == 2
+                && item
+                    .unbounded()
+                    .iter()
+                    .all(|(_, kind)| *kind == DomainKind::Integer)
+        })
+        .expect("the division requirement carries both Integer parameter domains");
+    assert_eq!(
+        division.kind(),
+        fsl_semantics::check::Capability::ValueValidity
+    );
+    assert_eq!(
+        division.extent(),
+        fsl_route::request::ExtentClassification::Unbounded {
+            finite_bound_available: true
+        }
+    );
+    let fsl_route::CandidateOutcome::Candidates(candidates) = division.candidates() else {
+        panic!("the request builder computes the bounded candidate set");
+    };
+    let [candidate] = candidates.candidates() else {
+        panic!("one bounded candidate: {candidates:?}");
+    };
+    let request = RequestItem {
+        kind: RequestedKind::Known(CapabilityKind::ValueValidity),
+        extent: Some(ExtentClassification {
+            extent: CodegenMode::Unbounded,
+            finite_bound_available: true,
+            domains: division
+                .unbounded()
+                .iter()
+                .map(|(domain, kind)| ExtentDomain {
+                    domain: domain.clone(),
+                    kind: *kind,
+                })
+                .collect(),
+            bounds: Vec::new(),
+        }),
+        named_backend: None,
+        candidates: Candidates::Set(vec![Candidate {
+            identity: candidate.id().to_string(),
+        }]),
+        kani_form: None,
+        requirements: ItemRequirements::default(),
+    };
+    let manifest = [BackendDescriptor {
+        identity: backend.to_owned(),
+        advertised: vec![(CapabilityKind::ValueValidity, CodegenMode::Bounded)],
+        origin: CodegenProviderOrigin::Linked,
+        domains: Some([DomainKind::Integer].into_iter().collect()),
+        bounds: None,
+        profile: BackendProfile::default(),
+    }];
+
+    let settled = negotiate_item(&manifest, &request).expect("one candidate settles the item");
+    assert_eq!(
+        serde_json::to_value(&settled).expect("the disposition serializes")["disposition"],
+        "requires-bound"
+    );
+    let disposition = match settled {
+        CodegenDisposition::RequiresBound { .. } => Disposition::RequiresBound,
+        other => panic!("the missing-bound request settles requires-bound, got {other:?}"),
+    };
+    assert_eq!(
+        fsl_route::routing::route(std::slice::from_ref(&disposition)),
+        [None]
+    );
+
+    let occurrence = division.occurrence().clone();
+    let target = ValueTarget::select(&package, "q", &occurrence);
+    let request = target.map(|target| ValueRequest {
+        target,
+        max_cases: None,
+        reported: None,
+    });
+    let item: AnalyzeItem<'_> =
+        value_item(index(), &package, &occurrence, request).disposed(disposition, None);
+    let records = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![item],
+        &guarded(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    let Settlement::Disposed(disposed) = &records[0].settlement else {
+        panic!("a requires-bound disposition is settled without evaluating a value arm");
+    };
+    assert_eq!(disposed.kind, DispositionKind::RequiresBound);
+}
+
 /// The arm names an undefined subexpression by the `expression` occurrence
 /// the package locates at the evaluator's location. Two occurrences of one
 /// location would make that a guess, so the arm refuses to guess

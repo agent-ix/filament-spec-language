@@ -25,11 +25,11 @@ pub mod bound;
 #[cfg(target_has_atomic = "64")]
 pub mod budget;
 pub mod canonical_json;
+pub mod consequent;
 pub mod diagnostic;
 pub mod identity_limits;
 pub mod intake_limits;
 pub mod json_number;
-pub mod memory;
 mod node_identity;
 pub mod node_wire;
 pub mod reduction;
@@ -44,6 +44,7 @@ pub mod source_map;
 /// to, which targets without them (such as `thumbv7em-none-eabi`) cannot hold.
 #[cfg(target_has_atomic = "64")]
 pub mod tally;
+pub mod walk;
 pub mod wire_format;
 pub mod witness;
 
@@ -65,9 +66,7 @@ pub const CATALOG_PAIRS: &[diagnostic::CatalogCode] = &[
     diagnostic::CatalogCode::new("stage_limit_exceeded", "rational-bits-exceeded"),
     diagnostic::CatalogCode::new("wrong_snapshot", "wrong-anchor"),
 ];
-pub use identity_limits::{IdentityLimits, DEFAULT_IDENTITY_INPUT_BYTES};
 pub use intake_limits::{IntakeLimits, DEFAULT_INTAKE_INPUT_BYTES, DEFAULT_SEQUENCE_MAXIMUM};
-pub use memory::MemoryModelName;
 pub use reduction::ReductionKind;
 pub use request_index::RequestIndex;
 pub use setting::{

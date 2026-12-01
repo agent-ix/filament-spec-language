@@ -22,9 +22,9 @@ use filament_contract_model::ExecutionPoint;
 use filament_exact::Identifier;
 use filament_exact::NodeKey;
 use filament_exact::Rational;
+use filament_semantic_value::bound::TemporalInterval;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use fsl_forms::StateClauseKind;
-use fsl_foundation::bound::TemporalInterval;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 
 /// The accepted `ClauseBinding.execution_point` (FSpec FR-322-AC-131) as the
@@ -433,7 +433,7 @@ impl FairnessTarget {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
 

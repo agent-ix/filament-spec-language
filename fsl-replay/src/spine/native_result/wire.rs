@@ -21,10 +21,12 @@ use fsl_foundation::LocatedSpan;
 use fsl_semantics::model::observation::{
     DocumentRef, FrameChange, FrameWitness, LinkDifference, SelectedObject,
 };
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use super::NativeRunReadError;
+use crate::limits::AccountingLimits;
 use crate::proof_result::SettlementBasis;
 use crate::result::RecordWire;
 
@@ -201,8 +203,22 @@ pub(super) enum Outcome {
     Undefined {
         reason: String,
     },
+    /// FSpec FR-352 "Members": `value` and `setting` are written exactly for
+    /// a limit a setting raises.
     Incomplete {
         limit: String,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        value: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        setting: Option<String>,
     },
 }
 
@@ -213,10 +229,30 @@ impl Outcome {
         }
     }
 
+    /// A stop at a limit no setting raises.
     pub(super) fn incomplete(limit: &str) -> Self {
         Self::Incomplete {
             limit: limit.to_owned(),
+            value: None,
+            setting: None,
         }
+    }
+
+    /// A stop at a limit `setting` raises, with its configured bound.
+    #[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
+    pub(super) fn reached(limit: &str, value: u64, setting: &str) -> Self {
+        Self::Incomplete {
+            limit: limit.to_owned(),
+            value: Some(value.to_string()),
+            setting: Some(setting.to_owned()),
+        }
+    }
+
+    /// The stop of an evaluation meter or session charge.
+    #[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
+    pub(super) fn metered(record: &filament_exact::Incomplete) -> Self {
+        let (limit, value, setting) = AccountingLimits::reached(record);
+        Self::reached(limit, value, setting)
     }
 
     /// A refusal with no locus or location.
@@ -1056,6 +1092,20 @@ pub(super) struct ClauseRunDocument {
     pub disposition: Disposition,
     pub usage: Usage,
     pub basis: SettlementBasis,
+    /// FR-267 "Run identity wire": the compiled package's `{name, lock}`.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub package_id: Option<filament_contract_model::ContractSourceV1>,
+    /// FR-267 "Run identity wire": the driven claim's `{node, occurrence}`.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub claim: Option<crate::outcome::WireLocus>,
     #[serde(
         default,
         deserialize_with = "present",

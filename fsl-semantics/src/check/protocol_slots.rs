@@ -41,10 +41,11 @@ use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::protocol::ProtocolNodeKind;
 use fsl_forms::{
     ActivationForm, BinaryOperator, BinderKind, ExprNode, ExprRef, ExpressionForm,
-    ProtocolDeclarationForm, ProtocolMemberForm, ProtocolNodeKind, ReplicatedRoleForm, RoleForm,
-    RoleLifetime, TerminalForm,
+    ProtocolDeclarationForm, ProtocolMemberForm, ReplicatedRoleForm, RoleForm, RoleLifetime,
+    TerminalForm,
 };
 use fsl_foundation::{diagnostic::Locus, Span};
 
@@ -2319,7 +2320,7 @@ pub(crate) fn decision_span(form: &ExpressionForm) -> Option<Span> {
     form.spans.span(form.spans.root())
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
 /// The binders readable at each control's entry, and after the root.

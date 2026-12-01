@@ -24,7 +24,7 @@
 //! non-proof evaluation outcome such as `execute`.
 
 mod counterexample;
-pub(crate) use counterexample::model_clause_wire;
+pub(crate) use counterexample::{binding_wire, model_clause_wire};
 pub mod hint;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
@@ -34,8 +34,9 @@ pub use counterexample::{
     replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
     task_transition_wire, temporal_wire, test_trace_wire, CounterexampleWireError,
-    ProbabilisticValueSchema, ProtocolWire, ReadCounterexample, TaskProductCounterexampleDocument,
-    TaskProductTraceReplayRefusal, TemporalCounterexampleReadRefusal, TraceAlphabet,
+    ProbabilisticValueSchema, ProtocolWire, ReadCounterexample, SampledSpelling,
+    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessDeclarations,
 };
 
 use crate::hybrid::{BoundDimension, SolverHorizon};
@@ -45,7 +46,7 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_cst::format::FormatRefusal;
 use fsl_foundation::diagnostic::{Code, Locus, RequestKind, StageFailure, Staged, Stopped};
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::source::{SourceLabel, SourceReadCause};
 use fsl_foundation::{LocatedSpan, RequestIndex};
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -336,21 +337,39 @@ impl Serialize for WireNode {
 
 /// A claim's checked-package `{node, occurrence}` locus on the wire (FSpec
 /// FR-331's Locus); `node` is the claim's declaration `NodeRef`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireLocus {
     node: WireNode,
     occurrence: WireOccurrence,
 }
 
 /// A node occurrence's `{role, ordinal}`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WireOccurrence {
     role: String,
     ordinal: u64,
 }
 
 impl WireLocus {
-    fn of(claim: &fsl_foundation::source::provenance::OccurrenceKey) -> Self {
+    /// The occurrence this claim locus names, or `None` when its role is not
+    /// `claim`. The one place the wire role spelling selects a claim.
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-267-AC-40")]
+    pub(crate) fn claim_key(&self) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
+        (self.occurrence.role == "claim").then(|| {
+            filament_semantic_value::provenance::OccurrenceKey::new(
+                self.node.0.clone(),
+                filament_exact::Origin::new(
+                    filament_exact::Role::new("claim"),
+                    self.occurrence.ordinal,
+                ),
+            )
+        })
+    }
+
+    pub(crate) fn of(claim: &filament_semantic_value::provenance::OccurrenceKey) -> Self {
         Self {
             node: WireNode::of(claim.node()),
             occurrence: WireOccurrence {
@@ -368,7 +387,7 @@ impl WireLocus {
 ///
 /// When the node key has no wire spelling.
 pub fn claim_locus_wire(
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Result<serde_json::Value, serde_json::Error> {
     serde_json::to_value(WireLocus::of(claim))
 }
@@ -407,7 +426,7 @@ impl std::error::Error for CertificateIdentityWireError {}
 /// `u32::MAX`, or the JSON serialization error for an invalid node key.
 #[implements("FR-201-AC-87")]
 pub fn certificate_identity_wire(
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
     model: &str,
 ) -> Result<serde_json::Value, CertificateIdentityWireError> {
     #[derive(Serialize)]
@@ -1130,7 +1149,7 @@ pub struct OutcomeItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     cross_check: Option<CrossCheck>,
     /// The warnings the item's terminal record keeps (FSpec FR-331
-    /// `warnings`): FR-290's absent cross-check.
+    /// `warnings`): model-check warnings and FR-290's absent cross-check.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     warnings: Vec<RecordedWarning>,
     /// A `measured` item's FSpec FR-409 decision: `accepted`, `rejected` or
@@ -1140,6 +1159,9 @@ pub struct OutcomeItem {
     /// The FR-410 StatisticalVerdict of a completed measured result.
     #[serde(skip_serializing_if = "Option::is_none")]
     verdict: Option<serde_json::Value>,
+    /// FR-621 "Item notes".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<ItemNote>,
     /// The state-graph settlement method, when this item came from FR-391.
     #[serde(skip_serializing_if = "Option::is_none")]
     method: Option<&'static str>,
@@ -1405,6 +1427,7 @@ impl OutcomeItem {
     #[implements("FR-290-AC-16")]
     #[implements("FSpec-FR-331-AC-39")]
     #[implements("FSpec-FR-331-AC-74")]
+    #[implements("FR-226-AC-6")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
@@ -1616,6 +1639,15 @@ impl OutcomeItem {
             _ => (None, result, cause, value.category()),
         };
         let measured = measured.filter(|_| verdict.is_some());
+        let notes = match value {
+            TerminalValue::Measured(measured_verdict) if verdict.is_some() => {
+                omitted_witnesses(measured_verdict)
+                    .into_iter()
+                    .map(ItemNote::WitnessOmitted)
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         Self {
             request_index: record.request_index().get(),
             result: (!invalid_request).then_some(result),
@@ -1637,9 +1669,10 @@ impl OutcomeItem {
             cross_check: matches!(value, TerminalValue::Proved { .. })
                 .then(|| record.cross_check().cloned())
                 .flatten(),
-            warnings: record.cross_check_warning().into_iter().collect(),
+            warnings: record.warnings().collect(),
             measured,
             verdict,
+            notes,
             method: None,
             max_depth: None,
             seed: None,
@@ -1771,6 +1804,7 @@ impl OutcomeItem {
             warnings: Vec::new(),
             measured: None,
             verdict: None,
+            notes: Vec::new(),
             method: None,
             max_depth: None,
             seed: None,
@@ -1852,6 +1886,7 @@ impl OutcomeItem {
             warnings: Vec::new(),
             measured: None,
             verdict: None,
+            notes: Vec::new(),
             method: None,
             max_depth: None,
             seed: None,
@@ -1950,54 +1985,65 @@ fn statistical_interval_wire(
     })
 }
 
-/// Why a sampled witness is not in a verdict's `witnesses` (FSpec FR-410).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WitnessOmission {
-    /// A step of the witness is the terminal stutter step, which has no FR-181
-    /// transition identity.
-    TerminalStutterStep,
-    /// The witness's measure is censored; `Quantity` has no spelling for it.
-    CensoredMeasure,
-    /// The schema requires each step's `scheduled` as a `TypedValue`, which
-    /// cannot hold the scheduled identity (operation, receiver, non-random
-    /// arguments), and the verdict records only the choice indexes.
-    ScheduledIdentityNotSpellable,
+/// The first member of a sampled witness that has no FSpec FR-410 spelling,
+/// so the witness is not in its verdict's `witnesses`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnspelledMember {
+    /// The RFC 6901 pointer to the member, rooted at the witness object;
+    /// empty for a witness nothing spelled.
+    pub at: String,
 }
 
-impl WitnessOmission {
-    /// The reason's spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::TerminalStutterStep => "terminal-stutter-step",
-            Self::CensoredMeasure => "censored-measure",
-            Self::ScheduledIdentityNotSpellable => "scheduled-identity-not-spellable",
-        }
-    }
-}
-
-/// One witness a verdict leaves out, and why.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// One witness a verdict leaves out, and the member that keeps it out: the
+/// `details` of FR-621's `witness-omitted` note.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct OmittedWitness {
     /// The witness's test index.
+    #[serde(serialize_with = "serialize_decimal")]
     pub test: u32,
     /// The witness's trace index.
+    #[serde(serialize_with = "serialize_decimal")]
     pub trace: u64,
-    /// Why it is not written.
-    pub reason: WitnessOmission,
+    /// [`UnspelledMember::at`].
+    pub at: String,
 }
 
-/// Every witness of `verdict` that is not written to its `witnesses`, with the
-/// reason. A witness is written only when every member of it is schema-valid.
+fn serialize_decimal<T: std::fmt::Display, S: Serializer>(
+    value: &T,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(value)
+}
+
+/// One FR-621 item note: a fact about how the item was written that changes
+/// neither its settlement nor its category.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "code", content = "details", rename_all = "kebab-case")]
+enum ItemNote {
+    WitnessOmitted(OmittedWitness),
+}
+
+/// Every witness of `verdict` that is not written to its `witnesses`, in test
+/// then trace order. A witness is written only when it has a whole spelling.
 pub fn omitted_witnesses(verdict: &StatisticalVerdict) -> Vec<OmittedWitness> {
-    verdict
+    let mut omitted: Vec<OmittedWitness> = verdict
         .witnesses
         .iter()
-        .map(|witness| OmittedWitness {
-            test: witness.test,
-            trace: witness.trace,
-            reason: counterexample::witness_omission(witness),
+        .filter_map(|witness| {
+            let at = match &witness.wire {
+                Some(Ok(_)) => return None,
+                Some(Err(member)) => member.at.clone(),
+                None => String::new(),
+            };
+            Some(OmittedWitness {
+                test: witness.test,
+                trace: witness.trace,
+                at,
+            })
         })
-        .collect()
+        .collect();
+    omitted.sort_by_key(|witness| (witness.test, witness.trace));
+    omitted
 }
 
 /// The FSpec FR-410 `StatisticalVerdict` of `verdict`.
@@ -2011,6 +2057,7 @@ pub fn omitted_witnesses(verdict: &StatisticalVerdict) -> Vec<OmittedWitness> {
 #[implements("FSpec-FR-410-AC-9")]
 #[implements("FSpec-FR-410-AC-10")]
 #[implements("FSpec-FR-410-AC-11")]
+#[implements("FSpec-FR-410-AC-3")]
 fn statistical_verdict_wire(
     verdict: &StatisticalVerdict,
 ) -> Result<serde_json::Value, CounterexampleWireError> {
@@ -2059,7 +2106,13 @@ fn statistical_verdict_wire(
         provenance_tests.push(serde_json::json!({
             "index": test.index,
             "initial_state": test.initial,
-            "binding": counterexample::binding_wire(test.reference.as_ref())?,
+            "binding": match (&test.reference, &test.binding_wire) {
+                (None, _) => serde_json::Value::Null,
+                (Some(_), Some(wire)) => wire.clone(),
+                (Some(_), None) => {
+                    return Err(CounterexampleWireError::Unspelled("test binding"));
+                }
+            },
             "instance": null,
             "first_trace_index": test.traces.first.to_string(),
             "last_trace_index": last.to_string(),
@@ -2094,15 +2147,21 @@ fn statistical_verdict_wire(
         "sampler": "filament.simulation.sampler/v1",
         "tests": provenance_tests,
     });
-    // A witness is written only when every member of it is schema-valid;
-    // none is today (`omitted_witnesses` says why).
+    // The engine's order is kept (FSpec FR-408-AC-11: an undefined sample
+    // first, then trace-index order). A witness with no whole spelling is
+    // named by the item's note instead (`omitted_witnesses`).
+    let witnesses: Vec<&serde_json::Value> = verdict
+        .witnesses
+        .iter()
+        .filter_map(|witness| witness.wire.as_ref()?.as_ref().ok())
+        .collect();
     let mut value = serde_json::json!({
         "decision": decision,
         "bound": crate::shared_wire::ProbabilisticBound::from(&verdict.bound),
         "basis": basis,
         "provenance": provenance,
         "tests": tests,
-        "witnesses": [],
+        "witnesses": witnesses,
     });
     match statistical_estimate_wire(verdict.estimate.as_ref(), verdict.quantile.as_ref()) {
         Some(estimate) => value["estimate"] = estimate,
@@ -2520,7 +2579,8 @@ impl From<&Locus> for OutcomeLocus {
                 end: region.end(),
             },
             Locus::Occurrence(location) => Self::Occurrence {
-                occurrence: OccurrenceKey::from(location).to_string(),
+                occurrence: fsl_foundation::source::provenance::occurrence_key(location)
+                    .to_string(),
             },
             Locus::Artifact { identity, pointer } => Self::Artifact {
                 identity: identity.clone(),
@@ -2980,6 +3040,8 @@ impl From<&CallIncomplete> for ResultLimit {
 pub struct OutcomeDocument {
     #[cfg(feature = "quire-extraction")]
     native_fences: Option<crate::spine::NativeFenceReport>,
+    #[cfg(feature = "quire-extraction")]
+    quire_fences: Option<crate::spine::FenceReport>,
     format: &'static str,
     operation: Operation,
     last_stage: Option<OutcomeStage>,
@@ -3154,6 +3216,13 @@ struct RequirementItems {
 }
 
 impl Serialize for OutcomeDocument {
+    #[implements(
+        "FR-355-AC-1",
+        "FR-355-AC-2",
+        "FR-355-AC-3",
+        "FR-355-AC-4",
+        "FR-355-AC-5"
+    )]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let fields = if self.requirements.is_some() {
             9
@@ -3171,7 +3240,9 @@ impl Serialize for OutcomeDocument {
             document.serialize_field("items", &requirements.entries)?;
         } else {
             #[cfg(feature = "quire-extraction")]
-            if let Some(report) = &self.native_fences {
+            if let Some(report) = &self.quire_fences {
+                document.serialize_field("items", &report.fences)?;
+            } else if let Some(report) = &self.native_fences {
                 document.serialize_field("items", &report.fences)?;
             } else {
                 document.serialize_field("items", &self.items)?;
@@ -3225,6 +3296,73 @@ impl OutcomeDocument {
         document
     }
 
+    /// One Check-stage document carrying every Quire fence result (FR-355).
+    #[cfg(feature = "quire-extraction")]
+    #[implements(
+        "FR-355-AC-1",
+        "FR-355-AC-2",
+        "FR-355-AC-3",
+        "FR-355-AC-4",
+        "FR-355-AC-5",
+        "FR-355-AC-6",
+        "FR-355-AC-8"
+    )]
+    pub fn from_quire_fences(report: &crate::spine::FenceReport) -> Self {
+        let category =
+            Category::most_severe(report.fences.iter().map(|fence| fence.category.exit_code()))
+                .and_then(|worst| {
+                    report
+                        .fences
+                        .iter()
+                        .find(|fence| fence.category.exit_code() == worst)
+                })
+                .map_or(Category::Success, |fence| fence.category);
+        let mut document = Self::new(Operation::CheckFences, Some(OutcomeStage::S3), category);
+        document.quire_fences = Some(report.clone());
+        document
+    }
+
+    /// A whole-inventory Quire fence operation stopped before its report.
+    #[cfg(feature = "quire-extraction")]
+    #[implements("FR-355-AC-7")]
+    pub fn from_quire_fence_failure(
+        failure: &StageFailure<crate::spine::QuireFenceCheckCause>,
+    ) -> Self {
+        match failure {
+            StageFailure::Refused(cause) => Self::new(
+                Operation::CheckFences,
+                Some(OutcomeStage::S0),
+                cause.code().category(),
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                None,
+                cause.code().as_str(),
+                None,
+                cause.to_string(),
+            )]),
+            StageFailure::RefusedWithPayload(cause, _) => Self::new(
+                Operation::CheckFences,
+                Some(OutcomeStage::S0),
+                cause.code().category(),
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                None,
+                cause.code().as_str(),
+                None,
+                cause.to_string(),
+            )]),
+            StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
+                Self::from_stopped(Operation::CheckFences, Stopped::Limit(limit.clone()))
+            }
+            StageFailure::Cancelled(cause) => {
+                Self::from_stopped(Operation::CheckFences, Stopped::Cancelled(*cause))
+            }
+            StageFailure::Fault(fault) => {
+                Self::from_stopped(Operation::CheckFences, Stopped::Fault(fault.clone()))
+            }
+        }
+    }
+
     /// The document of a native-fence check that failed as a whole, before or
     /// instead of reporting any fence: extraction refusal, a limit, cancellation
     /// or an internal fault. It carries no items.
@@ -3265,6 +3403,8 @@ impl OutcomeDocument {
         Self {
             #[cfg(feature = "quire-extraction")]
             native_fences: None,
+            #[cfg(feature = "quire-extraction")]
+            quire_fences: None,
             format: OUTCOME_FORMAT,
             operation,
             last_stage,
@@ -3323,6 +3463,7 @@ impl OutcomeDocument {
         #[cfg(feature = "quire-extraction")]
         {
             self.native_fences = None;
+            self.quire_fences = None;
         }
         self.items = items;
         self
@@ -4110,9 +4251,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::OnceLock;
 
-    use fsl_foundation::{
-        selection::DefinitionRef, BackendId, Position, RequestIndex, SourceIdentity,
-    };
+    use filament_semantic_value::selection::DefinitionRef;
+    use fsl_foundation::{BackendId, Position, RequestIndex, SourceIdentity};
     use ix_trace_rs::trace;
 
     use filament_exact::{Cancel, CancelCause, Identifier, ScalarLimits};
@@ -4174,6 +4314,7 @@ mod tests {
                     initial: 0,
                     binding: None,
                     reference: None,
+                    binding_wire: None,
                     traces: statistical::TraceRange {
                         first: 0,
                         step: 1,
@@ -4480,14 +4621,13 @@ mod tests {
     #[trace("TC-720", "FR-255-AC-2")]
     #[test]
     fn a_library_limit_names_stage_limits_in_replay_output_only() {
-        let library = || CompileRefusal::Dependency {
-            path: vec![fsl_semantics::library::LibraryName::new("lib/a".to_owned()).unwrap()],
-            refusal: Box::new(CompileRefusal::Limit(LimitExceeded::new(
-                Setting::S1Tokens,
-                3,
-                4,
-            ))),
-        };
+        let library =
+            || CompileRefusal::Dependency {
+                path: vec![fsl_semantics::library::LibraryName::new("lib/a".to_owned()).unwrap()],
+                refusal: crate::spine::NestedRefusal::new(CompileRefusal::Limit(
+                    LimitExceeded::new(Setting::S1Tokens, 3, 4),
+                )),
+            };
         let replay = OutcomeDocument::from_replay(&Err(ReplayRefusal::Recompile {
             refusal: Box::new(library()),
             pointer: None,
@@ -5085,6 +5225,7 @@ mod tests {
 
     fn clause_document(disposition: ClauseDisposition) -> Value {
         let report = ClauseRunReport {
+            binding: None,
             disposition,
             usage: Default::default(),
             basis: crate::proof_result::SettlementBasis::Unavailable,
@@ -7035,7 +7176,7 @@ mod tests {
     #[trace("TC-3199", "TC-3203", "FR-286-AC-40")]
     #[test]
     fn extension_producer_carries_its_kind_and_the_defensive_producer_none() {
-        use fsl_foundation::selection::DefinitionRef;
+        use filament_semantic_value::selection::DefinitionRef;
         use fsl_semantics::library::extension::ExtensionRefusal;
 
         let refusal = CompileRefusal::Extension(ExtensionRefusal::MissingDependency {

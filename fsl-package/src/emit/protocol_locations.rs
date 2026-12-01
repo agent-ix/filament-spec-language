@@ -23,9 +23,11 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use fsl_semantics::check::{
-    BodyTerm, CheckedActivation, CheckedBody, CheckedGraph, CheckedLifetime, CheckedNode,
-    CheckedOrdering, CheckedProtocol, CheckedTerminalMember, LeafTerm, NodeTag, Operator,
+    BodyTerm, CheckedActivation, CheckedLifetime, CheckedNode, CheckedOrdering, CheckedProtocol,
+    CheckedTerminalMember, LeafTerm, NodeTag, Operator,
 };
+use fsl_semantics::CheckedBody;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{checked_occurrence, EmitRefusal};

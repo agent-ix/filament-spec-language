@@ -30,8 +30,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::{Activation, CheckedFormula, FormulaNode};
 use filament_exact::{Integer, Rational};
-use fsl_semantics::check::{Activation, CheckedFormula, FormulaNode};
 
 use super::tick_shape::{temporal_leaves, TickShape};
 
@@ -526,15 +526,15 @@ impl<'f> TickMonitorReference<'f> {
     fn expr(&self, index: usize, pos: usize) -> Val {
         match &self.spec.formula.nodes()[index] {
             FormulaNode::Constant(value) => Val::of(*value),
-            FormulaNode::Holds { .. } if self.spec.unprojectable.contains(&index) => Val {
+            FormulaNode::Holds if self.spec.unprojectable.contains(&index) => Val {
                 atom: Some(index),
                 ..Val::UNKNOWN
             },
-            FormulaNode::Holds { .. } => self.events[pos]
+            FormulaNode::Holds => self.events[pos]
                 .atoms
                 .get(&index)
                 .map_or(Val::UNKNOWN, |value| Val::of(*value)),
-            FormulaNode::Aggregate { .. } => Val::UNKNOWN,
+            FormulaNode::Aggregate => Val::UNKNOWN,
             FormulaNode::Not(operand) => self.expr(operand.index(), pos).not(),
             FormulaNode::And(a, b) => self.expr(a.index(), pos).and(self.expr(b.index(), pos)),
             FormulaNode::Or(a, b) => self.expr(a.index(), pos).or(self.expr(b.index(), pos)),
@@ -782,7 +782,7 @@ impl<'f> TickMonitorReference<'f> {
             return Ok(self.gap(u64::try_from(delta).unwrap_or(u64::MAX)));
         }
         for (index, node) in self.spec.formula.nodes().iter().enumerate() {
-            if matches!(node, FormulaNode::Holds { .. })
+            if matches!(node, FormulaNode::Holds)
                 && !self.spec.unprojectable.contains(&index)
                 && !atoms.contains_key(&index)
             {

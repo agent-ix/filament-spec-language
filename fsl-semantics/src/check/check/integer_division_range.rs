@@ -194,7 +194,7 @@ pub(super) fn infer(
     Ok(result)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use filament_exact::{DivisionMember, IntegerDomain, Meter, Outcome, ScalarLimits};

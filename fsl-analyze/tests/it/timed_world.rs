@@ -237,6 +237,27 @@ pub(crate) fn timers_document(max: u64, operations: &[(&str, &[&str])]) -> Vec<u
 pub(crate) const DENSE: &str = "dimension Time;\nunit s : Time = rational(1, 1);\n\
      unit ms : Time = rational(1, 1000) * s;\ntime M dense unit ms;\n";
 
+/// The residual of `always[0, b] eventually[c, c] p` after position 0 has
+/// been read: the outer `always` (occurrence 0) and the inner `eventually`
+/// it started (occurrence 1), both at elapsed 0, in FR-196's normal form.
+pub(crate) fn residual_at_origin() -> Json {
+    json!([
+        "and",
+        ["always", "0", "0", "0"],
+        ["eventually", "1", "0", "0"]
+    ])
+}
+
+/// Whether `key` is the initial product key of such a claim over one clock:
+/// [`residual_at_origin`] with that clock at 0.
+pub(crate) fn is_window_origin(key: &[u8]) -> bool {
+    let key: Json = serde_json::from_slice(key).expect("a canonical key");
+    // The region state is `["region", discrete, unit, scale, clocks, ...]`,
+    // each clock `[identity, integer, cap, fraction class]`.
+    let clock = &key[4][1][4][0];
+    key[5] == json!(["window", residual_at_origin()]) && clock[1] == "0" && clock[3] == "0"
+}
+
 /// A checked package with its snapshot of `c` (`phase` 0, every Boolean
 /// false).
 pub(crate) struct World {
@@ -509,7 +530,7 @@ fn check_unit(
     mode: CheckMode,
     source_identity: &str,
     checked_package: &str,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -540,9 +561,9 @@ fn check_unit(
     )
     .expect("the unit assembles");
     if !select_protocol_profile {
-        declarations
-            .profile_selections
-            .retain(|selection| selection.identity != "filament.protocol.finite-global/v1");
+        declarations.profile_selections.retain(|selection| {
+            selection.selection.identity != "filament.protocol.finite-global/v1"
+        });
         declarations.protocol_profile = None;
     }
     declarations.with_unwritten_timed_members().check(
@@ -637,6 +658,26 @@ pub(crate) const METER: ScalarLimits = ScalarLimits {
 };
 
 impl World {
+    /// The reference of the object `key` of the world's `Call` type.
+    pub(crate) fn reference(&self, key: &str) -> filament_exact::ObjectReference {
+        let (effective, universe) = fsl_semantics::model::observation::declared_type_universe_for(
+            self.package.graph().model_selections(),
+            &self.packages,
+            ModelNormalizationLimits::default(),
+            &DeclarationKey {
+                package: self.identity.clone(),
+                node: format!("ix://{}/Call", self.identity),
+            },
+        )
+        .expect("the universe derives")
+        .expect("Call is declared");
+        filament_exact::ObjectReference::new(
+            universe,
+            effective,
+            filament_exact::ObjectId::new(key).expect("an id"),
+        )
+    }
+
     /// The model system over the world's universe.
     pub(crate) fn system(&self) -> ModelSystem<'_> {
         ModelSystem::new(self.request()).expect("the system admits")

@@ -36,9 +36,10 @@ use filament_exact::{
     Charge, ChargePoint, EffectiveId, Integer, Meter, NodeKey, Rational, ValueType,
 };
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_forms::{
-    BinaryOperator, ExprId, ExprNode, ExpressionForm, QuantityForm, StateClauseKind,
-    TimeInvariantForm, TypeFormHead, UrgentForm, UrgentTarget,
+    BinaryOperator, ExprId, ExprNode, ExpressionForm, QuantityForm, TimeInvariantForm,
+    TypeFormHead, UrgentForm, UrgentTarget,
 };
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::Span;
@@ -48,7 +49,7 @@ pub use self::collection_write::{CollectionWrite, Written};
 use super::assemble::TimedDeclaration;
 use super::check::NamedScope;
 use super::ir::{CheckedBody, CheckedNode};
-use super::lowering::{strictly_below, AdmittedModel, CollectionShape, PlaceStep};
+use super::lowering::{strictly_below, AdmittedModel, ClaimConstraint, CollectionShape, PlaceStep};
 use super::refusal::TimedConstruct;
 use super::refusal::{
     CheckCause, ExcludedClauseForm, SemanticCheckRefusal, TemporalCause, TimedOmission,
@@ -1767,6 +1768,8 @@ pub struct TimedModel {
     clause_nodes: Option<TimedClauseNodes>,
     /// The `clock_place` template node of each clock, once S3 wrote them.
     place_nodes: Vec<NodeKey>,
+    /// The constraints claims name on these clocks, once S3 lowered them.
+    claim_constraints: Vec<(ConstraintNodes, NodeKey)>,
 }
 
 impl DebugWith for TimedModel {
@@ -1785,6 +1788,7 @@ impl DebugWith for TimedModel {
             sites,
             clause_nodes,
             place_nodes,
+            claim_constraints,
         } = self;
         f.debug_struct("TimedModel")
             .field("model", &model)
@@ -1800,6 +1804,10 @@ impl DebugWith for TimedModel {
             .field("sites", &sites)
             .field("clause_nodes", &With(clause_nodes, table))
             .field("place_nodes", &NodeList(place_nodes.iter(), table))
+            .field(
+                "claim_constraints",
+                &NodeList(claim_constraints.iter().map(|(_, node)| node), table),
+            )
             .finish()
     }
 }
@@ -1851,6 +1859,7 @@ impl TimedModel {
             sites: Vec::new(),
             clause_nodes: None,
             place_nodes: Vec::new(),
+            claim_constraints: Vec::new(),
         })
     }
 
@@ -2186,6 +2195,39 @@ impl TimedModel {
     /// [`ClockId::index`], once S3 wrote them.
     pub fn place_nodes(&self) -> &[NodeKey] {
         &self.place_nodes
+    }
+
+    /// List a `clock_constraint` node a claim names on a clock of this
+    /// model: `false` when `claim`'s place is no clock of this model.
+    #[implements("FR-254-AC-14")]
+    pub(crate) fn add_claim_constraint(&mut self, claim: &ClaimConstraint) -> bool {
+        let Some(index) = self
+            .place_nodes
+            .iter()
+            .position(|held| *held == claim.place)
+        else {
+            return false;
+        };
+        self.claim_constraints.push((
+            ConstraintNodes {
+                target: ConstraintTargetNodes::Place {
+                    clock: ClockId(index),
+                    owner: claim.owner.clone(),
+                    slots: Vec::new(),
+                },
+                comparison: claim.comparison,
+                bound: claim.bound.clone(),
+                span: claim.span,
+            },
+            claim.node.clone(),
+        ));
+        true
+    }
+
+    /// The constraints the claims' `clock_predicate`s name on this model's
+    /// clocks, each with its node.
+    pub fn claim_constraints(&self) -> &[(ConstraintNodes, NodeKey)] {
+        &self.claim_constraints
     }
 
     /// Record the `clock_place` template node of each clock.
@@ -2822,6 +2864,221 @@ pub(crate) fn first_clock_read_of_binder(
             .collect();
     let rebound = form.cut(root, &leaves)?;
     first_clock_read(&rebound, model, models, clock_reading, scope, context)
+}
+
+/// One convex part of a claim predicate that reads a clock: its data
+/// predicate over the claim's `over` binder, `None` for `true`, and its
+/// atomic constraints over that object's own clocks.
+pub(crate) struct ClaimPartDraft {
+    pub(crate) data: Option<ExpressionForm>,
+    pub(crate) clocks: Vec<ClockConstraint>,
+}
+
+/// What [`claim_clock_parts`] reads: a claim expression, the `over` binder
+/// it reads its object by, and the object's timed model.
+pub(crate) struct ClaimClockInput<'a> {
+    pub(crate) form: &'a ExpressionForm,
+    pub(crate) binder: &'a str,
+    /// The binder's object type.
+    pub(crate) context: &'a EffectiveId,
+    /// The model alias, as a refusal names it.
+    pub(crate) alias: &'a str,
+    pub(crate) model: &'a AdmittedModel,
+    pub(crate) models: &'a [AdmittedModel],
+    pub(crate) clock_reading: &'a [super::assemble::ClockReadingDeclaration],
+    pub(crate) scope: &'a super::check::Scope,
+    pub(crate) units: &'a TimeUnits,
+    /// The model's time source, `None` for an untimed model.
+    pub(crate) source: Option<&'a ModelTimeSource>,
+    pub(crate) rational_bits: u64,
+    pub(crate) nodes: u64,
+    pub(crate) locate: &'a dyn Fn(Span) -> Option<SourceRegion>,
+}
+
+/// FSpec FR-322 "Clock-reading predicate expression", FR-230 "Clock
+/// constraints and guards": the disjunctive form of a claim predicate that
+/// reads a clock, one part for each disjunct. `None` when it reads none.
+///
+/// A part constrains the `over` object's own clocks. A read through another
+/// object or a collection, or a presence read, is not checked yet; a
+/// disjunct that constrains no clock has no package form.
+#[implements("FR-254-AC-14", "FR-254-AC-15")]
+#[implements("FR-254-AC-18")]
+pub(crate) fn claim_clock_parts(
+    input: &ClaimClockInput<'_>,
+    meter: &mut Meter,
+) -> Result<Option<Vec<ClaimPartDraft>>, CheckCause> {
+    let form = input.form;
+    let Some(read) = first_clock_read_of_binder(
+        form,
+        Some(input.binder),
+        input.model,
+        input.models,
+        input.clock_reading,
+        input.scope,
+        input.context,
+    ) else {
+        return Ok(None);
+    };
+    let not_checked = || CheckCause::TimedNotChecked {
+        construct: TimedConstruct::ClockReadingPredicate,
+        span: read,
+    };
+    // A `clock_predicate` constrains a `time dense` model's clocks.
+    if !input
+        .source
+        .is_some_and(|source| matches!(source.source, TimeSourceKind::Dense))
+    {
+        return Err(not_checked());
+    }
+    let root = form.expression.root_id();
+    let names = BTreeSet::from([input.binder]);
+    // The binder reads as `self`, so an authored `self` would be taken for
+    // it; a claim predicate has none.
+    if form
+        .expression
+        .iter()
+        .any(|node| matches!(node.node(), ExprNode::SelfRef))
+    {
+        return Err(not_checked());
+    }
+    let occurrences = reading::free_occurrences(&form.expression, root, &names);
+    let Some(written) = occurrences
+        .first()
+        .and_then(|(id, _)| form.expression.get(*id))
+        .map(|node| node.node().clone())
+    else {
+        return Err(not_checked());
+    };
+    let leaves: BTreeMap<ExprId, ExprNode> = occurrences
+        .into_iter()
+        .map(|(id, _)| (id, ExprNode::SelfRef))
+        .collect();
+    let rebound = form.cut(root, &leaves).ok_or_else(not_checked)?;
+    let declarations = reading::Declarations::new(
+        input.clock_reading,
+        input.models,
+        input.scope.model_spellings(),
+        input.scope.source_owners(),
+    );
+    let target = input
+        .source
+        .and_then(|source| input.units.target(&source.unit).ok())
+        .flatten();
+    let clocks = Clocks {
+        model: input.model,
+        fields: clock_fields(input.model),
+        units: input.units,
+        target,
+        rational_bits: input.rational_bits,
+        declarations: &declarations,
+    };
+    let located = Located::of(&rebound, &clocks, input.context).ok_or_else(not_checked)?;
+    if located.data_presence.contains(&true) {
+        return Err(not_checked());
+    }
+    let mut budget = PartBudget {
+        limit: input.nodes,
+        used: 0,
+        meter,
+        locate: input.locate,
+    };
+    // A read the guard reading cannot place is a misused clock only where it
+    // reads a clock place of the object itself; through a reference, a
+    // collection or a population it is a read not written yet.
+    let within_body = |span: Span| {
+        located.form.expression.iter().any(|node| {
+            traversal(node.node()).is_some_and(|(_, source)| {
+                node.node().children().into_iter().any(|child| {
+                    child != source
+                        && located
+                            .spans
+                            .get(child.index())
+                            .is_some_and(|body| body.start <= span.start && span.end <= body.end)
+                })
+            })
+        })
+    };
+    // A traversal that reads a clock has no claim part. Only its body is
+    // tested: an own-clock constraint outside it does not make a data-only
+    // traversal a clock read.
+    if located.form.expression.iter().any(|node| {
+        traversal(node.node()).is_some_and(|(_, source)| {
+            node.node()
+                .children()
+                .into_iter()
+                .any(|child| child != source && located.reads_clock(child))
+        })
+    }) {
+        return Err(not_checked());
+    }
+    let own_place = |span: Span| {
+        !within_body(span)
+            && located.spans.iter().enumerate().any(|(at, at_span)| {
+                *at_span == span
+                    && (located.clock.get(at).copied().flatten().is_some()
+                        || located.option.get(at).copied().flatten().is_some())
+            })
+    };
+    let placed = |cause: CheckCause| match &cause {
+        CheckCause::Temporal(temporal) => match temporal.as_ref() {
+            TemporalCause::ClockReadOutsideConstraint { span } if !own_place(*span) => {
+                not_checked()
+            }
+            _ => cause,
+        },
+        _ => cause,
+    };
+    let (dnf, _) = guard(&located, &clocks, input.context, &mut budget).map_err(placed)?;
+    let mut parts = Vec::with_capacity(dnf.len());
+    for (literals, constraints) in dnf {
+        let part = draft_part(&located, literals, constraints).map_err(placed)?;
+        let own = part.presences.is_empty()
+            && part.element_presences.is_empty()
+            && part.elements.is_empty()
+            && part.families.is_empty()
+            && !part.empty_collection_branch
+            && part.clocks.iter().all(|constraint| {
+                constraint.via.is_empty()
+                    && constraint.slots.is_empty()
+                    && constraint.binding.is_none()
+                    && constraint.parameter.is_none()
+                    && clocks
+                        .fields
+                        .get(constraint.clock.0)
+                        .is_some_and(|field| !field.bit && !field.guarded)
+            });
+        if !own {
+            return Err(not_checked());
+        }
+        if part.clocks.is_empty() {
+            return Err(timed(TemporalCause::ExcludedClauseForm {
+                model: input.alias.to_owned(),
+                form: ExcludedClauseForm::DataOnlyPredicateDisjunct,
+                span: read,
+            }));
+        }
+        let data = match part.data {
+            None => None,
+            Some(data) => {
+                let selves: BTreeMap<ExprId, ExprNode> = data
+                    .expression
+                    .iter()
+                    .filter(|node| matches!(node.node(), ExprNode::SelfRef))
+                    .map(|node| (node.id(), written.clone()))
+                    .collect();
+                Some(
+                    data.cut(data.expression.root_id(), &selves)
+                        .ok_or_else(not_checked)?,
+                )
+            }
+        };
+        parts.push(ClaimPartDraft {
+            data,
+            clocks: part.clocks,
+        });
+    }
+    Ok(Some(parts))
 }
 
 /// The record-field path `f.g…` of `self.f.g…` at `id` of `form`, the
@@ -5568,6 +5825,7 @@ fn model_declares_field_path(
     true
 }
 
+#[implements("FR-480-AC-22")]
 fn prepare_models(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],
@@ -5725,7 +5983,12 @@ fn prepare_models(
             .iter()
             .copied()
             .filter(|form| {
-                model.alias().is_some_and(|alias| {
+                // FR-480-AC-22: a declaration belongs to the model its own
+                // unit binds the alias to, not to every model of the alias.
+                inputs.spellings.reads(
+                    inputs.source_owners.get(timed_declaration_name(form)),
+                    model,
+                ) && model.alias().is_some_and(|alias| {
                     declaration_owners
                         .get(timed_declaration_name(form))
                         .map(String::as_str)
@@ -6184,7 +6447,8 @@ pub(crate) fn check(
             checking.declarations.scope,
             checking.declarations.unit,
         )
-        .of_alias(&draft.model);
+        .of_alias(&draft.model)
+        .of_package(draft.model_node.package());
         let mut sites = Vec::new();
         let mut guards = Vec::with_capacity(draft.guards.len());
         for (index, parts) in draft.guards {
@@ -6465,6 +6729,7 @@ pub(crate) fn check(
             sites,
             clause_nodes: None,
             place_nodes: Vec::new(),
+            claim_constraints: Vec::new(),
         });
     }
     Ok((models, nodes_used))
@@ -6488,7 +6753,7 @@ pub(crate) fn not_emitted(model: &TimedModel) -> Option<SemanticCheckRefusal> {
     })))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use fsl_forms::{parse_clause_text, ExpressionForm, ExpressionSpans};
     use ix_trace_rs::trace;

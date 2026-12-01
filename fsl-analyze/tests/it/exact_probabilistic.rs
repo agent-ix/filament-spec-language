@@ -336,8 +336,8 @@ fn the_statistical_gate_returns_each_exact_only_cause() {
 #[trace("TC-630", "FR-195-AC-8")]
 #[test]
 fn statistical_gate_precedence_precedes_claim_reduction_and_sampling() {
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalRefusal};
 
     let workload = World::new(&prob_world::link(
@@ -461,7 +461,8 @@ fn exact_probability_manifest_and_statistical_refusal_settlement_are_exact() {
 #[trace("TC-1163")]
 #[test]
 fn exact_probabilistic_requirement_records_keep_occurrence_and_evidence() {
-    use fsl_foundation::bound::{DomainKey, DomainKind};
+    use filament_semantic_value::bound::DomainKey;
+    use fsl_foundation::bound::DomainKind;
     use fsl_semantics::check::Capability;
     use fsl_semantics::check::RequirementRecord;
     use fsl_semantics::family::{ClaimEvidence, ClaimExtent};
@@ -2492,12 +2493,12 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
         &ExactProbLimits::default(),
         fsl_replay::AccountingLimits::default().0,
     );
-    let system = ModelSystem::new(world.subject().simulation).expect("checked W model");
+    let _system = ModelSystem::new(world.subject().simulation).expect("checked W model");
     let subject = world.checker();
     let identity = claim_identity(world.claim("FairMin")).expect("AC-1 identity");
     let check = |bytes: &[u8]| {
         subject.check_document(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &identity,
             bytes,
             limits,
@@ -2522,7 +2523,7 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
         .expect("AC-4 fair-maximum document");
     assert!(matches!(
         subject.check_document(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &max_identity,
             max_bytes,
             limits,
@@ -2544,7 +2545,7 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
     let weak_identity = claim_identity(world.claim("WeakFairMin")).expect("weak fairness identity");
     assert!(matches!(
         subject.check_document(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &weak_identity,
             weak_bytes,
             limits,
@@ -2715,7 +2716,7 @@ fn fair_eventual_value_bounds_are_independently_checked() {
     assert!(lower_value <= &ratio(1, 2) && &ratio(1, 2) <= upper_value);
     assert!(lower_value >= &ratio(2, 5));
 
-    let system = ModelSystem::new(world.subject().simulation).expect("checked fair model");
+    let _system = ModelSystem::new(world.subject().simulation).expect("checked fair model");
     let subject = world.checker();
     let identity = claim_identity(world.claim("FairBound")).expect("claim identity");
     let doc_limits =
@@ -2736,7 +2737,7 @@ fn fair_eventual_value_bounds_are_independently_checked() {
     ] {
         assert!(matches!(
             subject.check_document_as(
-                system.input().probabilistic.claims(),
+                world.package.graph().probabilistic_model().claims(),
                 &identity,
                 bytes,
                 role,
@@ -2770,7 +2771,7 @@ fn fair_eventual_value_bounds_are_independently_checked() {
     assert_ne!(rows[0]["value"], old);
     assert!(matches!(
         subject.check_document_as(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &identity,
             &serde_json::to_vec(&forged).unwrap(),
             fsl_replay::CertificateRole::Claim,
@@ -2837,7 +2838,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
         fsl_replay::ProbabilityDocumentLimits::for_interval(&limits, prob_world::UNLIMITED);
     let check = |bytes: &[u8], role| {
         subject.check_document_as(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &identity,
             bytes,
             role,
@@ -2928,7 +2929,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
     assert!(lower.get("policy").is_none());
     let lower_replay = subject
         .check_document_as(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &identity,
             &serde_json::to_vec(&lower).unwrap(),
             fsl_replay::CertificateRole::Claim,
@@ -2942,7 +2943,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
     ));
     let upper_replay = subject
         .check_document_as(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &identity,
             &serde_json::to_vec(&upper).unwrap(),
             fsl_replay::CertificateRole::Counterpart,
@@ -2956,7 +2957,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
     ));
     upper["policy"] = serde_json::json!([{"state": root, "choice": go}]);
     let supplied_go = subject.check_document_as(
-        system.input().probabilistic.claims(),
+        world.package.graph().probabilistic_model().claims(),
         &identity,
         &serde_json::to_vec(&upper).unwrap(),
         fsl_replay::CertificateRole::Counterpart,
@@ -3499,7 +3500,10 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
         .expect("the W receiver is bound");
     let key_for = |state: &fsl_eval::simulation::model::ModelSimState| {
         let bytes = system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("canonical W state")
             .0;
         fsl_replay::ProbabilityProductKey::for_model_state(Some(&binding.reference), &bytes)
@@ -3581,7 +3585,7 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
         .expect("independent reader accepts the fair-MDP certificate");
     assert!(
         matches!(
-            subject.check_document(system.input().probabilistic.claims(),
+            subject.check_document(world.package.graph().probabilistic_model().claims(),
                 &item,
                 &bytes,
                 limits,
@@ -3631,7 +3635,7 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
             .expect("the forged rank is syntactically admitted");
     assert!(
         matches!(
-            subject.check_document(system.input().probabilistic.claims(),
+            subject.check_document(world.package.graph().probabilistic_model().claims(),
                 &item,
                 &forged_rank_bytes,
                 limits,
@@ -3970,7 +3974,9 @@ fn partial(result: Result<ProbBuild, ProductRefusal>) -> (ProbProduct, ProbProdu
 /// FR-196 "The partial product": no edge of the prefix leaves it, and the
 /// completion keeps the prefix's states and edges, adds one rejecting state
 /// and sends each omitted edge to it with no row renormalized, each row
-/// staying together in source order.
+/// staying together in source order. The added state of an exact-only form
+/// (no monitor) is absorbing by one probability-1 terminal stutter to itself;
+/// that of a monitored form has no edge.
 fn assert_completion(product: &ProbProduct, lower: &ProbProduct) {
     let (states, edges) = (product.states.len(), product.edges.len());
     assert!(product
@@ -3984,12 +3990,28 @@ fn assert_completion(product: &ProbProduct, lower: &ProbProduct) {
         .iter()
         .any(|(state, verdict)| state.index() == states && *verdict == MonitorVerdict::Reject));
     assert!(lower.edges.len() > edges, "an edge was omitted");
-    let (omitted, kept): (Vec<_>, Vec<_>) = lower
+    let (sink, prefix): (Vec<_>, Vec<_>) = lower
         .edges
         .iter()
+        .partition(|edge| edge.from.index() == states);
+    if lower.states[states].monitor.is_none() {
+        let [stutter] = sink[..] else {
+            panic!("the exact-only added state has one stutter: {sink:?}");
+        };
+        assert!(matches!(stutter.choice, ProductAction::TerminalStutter));
+        assert_eq!(
+            (stutter.to.index(), stutter.probability.clone()),
+            (states, ratio(1, 1))
+        );
+        assert!(stutter.rewards.is_empty(), "the stutter carries no reward");
+    } else {
+        assert!(sink.is_empty(), "the monitored added state has no edge");
+    }
+    let (omitted, kept): (Vec<&ProbEdge>, Vec<&ProbEdge>) = prefix
+        .into_iter()
         .partition(|edge| edge.to.index() == states);
     assert_eq!(format!("{kept:?}"), format!("{:?}", product.edges));
-    assert!(omitted.iter().all(|edge| edge.from.index() < states));
+    assert!(!omitted.is_empty(), "an edge was omitted");
     assert!(
         lower
             .edges
@@ -4514,8 +4536,11 @@ fn exact_unbounded_keys_keep_none_and_a_state_budget_keeps_only_complete_keys() 
     ));
     assert_eq!(prefix.states, std::slice::from_ref(initial));
     // The completion has every edge of the initial state, those to a denied
-    // successor redirected.
-    assert_eq!(lower.edges.len(), product.outgoing(start(&product)).len());
+    // successor redirected, and the added state's own stutter.
+    assert_eq!(
+        lower.edges.len(),
+        product.outgoing(start(&product)).len() + 1
+    );
     assert_completion(&prefix, &lower);
 }
 

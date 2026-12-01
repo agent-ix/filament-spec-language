@@ -18,6 +18,8 @@
 
 mod certificate;
 mod class;
+#[cfg(test)]
+pub(crate) mod deep;
 mod eval;
 mod exact;
 mod expand;
@@ -36,8 +38,9 @@ mod tests;
 
 use filament_exact::LimitKind;
 use fsl_semantics::check::{
-    CheckedFunctionRef, CheckedGraph, CheckedHybridClaim, CheckedHybridModel, HybridModelIndex,
+    CheckedFunctionRef, CheckedHybridClaim, CheckedHybridModel, HybridModelIndex,
 };
+use fsl_semantics::CheckedGraph;
 
 pub use certificate::{
     box_advance, box_hull, box_tube, box_within, check_certificate, probe_flowpipe_claim,

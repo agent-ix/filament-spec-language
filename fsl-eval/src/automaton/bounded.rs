@@ -31,12 +31,12 @@
 //! supplies the counted false letters through the remaining horizon and
 //! closes the last region.
 
-use fsl_foundation::bound::TemporalUpper;
-use fsl_foundation::IdentityLimits;
-use fsl_semantics::check::{
+use filament_checked::model::temporal::{
     Activation, CheckedFormula, CheckedInterval, CheckedTemporalClause, FormulaNode, FormulaNodeId,
     TemporalProfile, UnaryTemporal,
 };
+use filament_semantic_value::bound::TemporalUpper;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use quire_canonical::{Node, NodeRef};
 
 use crate::automaton::key::{
@@ -644,7 +644,7 @@ pub(super) fn bounded_formula_shape(
     }
     matches!(
         formula.nodes().get(operand.index()),
-        Some(FormulaNode::Holds { .. })
+        Some(FormulaNode::Holds)
     )
     .then_some((kind, upper, *operand))
 }
@@ -659,10 +659,7 @@ pub(super) fn qualified_formula_shape(
 ) -> Option<(BoundedKind, u64, FormulaNodeId)> {
     if profile == TemporalProfile::EventPositionFalseExtension {
         let root = formula.root();
-        if matches!(
-            formula.nodes().get(root.index()),
-            Some(FormulaNode::Holds { .. })
-        ) {
+        if matches!(formula.nodes().get(root.index()), Some(FormulaNode::Holds)) {
             return Some((BoundedKind::Eventually, 0, root));
         }
     }
@@ -697,7 +694,7 @@ pub(super) fn qualified_nested_eventually_always_shape(
     else {
         return None;
     };
-    let FormulaNode::Holds { .. } = formula.nodes().get(atom_id.index())? else {
+    let FormulaNode::Holds = formula.nodes().get(atom_id.index())? else {
         return None;
     };
     if outer.lower() != 0

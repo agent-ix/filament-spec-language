@@ -696,7 +696,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
         .temporal_clause
         .as_ref()
         .expect("the temporal clause checks");
-    ClauseIdentity::resolve(
+    let temporal_identity = ClauseIdentity::resolve(
         world.package(),
         subject.simulation.packages,
         temporal_clause,
@@ -706,7 +706,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     )
     .expect("the temporal source identity bypasses unsupported I2 function literals");
 
-    HyperIdentity::resolve(
+    let hyper_identity = HyperIdentity::resolve(
         world.package(),
         &world.packages,
         world.clause(),
@@ -715,14 +715,108 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
         fsl_package::EmitLimits::fixture(),
     )
     .expect("HyperIdentity::resolve preserves the checked source occurrence");
+
+    // A held read resolves the same identities without being consulted: it
+    // is another unit's, which holds no temporal clause and another hyper
+    // clause.
+    let other = World::build(&["v"], false, FORALL_EXISTS, &SECURE);
+    let emit = fsl_package::EmitLimits::fixture();
+    let read = fsl_package::read_evaluation_package(
+        other.package(),
+        fsl_semantics::library::LibraryName::new(other.package().graph().package_name())
+            .expect("the package name is a library name"),
+        &other.packages,
+        emit.read_limits(),
+        emit,
+    )
+    .expect("the other unit reads back");
+    assert_eq!(
+        ClauseIdentity::resolve_in(world.package(), &read, temporal_clause),
+        Ok(temporal_identity)
+    );
+    assert_eq!(
+        HyperIdentity::resolve_in(world.package(), &read, world.clause()),
+        Ok(hyper_identity)
+    );
+}
+
+/// A held strict read is lent only for the package that emitted it, the
+/// domain packages it was read against and an `emit.output_bytes` its bytes
+/// fit; a lookup it is not lent for reads its own, so that bound still
+/// refuses. Untagged: no acceptance criterion states when a read is lent.
+#[test]
+fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
+    use filament_exact::Cancel;
+    use fsl_replay::{ClauseIdentity, ClauseRootRefusal};
+
+    let temporal = format!(
+        "temporal Live using inf over (v: V::Vault) clock \"model-steps\" on origin {{ {} }}",
+        "always holds(true)"
+    );
+    let declaration = format!("{FORALL_EXISTS}\n{temporal}");
+    let world = World::build(&["v"], false, &declaration, &SECURE);
+    // Equal content, another package and another domain-package input.
+    let twin = World::build(&["v"], false, &declaration, &SECURE);
+    let emit = fsl_package::EmitLimits::fixture();
+    let emission = fsl_package::emit_checked_with_temporal_selections(world.package(), &[], emit)
+        .expect("the package emits");
+    let read = fsl_package::read_evaluation_package(
+        world.package(),
+        fsl_semantics::library::LibraryName::new(world.package().graph().package_name())
+            .expect("the package name is a library name"),
+        &world.packages,
+        emit.read_limits(),
+        emit,
+    )
+    .expect("the package reads back");
+    let held = fsl_package::SourceRead::new(&read, &world.packages, &[]);
+    let size = u64::try_from(emission.package().bytes().len()).expect("the size fits u64");
+    let fitting = emit.with_output_bytes(size);
+    let under = emit.with_output_bytes(size - 1);
+
+    assert!(held
+        .admitted_for(world.package(), &world.packages, &[], fitting)
+        .is_some());
+    assert!(held
+        .admitted_for(twin.package(), &world.packages, &[], fitting)
+        .is_none());
+    assert!(held
+        .admitted_for(world.package(), &twin.packages, &[], fitting)
+        .is_none());
+    assert!(held
+        .admitted_for(world.package(), &world.packages, &[], under)
+        .is_none());
+
+    let clause = world
+        .temporal_clause
+        .as_ref()
+        .expect("the temporal clause checks");
+    let mut subject = world.subject();
+    subject.simulation.input.source_read = Some(held);
+    subject.simulation.emit = under;
+    let refusal = ClauseIdentity::resolve_for_run(
+        &subject.simulation,
+        world.package(),
+        clause,
+        &[],
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(refusal, Err(ClauseRootRefusal::Package(_))),
+        "{refusal:?}"
+    );
 }
 
 /// The TP-4 closure replay fixtures (FR-338-AC-24, FR-338-AC-25).
 mod tp4 {
+    mod false_claim;
+
     use std::collections::{BTreeMap, BTreeSet};
 
+    use filament_checked::model::temporal::FormulaNodeId;
     use filament_exact::ValueType;
     use filament_exact::{Cancel, Meter, Origin, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::automaton::{
         translate, BuchiState, BuchiStates, ContextBinding, Letter, StateContext, SubjectKind,
     };
@@ -731,7 +825,6 @@ mod tp4 {
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::smt::{encode_smt_query, SmtItem, SmtQueryKind};
     use fsl_eval::temporal::AtomReading;
-    use fsl_foundation::source::provenance::OccurrenceKey;
     use fsl_replay::ClauseIdentity;
     use fsl_replay::{
         check_components, check_smt_proof, settle_smt_proof, settle_smt_proof_with_evidence,
@@ -743,7 +836,7 @@ mod tp4 {
         TerminalRecord, TerminalValue, WitnessArmResult,
     };
     use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-    use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, TemporalProfile};
+    use fsl_semantics::check::{CheckedTemporalClause, TemporalProfile};
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -853,6 +946,13 @@ mod tp4 {
     }
 
     fn bounded_always_refutation(query: &[u8], positions: &[u64]) -> Vec<u8> {
+        bounded_always_refutation_of(query, positions, true)
+    }
+
+    /// The refutation template of a bounded `always` query; `grounded` says
+    /// the query must contain each reflexive equality the template resolves
+    /// (the true claim), and a forger leaves it off.
+    fn bounded_always_refutation_of(query: &[u8], positions: &[u64], grounded: bool) -> Vec<u8> {
         let script = String::from_utf8(query.to_vec()).expect("SMT script is UTF-8");
         let assertions = script
             .lines()
@@ -890,7 +990,10 @@ mod tp4 {
         resolution_premises.extend(negative_flags);
         for position in positions {
             let equality = format!("(= s{position}.v.l s{position}.v.l)");
-            assert!(script.contains(&equality), "query contains {equality}");
+            assert!(
+                !grounded || script.contains(&equality),
+                "query contains {equality}"
+            );
             let id = format!("value-{position}");
             proof.push_str(&format!("(step {id} (cl {equality}) :rule eq_reflexive)"));
             resolution_premises.push(id);
@@ -2132,8 +2235,9 @@ mod tp4 {
             let reference = system
                 .bound_reference(object_type.clone(), &instance)
                 .expect("the instance has a reference");
+            let evaluator_clause = self.clause().evaluator_view();
             StateContext::clause(
-                self.clause(),
+                &evaluator_clause,
                 identity.occurrence().clone(),
                 vec![ContextBinding::instance(
                     identity.over().expect("the clause has an over node"),
@@ -2143,7 +2247,8 @@ mod tp4 {
         }
 
         pub fn keys(&self) -> BuchiStates {
-            BuchiStates::clause(self.clause(), &self.context(), SubjectKind::Ordinary)
+            let evaluator_clause = self.clause().evaluator_view();
+            BuchiStates::clause(&evaluator_clause, &self.context(), SubjectKind::Ordinary)
                 .expect("the TP-4 key context translates")
         }
 
@@ -2151,8 +2256,9 @@ mod tp4 {
         /// state under the all-true letter, by replaying the engine alone.
         pub fn expected_keys(&self) -> BTreeMap<Vec<u8>, BuchiState> {
             let keys = self.keys();
+            let evaluator_clause = self.clause().evaluator_view();
             let mut automaton = translate(
-                self.clause(),
+                &evaluator_clause,
                 ModelCheckLimits::default().max_automaton_states,
             )
             .expect("the clause translates");
@@ -2183,8 +2289,9 @@ mod tp4 {
                 super::fixture_node(0x53),
                 Origin::new(Role::new("temporal"), 1),
             );
-            let context = StateContext::clause(self.clause(), identity, Vec::new());
-            BuchiStates::clause(self.clause(), &context, SubjectKind::Ordinary)
+            let evaluator_clause = self.clause().evaluator_view();
+            let context = StateContext::clause(&evaluator_clause, identity, Vec::new());
+            BuchiStates::clause(&evaluator_clause, &context, SubjectKind::Ordinary)
                 .expect("the foreign TP-4 key context builds")
         }
     }
@@ -2317,6 +2424,7 @@ mod tp4 {
 mod en1_closure_certificate {
     use std::collections::BTreeSet;
 
+    use filament_checked::model::temporal::FormulaNodeId;
     use filament_exact::{Cancel, Meter};
     use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
     use fsl_eval::simulation::model::ModelSimState;
@@ -2326,7 +2434,6 @@ mod en1_closure_certificate {
         ModelCheckItem, ModelCheckLimits, ProductStateRef, TemporalCertificateCheck,
     };
     use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-    use fsl_semantics::check::FormulaNodeId;
     use ix_trace_rs::trace;
 
     use super::{World, FORALL_EXISTS};

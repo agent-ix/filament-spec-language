@@ -28,6 +28,8 @@ use crate::relation_claims_support::{
     step_with_result_document, subjects, DETERMINISTIC,
 };
 
+mod false_claim;
+
 struct Fixture {
     package: CheckedPackage,
     relation: CheckedModelRelation,
@@ -146,7 +148,10 @@ impl Fixture {
             .iter()
             .map(|state| {
                 system
-                    .state_key(state, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .expect("state key")
                     .1
             })
@@ -608,22 +613,7 @@ fn hp1_aliases_follow_declarations_and_edge_sequences_are_exact_inputs() {
 /// The written tuple rejection `cause` against FSpec FR-331's schema: the
 /// tuple, its State objects with bare state strings refused, and each edge's
 /// transition identity with its operation as written.
-///
-/// Each receiver is replaced by `null` first: FSL writes the native reference
-/// form (FR-267), whose `object_type` is not FSpec FR-181's declaration node
-/// id, so this does not validate the receiver.
-fn assert_tuple_conforms(mut cause: serde_json::Value) {
-    for edge in cause["at"]["transitions"]
-        .as_array_mut()
-        .expect("labelled edges")
-    {
-        let receiver = edge["transition"]["receiver"].take();
-        assert_eq!(receiver["type"], "reference", "{receiver}");
-        assert!(
-            receiver["object_type"].get("original").is_some(),
-            "{receiver}"
-        );
-    }
+fn assert_tuple_conforms(cause: serde_json::Value) {
     let tuple = provider_definition("HyperTransitionTupleLocus");
     let rejected = provider_definition("CertificateRejected");
     assert_valid(&tuple, &cause["at"], "the transition tuple locus");
@@ -859,11 +849,17 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
             .filter(|(edge, candidate)| {
                 &edge.transition == transition
                     && system
-                        .state_key(candidate, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            candidate,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("post key")
                         .1
                         == system
-                            .state_key(post, fsl_foundation::IdentityLimits::default())
+                            .state_key(
+                                post,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
                             .expect("ordinary post key")
                             .1
             })

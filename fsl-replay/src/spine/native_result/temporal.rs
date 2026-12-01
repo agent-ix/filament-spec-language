@@ -13,9 +13,11 @@ use super::wire::{
     CallLocation, Category, DeclarationKeyWire, Disposition, DocumentRefWire, Outcome, Stage,
 };
 use super::{NativeRunReadError, NativeRunResultError};
+use crate::limits::AccountingLimits;
 use crate::model_check::counterexample::{
     CounterexampleKind, ObservedTemporalCounterexample, ObservedTemporalKind, UndefinedLocus,
 };
+use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::result::CauseCodecError;
 use crate::spine::{
@@ -142,6 +144,10 @@ pub(crate) enum TemporalWire {
         clock: String,
         retained: ProgressValueWire,
         asserted: ProgressValueWire,
+    },
+    /// A refused `holds` condition, located at its trace position.
+    ConditionRefused {
+        position: u64,
     },
     TraceRefused {
         variant: &'static str,
@@ -350,8 +356,10 @@ fn counterexample_wire(
             interval: counterexample.interval.map(|interval| IntervalWire {
                 lower: interval.lower().to_string(),
                 upper: match interval.upper() {
-                    fsl_foundation::bound::TemporalUpper::Finite(upper) => upper.to_string(),
-                    fsl_foundation::bound::TemporalUpper::Open => "*".to_owned(),
+                    filament_semantic_value::bound::TemporalUpper::Finite(upper) => {
+                        upper.to_string()
+                    }
+                    filament_semantic_value::bound::TemporalUpper::Open => "*".to_owned(),
                 },
             }),
             trace_position: position,
@@ -566,8 +574,10 @@ fn checked_counterexample(
                 serde_json::to_value(counterexample.interval.map(|interval| IntervalWire {
                     lower: interval.lower().to_string(),
                     upper: match interval.upper() {
-                        fsl_foundation::bound::TemporalUpper::Finite(upper) => upper.to_string(),
-                        fsl_foundation::bound::TemporalUpper::Open => "*".to_owned(),
+                        filament_semantic_value::bound::TemporalUpper::Finite(upper) => {
+                            upper.to_string()
+                        }
+                        filament_semantic_value::bound::TemporalUpper::Open => "*".to_owned(),
                     },
                 }))?;
             Ok(CounterexampleWire::Model(wire))
@@ -675,10 +685,9 @@ pub(super) fn verdict_wire(
                 None,
             )),
         ),
-        TemporalVerdict::Incomplete(incomplete) => (
-            TemporalWire::Incomplete,
-            Some(Outcome::incomplete(incomplete.limit_kind.as_str())),
-        ),
+        TemporalVerdict::Incomplete(incomplete) => {
+            (TemporalWire::Incomplete, Some(Outcome::metered(incomplete)))
+        }
         // FR-853: a cancelled open clause is FSpec FR-352's `incomplete`
         // row; no limit ran out, so its outcome names none.
         TemporalVerdict::Cancelled(_) => (TemporalWire::Incomplete, None),
@@ -711,11 +720,24 @@ pub(super) fn verdict_wire(
         ),
         // FR-267 registers no kind of its own for a model run's stop: it is
         // the `incomplete` row, its outcome naming the limit (the candidate
-        // bound `max_candidates`, or the `accounting.*` counter).
-        TemporalVerdict::ExpansionLimitReached(reached) => (
-            TemporalWire::Incomplete,
-            Some(Outcome::incomplete(reached.limit.as_str())),
-        ),
+        // bound `max_candidates`, or the `accounting.*` counter), its value
+        // and its setting.
+        TemporalVerdict::ExpansionLimitReached(reached) => {
+            let limit = match reached.limit {
+                ModelCheckLimit::EvaluationMeter { counter } => {
+                    AccountingLimits::limit_field(counter)
+                }
+                other => other.as_str(),
+            };
+            (
+                TemporalWire::Incomplete,
+                Some(Outcome::reached(
+                    limit,
+                    reached.value,
+                    reached.limit.setting(),
+                )),
+            )
+        }
     })
 }
 
@@ -1896,7 +1918,7 @@ pub(super) fn validate_temporal(
         )),
     };
     let incomplete = |window: bool| match outcome {
-        Some(Outcome::Incomplete { limit }) if is_window_limit(limit) == window => Ok(()),
+        Some(Outcome::Incomplete { limit, .. }) if is_window_limit(limit) == window => Ok(()),
         _ => Err(invalid(
             "disposition.outcome",
             "outcome disagrees with the temporal row",
@@ -2155,7 +2177,7 @@ pub(super) fn refuse_temporal_only_outcome(
             "disposition.outcome.reason",
             "insufficient-data is read in the insufficient-data row only",
         )),
-        Some(Outcome::Incomplete { limit }) if is_window_limit(limit) => Err(invalid(
+        Some(Outcome::Incomplete { limit, .. }) if is_window_limit(limit) => Err(invalid(
             "disposition.outcome.limit",
             "max_window_values is read in the window-limit-reached row only",
         )),

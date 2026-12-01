@@ -16,11 +16,13 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_eval::CallFailure;
 use filament_exact::{Meter, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedHyperClause, FormulaNode, FormulaNodeId};
+use ix_trace_rs::implements;
 
 use super::contracts::{verdict, Verdict};
 use super::letters::{LettersRefusal, Observed};
@@ -126,9 +128,9 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
         }
         let mut overlapping = Vec::new();
         for slot in clause.atom_slots() {
-            let object = parameter_type(clause, slot.parameter)?;
+            let object = parameter_type(clause, slot.parameter())?;
             let system = systems
-                .get(slot.trace)
+                .get(slot.trace())
                 .ok_or(LettersRefusal::ComponentsMismatch)?;
             system
                 .model
@@ -200,9 +202,9 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
             .ok_or_else(|| fault("a-slot-is-a-slot-of-the-clause"))?;
         let system = self
             .systems
-            .get(slot.trace)
+            .get(slot.trace())
             .ok_or_else(|| fault("a-component-has-a-system"))?;
-        let object = parameter_type(self.clause, slot.parameter)
+        let object = parameter_type(self.clause, slot.parameter())
             .map_err(|_| fault("a-parameter-is-a-parameter-of-the-clause"))?;
         let overlapping = self
             .overlapping
@@ -240,20 +242,27 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
 }
 
 /// The reference literals whose subject binding affects this hyper clause.
+#[implements("FR-1000-AC-11")]
 pub(super) fn reference_literals(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     clause: &CheckedHyperClause,
 ) -> BTreeSet<ReferenceLiteralKey> {
     let mut literals = BTreeSet::new();
-    for (index, formula) in clause.body().nodes().iter().enumerate() {
-        if !matches!(formula, FormulaNode::Holds { .. }) {
+    for (index, formula) in clause.formula().nodes().iter().enumerate() {
+        if !matches!(
+            formula,
+            filament_checked::model::temporal::FormulaNode::Holds
+        ) {
             continue;
         }
-        let atom = FormulaNodeId::from_arena_index(index);
-        let Some((condition, _)) = clause.condition(atom) else {
+        let Some(condition) = clause.condition(FormulaNodeId::from_arena_index(index)) else {
             continue;
         };
-        super::reference_bindings::collect_literals(graph, condition, &mut literals);
+        super::reference_bindings::collect_hyper_literals(
+            graph,
+            condition.body().root(),
+            &mut literals,
+        );
     }
     literals
 }
@@ -264,7 +273,9 @@ fn parameter_type(
     index: usize,
 ) -> Result<filament_exact::EffectiveId, LettersRefusal> {
     clause
-        .parameter_object_type(index)
+        .parameters()
+        .get(index)
+        .map(|parameter| parameter.object())
         .cloned()
         .ok_or(LettersRefusal::OverTypeUndeclared)
 }
@@ -303,14 +314,14 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
             let parameter = self
                 .clause
                 .parameters()
-                .get(slot.parameter)
+                .get(slot.parameter())
                 .ok_or_else(|| fault("a-parameter-is-a-parameter-of-the-clause"))?;
             let binding = instance
                 .iter()
-                .find(|binding| binding.parameter == parameter.name)
+                .find(|binding| binding.parameter == parameter.name())
                 .ok_or_else(|| fault("the-instance-binds-every-parameter"))?;
             let component = observed
-                .get(slot.trace)
+                .get(slot.trace())
                 .ok_or_else(|| fault("a-component-has-a-state"))?;
             slots.push(self.slot(index, component, &binding.instance)?);
         }

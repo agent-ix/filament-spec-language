@@ -19,6 +19,22 @@ pub(super) fn replay(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    if let Some(subsystem) = &witness.subsystem {
+        if super::super::document::reset_long_run::owns(
+            subsystem.as_bytes(),
+            document_limits,
+            cancel,
+        )? {
+            return super::super::document::reset_long_run::replay(
+                system,
+                witness,
+                document_limits,
+                cancel,
+                work,
+            );
+        }
+    }
     let long_run_claim = matches!(claim.form, ProbForm::LongRunFraction { .. });
     let fair_minimum_ranked = !claim.fairness.is_empty()
         && matches!(claim.scheduler, ProbScheduler::Every)
@@ -89,7 +105,7 @@ pub(super) fn replay(
             }
         ))
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -142,7 +158,11 @@ pub(super) fn replay(
         return Err(ProbabilityWitnessError::Refused);
     }
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let claims = system.input().probabilistic.claims();
+    let claims = system
+        .input()
+        .source_probabilistic
+        .ok_or(ProbabilityWitnessError::Refused)?
+        .claims();
     let member = |error| match error {
         ProbabilityDocumentError::MalformedMember(member)
         | ProbabilityDocumentError::MissingMember(member) => {
@@ -235,7 +255,7 @@ pub(super) fn replay(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence: witness.clone(),
-            mass: rational(1),
+            mass: Some(rational(1)),
             undefined: None,
         },
     )))

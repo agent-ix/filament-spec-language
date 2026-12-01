@@ -41,10 +41,9 @@
 
 use std::collections::VecDeque;
 
+use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_exact::{Charge, ChargePoint, Meter};
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_semantics::check::{Activation, CheckedTemporalClause, TemporalProfile};
-use serde::{Deserialize, Serialize};
 
 use super::engine::{PositionReader, PositionStop, Stop, Tri};
 use super::letters::TemporalLetters;
@@ -58,7 +57,7 @@ use super::window::{WindowLimitReached, WindowRefusal};
 const VISIT: ChargePoint = ChargePoint::TemporalVisit;
 
 /// A node's value at a position as far as the positions read decide it.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum Res {
     Tri(Tri),
     Not(Box<Res>),
@@ -126,7 +125,7 @@ fn join(conj: bool, parts: impl IntoIterator<Item = Res>) -> Res {
 }
 
 /// What a past scan carries from one position to the next.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug)]
 enum Carry {
     None,
     /// A closed window: the operand cells of its last `upper + 1` positions,
@@ -146,14 +145,14 @@ enum Carry {
 
 /// One class of open activations: their least position and their common
 /// residual.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug)]
 struct Open {
     first: u64,
     res: Res,
 }
 
 /// How the trace past its positions reads.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Reading {
     /// A bounded profile's false extension (FSpec FR-090).
     Closed,
@@ -852,71 +851,30 @@ impl ClauseStream {
     }
 }
 
-/// The part of a stream that changes from one position to the next, in its
-/// state form. A stop's undefined reading and refused condition are not
-/// written: the caller holds the position that stopped and reads it again
-/// ([`ClauseStream::reread_stop`]).
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Carried {
-    cells: Vec<Res>,
-    carries: Vec<Carry>,
-    len: u64,
-    opens: Vec<Open>,
-    violated: Option<u64>,
-    unknown: bool,
-    admitted: bool,
-    stopped: Option<u64>,
-    /// The first data shortfall: position, atom node, count, `min_count`.
-    insufficient: Option<(u64, usize, u64, u64)>,
-    /// The window limit a read reached: limit, value, position.
-    window_limit: Option<(u64, u64, u64)>,
-    failed: bool,
-}
+mod state;
 
 impl ClauseStream {
-    /// The stream's state form, read back by [`Self::from_state`]; `None`
-    /// for a stream a window refusal ended, which the state form does not
-    /// carry.
-    pub fn to_state(&self) -> Option<serde_json::Value> {
-        let window_limit = match &self.ended {
-            Some(Ended::WindowLimit(limit)) => {
-                Some((limit.limit, limit.value, limit.position.index()))
-            }
-            Some(Ended::Window(_)) => return None,
-            Some(Ended::Fault(_)) | None => None,
-        };
-        serde_json::to_value(Carried {
-            cells: self.cells.clone(),
-            carries: self.carries.clone(),
-            len: self.len,
-            opens: self.opens.clone(),
-            violated: self.violated,
-            unknown: self.unknown,
-            admitted: self.admitted,
-            stopped: self.stopped,
-            insufficient: self.insufficient.as_ref().map(|short| {
-                (
-                    short.at.index(),
-                    short.atom.index(),
-                    short.data.count,
-                    short.data.min_count,
-                )
-            }),
-            window_limit,
-            failed: matches!(self.ended, Some(Ended::Fault(_))),
-        })
-        .ok()
+    /// The stream's state form, canonical JSON bytes read back by
+    /// [`Self::from_state`]; `None` for a stream a window refusal ended,
+    /// which the state form does not carry. A
+    /// stop's undefined reading and refused condition are not written: the
+    /// caller holds the position that stopped and reads it again
+    /// ([`ClauseStream::reread_stop`]).
+    pub fn to_state(&self) -> Option<Vec<u8>> {
+        if matches!(self.ended, Some(Ended::Window(_))) {
+            return None;
+        }
+        Some(state::encode(self))
     }
 
     /// The stream of `clause` [`Self::to_state`] wrote as `state`; `None` for
     /// a state that is not a state form of this clause's stream.
     pub fn from_state(
         clause: &CheckedTemporalClause,
-        state: &serde_json::Value,
+        state: &[u8],
         meter: &mut Meter,
     ) -> Option<Self> {
-        let carried: Carried = serde_json::from_value(state.clone()).ok()?;
+        let carried = state::decode(state)?;
         let mut stream = Self::open(clause, meter).ok()?.ok()?;
         if carried.cells.len() != stream.cells.len()
             || carried.carries.len() != stream.carries.len()
@@ -1096,5 +1054,243 @@ fn refusal(stop: Stop) -> TemporalRefusal {
         Stop::Incomplete(_) | Stop::WindowLimit(_) => {
             TemporalRefusal::Fault(fault("stream-stop-is-a-refusal"))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    /// A stream over the empty plan, holding `cells`; the state form reads
+    /// no plan.
+    fn holding(cells: Vec<Res>) -> ClauseStream {
+        ClauseStream {
+            plan: Plan {
+                nodes: Vec::new(),
+                root: 0,
+                atoms: Vec::new(),
+                left_floor: Vec::new(),
+            },
+            reading: Reading::Closed,
+            refutes: true,
+            activation: Activation::Origin,
+            read: None,
+            fairness: None,
+            tail: 0,
+            cells,
+            carries: Vec::new(),
+            len: 3,
+            opens: Vec::new(),
+            violated: None,
+            unknown: false,
+            admitted: true,
+            stopped: None,
+            undefined: None,
+            refused: None,
+            insufficient: None,
+            ended: None,
+        }
+    }
+
+    /// `Not` nested `depth` deep over an unknown.
+    fn nots(depth: usize) -> Res {
+        let mut res = Res::Tri(Tri::Unknown);
+        for _ in 0..depth {
+            res = Res::Not(Box::new(res));
+        }
+        res
+    }
+
+    /// Drop `res` one level at a time; `Res` has no iterative drop here.
+    fn unwind(mut res: Res) {
+        while let Res::Not(inner) = res {
+            res = *inner;
+        }
+    }
+
+    /// A residual 100,000 `Not` deep checkpoints on a 512 KiB stack.
+    #[test]
+    fn a_deep_residual_checkpoints_on_a_small_stack() {
+        let worker = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut stream = holding(vec![nots(100_000)]);
+                let state = stream.to_state();
+                for cell in std::mem::take(&mut stream.cells) {
+                    unwind(cell);
+                }
+                state.is_some()
+            })
+            .expect("spawn a 512 KiB thread");
+        assert!(worker.join().expect("to_state does not overflow"));
+    }
+
+    /// A residual of every shape, `depth` levels deep.
+    fn mixed(depth: usize) -> Res {
+        let mut res = Res::Tri(Tri::True);
+        for level in 0..depth {
+            res = match level % 4 {
+                0 => Res::Not(Box::new(res)),
+                1 => Res::And(vec![
+                    Res::Tri(Tri::Unknown),
+                    res,
+                    Res::Scan {
+                        node: level,
+                        lower: 1,
+                        upper: None,
+                    },
+                ]),
+                2 => Res::Or(vec![
+                    res,
+                    Res::Scan {
+                        node: level,
+                        lower: 0,
+                        upper: Some(3),
+                    },
+                    Res::Tri(Tri::False),
+                ]),
+                _ => Res::Or(vec![res]),
+            };
+        }
+        res
+    }
+
+    /// A stream holding a residual of every shape in every carrier.
+    fn full(depth: usize) -> ClauseStream {
+        let mut stream = holding(vec![mixed(depth), Res::Tri(Tri::False)]);
+        stream.carries = vec![
+            Carry::None,
+            Carry::Window {
+                witness: VecDeque::from([mixed(3), Res::Tri(Tri::Unknown)]),
+                guard: VecDeque::new(),
+            },
+            Carry::Running {
+                witness: VecDeque::from([mixed(5)]),
+                guard: VecDeque::from([mixed(2)]),
+                value: Some(mixed(6)),
+            },
+            Carry::Running {
+                witness: VecDeque::new(),
+                guard: VecDeque::new(),
+                value: None,
+            },
+        ];
+        stream.opens = vec![Open {
+            first: 2,
+            res: mixed(7),
+        }];
+        stream.violated = Some(1);
+        stream.stopped = Some(2);
+        stream.ended = Some(Ended::WindowLimit(WindowLimitReached {
+            limit: 5,
+            value: 9,
+            setting: super::super::window::MAX_WINDOW_VALUES_SETTING,
+            position: TemporalPosition::new(4),
+        }));
+        stream
+    }
+
+    /// The 40-deep state form is the bytes the derived serde encoding wrote.
+    #[test]
+    fn the_state_form_of_a_40_deep_residual_is_the_bytes_it_always_was() {
+        let state = full(40).to_state().expect("a state");
+        assert_eq!(
+            String::from_utf8(state).expect("UTF-8"),
+            include_str!("stream/state_golden.json")
+        );
+    }
+
+    /// A state form of every shape reads back to the stream that wrote it.
+    #[trace("FR-820-AC-3", "TC-2320")]
+    #[test]
+    fn the_state_form_reads_back_to_the_stream_that_wrote_it() {
+        let stream = full(40);
+        let state = stream.to_state().expect("a state");
+        let carried = state::decode(&state).expect("a state form");
+        assert_eq!(carried.cells, stream.cells);
+        assert_eq!(carried.opens.len(), 1);
+        assert_eq!(carried.opens[0].res, stream.opens[0].res);
+        assert_eq!(carried.carries.len(), 4);
+        assert_eq!(carried.window_limit, Some((5, 9, 4)));
+        assert_eq!((carried.violated, carried.stopped), (Some(1), Some(2)));
+        assert!(carried.admitted && !carried.failed && !carried.unknown);
+    }
+
+    /// A residual 100,000 deep reads back on a 512 KiB stack.
+    #[test]
+    fn a_deep_residual_reads_back_on_a_small_stack() {
+        let worker = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut stream = holding(vec![nots(100_000)]);
+                let state = stream.to_state().expect("a state");
+                for cell in std::mem::take(&mut stream.cells) {
+                    unwind(cell);
+                }
+                let mut carried = state::decode(&state).expect("a state form");
+                let mut depth = 0_usize;
+                let mut cell = carried.cells.pop().expect("one cell");
+                while let Res::Not(inner) = cell {
+                    depth += 1;
+                    cell = *inner;
+                }
+                depth
+            })
+            .expect("spawn a 512 KiB thread");
+        assert_eq!(worker.join().expect("no overflow"), 100_000);
+    }
+
+    /// A state form that is not exactly this stream's is refused.
+    #[test]
+    fn a_malformed_state_form_is_refused() {
+        let state = String::from_utf8(full(3).to_state().expect("a state")).expect("UTF-8");
+        for bad in [
+            state.replacen("\"len\":3", "\"len\":-1", 1),
+            state.replacen("\"len\":3,", "\"len\":3,\"extra\":0,", 1),
+            state.replacen("\"Not\"", "\"Nope\"", 1),
+            state.replacen("\"Unknown\"", "\"Maybe\"", 1),
+            state.replace("\"failed\":false,", ""),
+            "[]".to_owned(),
+            "{".to_owned(),
+        ] {
+            assert!(state::decode(bad.as_bytes()).is_none(), "{bad}");
+        }
+    }
+
+    /// Counts above 2^53 are written exactly, as the derived encoding wrote
+    /// them, and read back.
+    #[trace("FR-820-AC-3", "TC-2320")]
+    #[test]
+    fn counts_above_two_to_the_53_are_written_exactly() {
+        let big = u64::MAX - 1;
+        let mut stream = holding(vec![Res::Scan {
+            node: 2,
+            lower: u64::MAX,
+            upper: Some(big),
+        }]);
+        stream.len = u64::MAX;
+        stream.violated = Some(big);
+        stream.opens = vec![Open {
+            first: 1 << 60,
+            res: Res::Tri(Tri::False),
+        }];
+        let state = stream.to_state().expect("a state");
+        assert_eq!(
+            String::from_utf8(state.clone()).expect("UTF-8"),
+            concat!(
+                r#"{"admitted":true,"carries":[],"cells":[{"Scan":{"lower":18446744073709551615,"#,
+                r#""node":2,"upper":18446744073709551614}}],"failed":false,"insufficient":null,"#,
+                r#""len":18446744073709551615,"opens":[{"first":1152921504606846976,"#,
+                r#""res":{"Tri":"False"}}],"stopped":null,"unknown":false,"#,
+                r#""violated":18446744073709551614,"window_limit":null}"#
+            )
+        );
+        let carried = state::decode(&state).expect("a state form");
+        assert_eq!(carried.cells, stream.cells);
+        assert_eq!(carried.len, u64::MAX);
+        assert_eq!(carried.violated, Some(big));
+        assert_eq!(carried.opens[0].first, 1 << 60);
     }
 }

@@ -11,10 +11,25 @@ use crate::analyze_cli_support::{
 
 fn universal_parity(bound: u64, expected: &str) {
     let ws = Workspace::new(&format!("package-universal-{expected}"));
-    let unit = format!("hyper Equal using t0 over behaviours (c: M::Counter) forall trace a of M forall trace b of M {{ always holds(c.value @ a <= {bound} and c.value @ b <= {bound}) }}");
+    let tight = if expected == "proved" {
+        format!("\nhyper Tight using t0 over behaviours (c: M::Counter) forall trace a of M forall trace b of M {{ always holds(c.value @ a <= {0} and c.value @ b <= {0}) }}", bound - 1)
+    } else {
+        String::new()
+    };
+    let unit = format!("hyper Equal using t0 over behaviours (c: M::Counter) forall trace a of M forall trace b of M {{ always holds(c.value @ a <= {bound} and c.value @ b <= {bound}) }}{tight}");
     let items = json!([{"claim": "Equal"}]);
     let source = analyze(&counter_request(&ws, &unit, items.clone()));
     assert_eq!(label(&source.item(0)), expected, "{}", source.document());
+    if expected == "proved" {
+        // `Tight` is the violated neighbour: the analysis refutes it.
+        let violated = analyze(&counter_request(&ws, &unit, json!([{"claim": "Tight"}])));
+        assert_eq!(
+            label(&violated.item(0)),
+            "refuted",
+            "{}",
+            violated.document()
+        );
+    }
     let (members, bytes) = package_selection(&ws, &request_members(Some(items)));
     let model = std::fs::read(ws.path("model.json")).expect("domain fixture");
     let models =
@@ -42,7 +57,7 @@ fn universal_parity(bound: u64, expected: &str) {
         )
         .expect("supply joins");
     let selected = bare.claim_name("Equal").expect("named hyper claim");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&selected.declaration)
             .expect("structural claim key"),
         filament_exact::Origin::new(
@@ -63,7 +78,34 @@ fn universal_parity(bound: u64, expected: &str) {
         rebuilt.form(),
         Some(&fsl_semantics::check::HyperForm::Universal)
     );
-    check_universal_atoms_and_certificate(&ws, &bare, &models, &rebuilt, expected == "proved");
+    let tight = (expected == "proved").then(|| {
+        let selected = bare.claim_name("Tight").expect("named tight claim");
+        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
+            bare.node_key(&selected.declaration)
+                .expect("structural claim key"),
+            filament_exact::Origin::new(
+                filament_exact::Role::new("claim"),
+                selected.occurrence.ordinal,
+            ),
+        );
+        let form = bare
+            .hyper_clause_form(&occurrence)
+            .expect("the tight claim's form is readable");
+        fsl_semantics::check::CheckedHyperClause::of_package_form(
+            form,
+            bare.world().expect("package world").types(),
+            1_000_000,
+        )
+        .expect("the source-free constructor accepts Tight")
+    });
+    check_universal_atoms_and_certificate(
+        &ws,
+        &bare,
+        &models,
+        &rebuilt,
+        expected == "proved",
+        tight.as_ref(),
+    );
     ws.write("program.fsl", b"not a native unit");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
         .expect("remove retained sources");
@@ -237,6 +279,7 @@ fn check_universal_atoms_and_certificate<'a>(
     packages: &'a fsl_semantics::model::intake::PackageInput,
     clause: &fsl_semantics::check::CheckedHyperClause,
     holds: bool,
+    tight: Option<&fsl_semantics::check::CheckedHyperClause>,
 ) {
     use crate::counter::UNLIMITED;
     use filament_exact::{Cancel, Meter, ValueType};
@@ -258,6 +301,8 @@ fn check_universal_atoms_and_certificate<'a>(
         .expect("source oracle compiles before source deletion");
     let source = compiled.checked();
     let source_clause = &source.graph().hyper_clauses()[0];
+    let evaluator_clause = clause.evaluator_view();
+    let source_evaluator_clause = source_clause.evaluator_view();
     let snapshot = std::fs::read(ws.path("start.json")).expect("snapshot");
     let snapshots = [(
         fsl_semantics::model::observation::document_reference(&snapshot)
@@ -288,12 +333,18 @@ fn check_universal_atoms_and_certificate<'a>(
     let mut source_simulation = simulation.clone();
     source_simulation.input = ModelCheckInput::source(source);
     let source_system = ModelSystem::new(source_simulation).expect("source system");
-    let package_letters =
-        CheckedHyperLetters::for_evaluator(bare, clause, vec![&package_system, &package_system])
-            .expect("package letters");
-    let source_letters =
-        CheckedHyperLetters::new(source, source_clause, vec![&source_system, &source_system])
-            .expect("source letters");
+    let package_letters = CheckedHyperLetters::for_evaluator(
+        bare,
+        &evaluator_clause,
+        vec![&package_system, &package_system],
+    )
+    .expect("package letters");
+    let source_letters = CheckedHyperLetters::new(
+        source,
+        &source_evaluator_clause,
+        vec![&source_system, &source_system],
+    )
+    .expect("source letters");
     let parameter = &clause.parameters()[0];
     let instance = package_system
         .instances(&ValueType::Reference(parameter.object.clone()))
@@ -340,14 +391,20 @@ fn check_universal_atoms_and_certificate<'a>(
                 if !matches!(formula, fsl_semantics::check::FormulaNode::Holds { .. }) {
                     continue;
                 }
-                let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(index);
+                let evaluator_atom =
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
                 let mut source_meter = Meter::new(UNLIMITED);
                 let mut package_meter = Meter::new(UNLIMITED);
                 let expected = source_letters
-                    .atom(atom, &instance, &[left, right], &mut source_meter)
+                    .atom(evaluator_atom, &instance, &[left, right], &mut source_meter)
                     .expect("source atom");
                 let actual = package_letters
-                    .atom(atom, &instance, &[left, right], &mut package_meter)
+                    .atom(
+                        evaluator_atom,
+                        &instance,
+                        &[left, right],
+                        &mut package_meter,
+                    )
                     .expect("package atom");
                 assert_eq!(actual, expected);
                 assert!(!source_meter.charge_log_truncated());
@@ -377,10 +434,11 @@ fn check_universal_atoms_and_certificate<'a>(
         10_000,
     )
     .expect("checker independently rebuilds package clause");
-    let matcher = CheckedStepMatch::for_evaluator(bare, clause);
+    let matcher = CheckedStepMatch::for_evaluator(bare, &evaluator_clause);
     let outcome = check_hyper(
         HyperCheckRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subjects: subjects
                 .iter()
                 .map(|subject| ModelSubject {
@@ -434,10 +492,62 @@ fn check_universal_atoms_and_certificate<'a>(
             ),
             "removing a retained product state cannot prove the claim"
         );
+        if let Some(tight) = tight {
+            // FR-1051-AC-16, route R-40: `Equal` (every value at most 3) holds
+            // and `Tight` (every value at most 2) is violated, since the
+            // counter reaches 3. The certificate of `Equal`, whose product
+            // never reaches the acceptance set, is offered for `Tight`: the
+            // product the checker rebuilds for `Tight` leaves the certificate's
+            // closure (its states are at most 3, the automaton of `Tight`
+            // moves to acceptance at value 3), so the check rejects it
+            // `SuccessorMissing`.
+            let forged_request = PackageHyperClosureRequest::new(
+                bare,
+                tight.assembled_occurrence().expect("occurrence"),
+                &subjects,
+                UNLIMITED,
+                10_000,
+            )
+            .expect("the checker rebuilds the tight package clause");
+            let checked = check_package_hyper_closure(
+                &forged_request,
+                &certificate,
+                &ModelCheckLimits::default(),
+                &Cancel::new(),
+            );
+            assert!(
+                matches!(
+                    &checked,
+                    Ok(ProductClosureCheck::Rejected(rejection))
+                        if rejection.rule == fsl_replay::CertificateRule::SuccessorMissing
+                ),
+                "{checked:?}"
+            );
+            // The position: the product state of the value pair (3, 3), whose
+            // `Tight` automaton still holds its `eventually` obligation (node 3)
+            // pending, which the `Equal` closure never reaches under `Tight`.
+            let Ok(ProductClosureCheck::Rejected(rejection)) = &checked else {
+                unreachable!("asserted above");
+            };
+            let fsl_replay::CertificateLocus::HyperProductState(key) = &rejection.at else {
+                panic!("{rejection:?}");
+            };
+            let key = String::from_utf8_lossy(key.as_bytes()).into_owned();
+            assert_eq!(
+                key.matches(r#"{"type":"integer","value":"3"}"#).count(),
+                2,
+                "both values are 3: {key}"
+            );
+            assert!(
+                key.contains(r#"[\"property-state/v1\",[\"3\"],[],[],[]]"#),
+                "the automaton is pending its violation: {key}"
+            );
+        }
     }
 }
 
 #[trace("FR-940-AC-17", "FR-940-AC-18", "FR-176-AC-1")]
+#[trace("FR-1051-AC-16")]
 #[test]
 fn universal_package_proof_matches_source_without_source() {
     universal_parity(3, "proved");

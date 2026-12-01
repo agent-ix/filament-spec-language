@@ -105,10 +105,9 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
     let ProbScheduler::Workload(name) = &world.claim("Two").scheduler else {
         panic!("a workload claim");
     };
-    let workload = world
-        .package
-        .graph()
-        .probabilistic_model()
+    let evaluator_model =
+        fsl_semantics::evaluator::probabilistic_model(world.package.graph().probabilistic_model());
+    let workload = evaluator_model
         .workload(name)
         .expect("the workload is declared");
     let start = system.initial().remove(0);
@@ -229,14 +228,17 @@ fn an_undefined_witness_replays_and_a_changed_cause_is_inconclusive() {
     let UndefinedCause::Family(record) = &mut evaluation.cause else {
         panic!("a family cause: {:?}", evaluation.cause);
     };
+    // By hand: the claim reads the coin a `drop` with `b = 0` deleted.
+    assert_eq!(record.reason, UndefinedReason::AbsentKey);
     record.reason = UndefinedReason::PreconditionFalse;
     changed.value = WitnessValue::Undefined(evaluation);
-    assert!(matches!(
+    assert_eq!(
         replay(&world, "Kept", &verdict.provenance, &changed),
-        Ok(SampledWitnessReplay::Inconclusive(
-            SampledParity::Value { .. }
-        ))
-    ));
+        Ok(SampledWitnessReplay::Inconclusive(SampledParity::Value {
+            recorded: Box::new(changed.value.clone()),
+            replayed: Some(Box::new(witness.value.clone())),
+        }))
+    );
 }
 
 /// Checks FR-193 "The qualitative claim" (FR-193-AC-3's conversion): a
@@ -403,10 +405,9 @@ fn a_cancelled_replay_is_refused_as_cancelled() {
     let ProbScheduler::Workload(name) = &checked.scheduler else {
         panic!("a workload claim");
     };
-    let workload = world
-        .package
-        .graph()
-        .probabilistic_model()
+    let evaluator_model =
+        fsl_semantics::evaluator::probabilistic_model(world.package.graph().probabilistic_model());
+    let workload = evaluator_model
         .workload(name)
         .expect("the workload is declared");
     let mut reader = witness_reader(&system, &world.package, checked, &sampler(), &cancel)

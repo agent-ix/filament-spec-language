@@ -85,6 +85,7 @@ mod hyper;
 mod model;
 mod probabilistic;
 pub(crate) use probabilistic::LoweredReward;
+pub(crate) use timed_clause::ClaimConstraint;
 mod protocol;
 mod refinement_rows;
 mod state;
@@ -829,7 +830,7 @@ impl SemanticGraph {
     /// checked narrow is changed to reference `operand`, so the fixture can
     /// distinguish it from the direct conversion without supplying a
     /// test-authored operation predicate.
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     pub(crate) fn with_test_narrow_over(&self, key: NodeKey, operand: NodeKey) -> Self {
         let mut graph = self.clone();
         let mut enclosing = self
@@ -1152,6 +1153,11 @@ pub(crate) struct Lowering<'a> {
     /// timed models, which a `presence_read` names (FSpec FR-322
     /// "Presence").
     timed_places: Vec<timed_clause::TimedPlace>,
+    /// The key the package writer gives each clock place, by the key the
+    /// checker named it with: a claim's constraints are keyed over it.
+    place_final: BTreeMap<NodeKey, NodeKey>,
+    /// The `clock_constraint` nodes the claims' `clock_predicate`s name.
+    claim_constraints: Vec<timed_clause::ClaimConstraint>,
     /// Each placeholder, and the draft it became once built.
     placeholders: BTreeMap<PlaceholderId, Option<NodeRef>>,
     /// How many placeholders this lowering has made.
@@ -2345,6 +2351,8 @@ impl<'a> Lowering<'a> {
             functions_open: false,
             deferred_mixed_settlement: false,
             timed_places: Vec::new(),
+            place_final: BTreeMap::new(),
+            claim_constraints: Vec::new(),
             placeholders: BTreeMap::new(),
             placeholder_count: 0,
             drafts: BTreeMap::new(),
@@ -2813,7 +2821,16 @@ impl<'a> Lowering<'a> {
             Some(Owner::Model(owner)) => owner.identity().to_owned(),
             _ => self.package_name.clone(),
         };
-        let operands = derived_operands(content);
+        let mut operands = derived_operands(content);
+        if (content.node_tag, content.semantic_form) == (NodeTag::TimedModel, "clock_constraint") {
+            for operand in &mut operands {
+                if let filament_exact::PathSegment::Node(key) = operand {
+                    if let Some(settled) = self.place_final.get(key) {
+                        *key = settled.clone();
+                    }
+                }
+            }
+        }
         let key = self.mint_key(location, |ordinal| match &content.declaration {
             Some(names) => declaration_key(&package, names, content.owner_model.as_ref(), ordinal),
             None => super::derived_node_key(
@@ -4944,7 +4961,7 @@ impl<'a> Lowering<'a> {
     /// operand in its place; any other node builds its own type and member
     /// nodes, pushes its frame and descends into its first operand.
     #[deny(clippy::wildcard_enum_match_arm)]
-    #[implements("FR-093-AC-78")]
+    #[implements("FR-093-AC-78", "FR-093-AC-79")]
     fn lower_node<'n>(
         &mut self,
         node: CheckedNode<'n>,
@@ -4962,9 +4979,9 @@ impl<'a> Lowering<'a> {
                     .map(LowerStep::Lowered);
             }
             NodeKind::Local(slot) => {
-                let key = binders
+                let (key, binder_type) = binders
                     .find(*slot)
-                    .map(|binder| binder.parameter.clone())
+                    .map(|binder| (binder.parameter.clone(), binder.semantic_type.clone()))
                     .ok_or_else(|| {
                         refuse(
                             node.location(),
@@ -4976,6 +4993,26 @@ impl<'a> Lowering<'a> {
                     OccurrenceRole::Expression,
                     node.location().clone(),
                 );
+                if matches!(node.value_type(), ValueType::Reference(_)) {
+                    let target = self.type_node(node.value_type(), node.location())?;
+                    if binder_type != NodeRef::from(target.clone()) {
+                        return self
+                            .typed_application(
+                                node.location(),
+                                target.clone(),
+                                Operator::Convert,
+                                Operation {
+                                    member: Some(Member::TypeArgument {
+                                        declaration: target,
+                                        alias: None,
+                                    }),
+                                    ..plain("filament.op.reference.upcast")
+                                },
+                                vec![MemberTerm::reference_node(key)],
+                            )
+                            .map(LowerStep::Lowered);
+                    }
+                }
                 return Ok(LowerStep::Lowered(LeafTerm::reference_node(key)));
             }
             // FR-391 "Lowering": the population operand of `allInstances` or
@@ -8123,6 +8160,19 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             return vec![PathSegment::Node(target.clone())];
         }
     }
+    match (content.node_tag, content.semantic_form) {
+        (NodeTag::Expression, "clock_predicate") => {
+            if let Some(operands) = clock_predicate_body_operands(&content.body) {
+                return operands;
+            }
+        }
+        (NodeTag::TimedModel, "clock_constraint") => {
+            if let Some(operands) = timed_body_operands(&content.body) {
+                return operands;
+            }
+        }
+        _ => {}
+    }
     if content.node_tag == NodeTag::State {
         match (content.semantic_form, &content.body) {
             // A clause's name is no part of its identity, so neither is its
@@ -8298,6 +8348,130 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
     }
 }
 
+/// The key operands of a `clock_predicate` body (FSpec FR-322 "Clock-reading
+/// predicate expression"): the parts as the body lists them, through the
+/// layout the package writer keys the node with. `None` for a body that is
+/// not the closed form, which keys as any other expression.
+#[implements("FR-254-AC-14")]
+fn clock_predicate_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
+    let BodyTerm::Aggregate(aggregate) = body else {
+        return None;
+    };
+    let [MemberTerm::Binding(Binding {
+        name,
+        value: BindingValue::Tuple(tuple),
+        ..
+    })] = aggregate.members.as_slice()
+    else {
+        return None;
+    };
+    if name != "parts" {
+        return None;
+    }
+    let mut parts: Vec<(&NodeKey, Vec<&NodeKey>)> = Vec::with_capacity(tuple.members.len());
+    for member in &tuple.members {
+        let TupleMember::Group(group) = member else {
+            return None;
+        };
+        let (
+            GroupMember::Binding(Binding {
+                name,
+                value:
+                    LeafTerm::Reference {
+                        target: NodeRef::Admitted(predicate),
+                    },
+                ..
+            }),
+            constraints,
+        ) = group.members.split_first()?
+        else {
+            return None;
+        };
+        if name != "predicate" {
+            return None;
+        }
+        let constraints = constraints
+            .iter()
+            .map(|member| match member {
+                GroupMember::Leaf(LeafTerm::Reference {
+                    target: NodeRef::Admitted(key),
+                }) => Some(key),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        parts.push((predicate, constraints));
+    }
+    Some(super::clock_predicate_operands(parts))
+}
+
+/// The key operands of a closed timed body, as the package writer keys a
+/// timed node: each binding's name, then the node a reference names, or the
+/// type node and text of a literal, in body order. A `clock_constraint` and
+/// the `clock_place` it names are their content, so a claim that names them
+/// holds the key the writer gives them.
+#[implements("FR-254-AC-14")]
+fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
+    use filament_exact::PathSegment;
+
+    fn leaf(term: &LeafTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+        match term {
+            LeafTerm::Reference {
+                target: NodeRef::Admitted(key),
+            } => super::push_timed_reference(out, key),
+            LeafTerm::Literal {
+                ty: NodeRef::Admitted(ty),
+                value,
+            } => super::push_timed_literal(out, ty, &literal_operand_text(value)),
+            _ => return None,
+        }
+        Some(())
+    }
+    fn group(term: &GroupTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+        for member in &term.members {
+            match member {
+                GroupMember::Leaf(term) => leaf(term, out)?,
+                GroupMember::Binding(binding) => {
+                    super::push_timed_binding(out, &binding.name);
+                    leaf(&binding.value, out)?;
+                }
+            }
+        }
+        Some(())
+    }
+    fn aggregate(term: &AggregateTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+        for member in &term.members {
+            match member {
+                MemberTerm::Leaf(term) => leaf(term, out)?,
+                MemberTerm::Group(term) => group(term, out)?,
+                MemberTerm::Binding(binding) => {
+                    super::push_timed_binding(out, &binding.name);
+                    match &binding.value {
+                        BindingValue::Leaf(term) => leaf(term, out)?,
+                        BindingValue::Group(term) => group(term, out)?,
+                        BindingValue::Aggregate(term) => aggregate(term, out)?,
+                        BindingValue::Tuple(tuple) => {
+                            for member in &tuple.members {
+                                match member {
+                                    TupleMember::Leaf(term) => leaf(term, out)?,
+                                    TupleMember::Group(term) => group(term, out)?,
+                                }
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+    let BodyTerm::Aggregate(term) = body else {
+        return None;
+    };
+    let mut operands = Vec::new();
+    aggregate(term, &mut operands)?;
+    Some(operands)
+}
+
 /// Whether `content` is an integer or decimal range, whose path retains both
 /// endpoint texts even when they are equal (FSpec FR-322).
 #[ix_trace_rs::string_edge]
@@ -8401,8 +8575,8 @@ fn carried_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::P
 /// An integer interval in canonical text (FSpec FR-322 "Formula intervals"):
 /// `steps:<lo>..<hi>`, `steps:<lo>..inf` for an open end. An unbounded
 /// operator has no interval operand.
-fn interval_spelling(interval: fsl_foundation::bound::TemporalInterval) -> String {
-    use fsl_foundation::bound::TemporalUpper;
+fn interval_spelling(interval: filament_semantic_value::bound::TemporalInterval) -> String {
+    use filament_semantic_value::bound::TemporalUpper;
     match interval.upper() {
         TemporalUpper::Finite(upper) => format!("steps:{}..{upper}", interval.lower()),
         TemporalUpper::Open => format!("steps:{}..inf", interval.lower()),
@@ -8745,6 +8919,7 @@ fn literal_operand_text(value: &LiteralValue) -> String {
             text.strip_suffix("/1")
                 .map_or_else(|| text.clone(), str::to_owned)
         }
+        LiteralValue::ClockBound(value) => super::node_key::quantity_spelling(value),
         LiteralValue::Decimal(text) => text.clone(),
         LiteralValue::Float32Bits(bits) => format!("{bits:08x}"),
         LiteralValue::Float64Bits(bits) => format!("{bits:016x}"),
@@ -9007,4 +9182,7 @@ fn takes_inline_integer_literals(identity: &str) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support;
+
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests;

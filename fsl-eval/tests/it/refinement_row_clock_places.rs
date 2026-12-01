@@ -2,6 +2,8 @@
 //! RAW Clock DATA admission and unseeded refinement-row clock reads retain
 //! their distinct typed outcomes; declaration and codec controls remain independent.
 
+use std::sync::Arc;
+
 use std::collections::BTreeMap;
 
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
@@ -35,17 +37,22 @@ const BUSY: usize = 1;
 /// The state with `c1` (`n = 1`) and `c2` (`n = 2`). A clock has no data
 /// slot, so a state that differs only in clock values is this same state.
 fn state() -> ModelState {
-    let call = |n: i64| StateObject {
-        type_identity: key(CLOCKS, "Call"),
-        fields: BTreeMap::from([
-            (key(CLOCKS, "Call/n"), Value::Integer(Integer::from(n))),
-            (key(CLOCKS, "Call/d"), Value::Integer(Integer::from(0_i64))),
-        ]),
+    let call = |n: i64| {
+        Arc::new(StateObject {
+            type_identity: key(CLOCKS, "Call"),
+            fields: BTreeMap::from([
+                (key(CLOCKS, "Call/n"), Value::Integer(Integer::from(n))),
+                (key(CLOCKS, "Call/d"), Value::Integer(Integer::from(0_i64))),
+            ]),
+        })
     };
     ModelState {
         populations: BTreeMap::from([(
             key(CLOCKS, "calls"),
-            BTreeMap::from([("c1".to_owned(), call(1)), ("c2".to_owned(), call(2))]),
+            Arc::new(BTreeMap::from([
+                (Arc::<str>::from("c1"), call(1)),
+                (Arc::<str>::from("c2"), call(2)),
+            ])),
         )]),
         extents: Vec::new(),
     }
@@ -115,7 +122,7 @@ fn evaluate_row_outcome(
     let mut meter = Meter::new(UNLIMITED);
     evaluate_refinement_row(
         package,
-        &queue.fields[row].expression,
+        &queue.fields[row].expression.evaluator_view(),
         &observed,
         vec![Value::Reference(receiver)],
         &mut meter,
@@ -382,7 +389,7 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
                 assert!(declared, "only a declared place should admit");
                 let evaluation = evaluate_refinement_row(
                     &package,
-                    &queue.fields[0].expression,
+                    &queue.fields[0].expression.evaluator_view(),
                     &environment,
                     vec![Value::Reference(owner.clone())],
                     &mut meter,

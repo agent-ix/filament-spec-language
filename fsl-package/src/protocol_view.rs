@@ -55,6 +55,7 @@ use filament_contract_model::{
     CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef, CheckedTerm, LiteralKind,
     TemporalBinding,
 };
+use filament_semantic_value::protocol::LossSelector;
 
 use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 
@@ -263,7 +264,7 @@ pub struct ProtocolControlView<'p> {
     /// trace identity.
     pub path: Vec<String>,
     /// The source memory default of a `parallel`, if it was authored.
-    pub memory: Option<fsl_foundation::MemoryModelName>,
+    pub memory: Option<filament_semantic_value::memory::MemoryModelName>,
     /// The operation-specific structural body.
     pub body: ControlBody<'p>,
 }
@@ -884,15 +885,15 @@ pub(crate) fn control_site_path(
 #[ix_trace_rs::string_edge]
 fn control_memory(
     node: &CheckedSemanticNodeV2,
-) -> Result<Option<fsl_foundation::MemoryModelName>, ViewRefusal> {
+) -> Result<Option<filament_semantic_value::memory::MemoryModelName>, ViewRefusal> {
     if control_operation(node)? != ControlOperation::Parallel {
         return Ok(None);
     }
     optional_text(node, "memory")?
         .map(|word| match word {
-            "sc" => Ok(fsl_foundation::MemoryModelName::Sc),
-            "tso" => Ok(fsl_foundation::MemoryModelName::Tso),
-            "ra" => Ok(fsl_foundation::MemoryModelName::Ra),
+            "sc" => Ok(filament_semantic_value::memory::MemoryModelName::Sc),
+            "tso" => Ok(filament_semantic_value::memory::MemoryModelName::Tso),
+            "ra" => Ok(filament_semantic_value::memory::MemoryModelName::Ra),
             _ => Err(malformed(&node.node_id, "memory")),
         })
         .transpose()
@@ -1452,27 +1453,14 @@ pub fn fifo_key(channel: &CheckedSemanticNodeV2) -> Result<FifoKey<'_>, ViewRefu
     })
 }
 
-/// Which message a lossy queue drops when full (FSpec FR-465 "Queue").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LossSelector {
-    /// `head`: the oldest queued message.
-    Head,
-    /// `tail`: the newest queued message.
-    Tail,
-    /// `new`: the arriving message.
-    New,
-}
-
-impl LossSelector {
-    /// The selector a wire word names, `None` for any other word.
-    #[ix_trace_rs::string_edge]
-    fn from_wire(word: &str) -> Option<Self> {
-        match word {
-            "head" => Some(Self::Head),
-            "tail" => Some(Self::Tail),
-            "new" => Some(Self::New),
-            _ => None,
-        }
+/// The selector a wire word names, `None` for any other word.
+#[ix_trace_rs::string_edge]
+fn loss_selector_from_wire(word: &str) -> Option<LossSelector> {
+    match word {
+        "head" => Some(LossSelector::Head),
+        "tail" => Some(LossSelector::Tail),
+        "new" => Some(LossSelector::New),
+        _ => None,
     }
 }
 
@@ -1503,7 +1491,7 @@ pub fn queue_overflow(queue: &CheckedSemanticNodeV2) -> Result<Overflow, ViewRef
         [] => None,
         [one] => Some(
             text(one)
-                .and_then(LossSelector::from_wire)
+                .and_then(loss_selector_from_wire)
                 .ok_or_else(|| malformed(&queue.node_id, "loss"))?,
         ),
         _ => return Err(malformed(&queue.node_id, "loss")),
@@ -1704,7 +1692,7 @@ pub enum ControlBody<'n> {
         /// The operation anchor selected by the attempt.
         operation: &'n CheckedNodeId,
         /// The explicit memory ordering, or `None` when omitted.
-        ordering: Option<fsl_semantics::check::AccessOrdering>,
+        ordering: Option<filament_semantic_value::protocol::AccessOrdering>,
         /// The state clauses the attempt contracts, in authored order.
         contracts: Vec<&'n CheckedNodeId>,
         /// The attempt result binder.
@@ -1740,7 +1728,7 @@ pub enum ControlBody<'n> {
     /// A `fence` memory ordering.
     Fence {
         /// The fence ordering.
-        ordering: fsl_semantics::check::AccessOrdering,
+        ordering: filament_semantic_value::protocol::AccessOrdering,
     },
     /// Any other control: the operation names it.
     Other(ControlOperation),
@@ -1837,7 +1825,7 @@ pub fn control_body(node: &CheckedSemanticNodeV2) -> Result<ControlBody<'_>, Vie
 fn optional_ordering(
     node: &Node,
     member: &'static str,
-) -> Result<Option<fsl_semantics::check::AccessOrdering>, ViewRefusal> {
+) -> Result<Option<filament_semantic_value::protocol::AccessOrdering>, ViewRefusal> {
     optional_text(node, member)?
         .map(|word| ordering_word(node, member, word))
         .transpose()
@@ -1848,13 +1836,13 @@ fn ordering_word(
     node: &Node,
     member: &'static str,
     word: &str,
-) -> Result<fsl_semantics::check::AccessOrdering, ViewRefusal> {
+) -> Result<filament_semantic_value::protocol::AccessOrdering, ViewRefusal> {
     match word {
-        "relaxed" => Ok(fsl_semantics::check::AccessOrdering::Relaxed),
-        "acquire" => Ok(fsl_semantics::check::AccessOrdering::Acquire),
-        "release" => Ok(fsl_semantics::check::AccessOrdering::Release),
-        "acq_rel" => Ok(fsl_semantics::check::AccessOrdering::AcqRel),
-        "seq_cst" => Ok(fsl_semantics::check::AccessOrdering::SeqCst),
+        "relaxed" => Ok(filament_semantic_value::protocol::AccessOrdering::Relaxed),
+        "acquire" => Ok(filament_semantic_value::protocol::AccessOrdering::Acquire),
+        "release" => Ok(filament_semantic_value::protocol::AccessOrdering::Release),
+        "acq_rel" => Ok(filament_semantic_value::protocol::AccessOrdering::AcqRel),
+        "seq_cst" => Ok(filament_semantic_value::protocol::AccessOrdering::SeqCst),
         _ => Err(malformed(&node.node_id, member)),
     }
 }
@@ -1914,6 +1902,20 @@ pub fn fifo_key_reads_message(
     Ok(reads.contains(binder))
 }
 
+/// Every node `root` references, in term pre-order, found from a heap stack.
+fn collect_references<'t>(root: &'t CheckedTerm, out: &mut Vec<&'t CheckedNodeId>) {
+    let mut pending = vec![root];
+    while let Some(term) = pending.pop() {
+        match term {
+            CheckedTerm::Reference { target } => out.push(target),
+            CheckedTerm::Application { arguments, .. } => pending.extend(arguments.iter().rev()),
+            CheckedTerm::Aggregate { members, .. } => pending.extend(members.iter().rev()),
+            CheckedTerm::Binding { value, .. } => pending.push(value),
+            _ => {}
+        }
+    }
+}
+
 /// The nodes referenced from `start`, followed through `value` nodes.
 fn reads_from(
     index: &Index<'_>,
@@ -1921,19 +1923,6 @@ fn reads_from(
     member: &'static str,
     start: &[&CheckedNodeId],
 ) -> Result<BTreeSet<CheckedNodeId>, ViewRefusal> {
-    fn collect<'t>(term: &'t CheckedTerm, out: &mut Vec<&'t CheckedNodeId>) {
-        match term {
-            CheckedTerm::Reference { target } => out.push(target),
-            CheckedTerm::Application { arguments, .. } => {
-                arguments.iter().for_each(|argument| collect(argument, out));
-            }
-            CheckedTerm::Aggregate { members, .. } => {
-                members.iter().for_each(|held| collect(held, out));
-            }
-            CheckedTerm::Binding { value, .. } => collect(value, out),
-            _ => {}
-        }
-    }
     let mut seen = BTreeSet::new();
     // The start nodes are the expressions themselves and are always read;
     // a node they reference is read through only when it is a value node.
@@ -1945,7 +1934,7 @@ fn reads_from(
         let node = index.target(owner, member, id)?;
         if forced || has_tag(node, WireTag::Value) {
             let mut found = Vec::new();
-            collect(&node.body, &mut found);
+            collect_references(&node.body, &mut found);
             pending.extend(found.into_iter().map(|id| (id, false)));
         }
     }
@@ -2107,4 +2096,67 @@ pub fn selection(
             member: "profile_selections",
             name: format!("{role:?}"),
         })
+}
+
+#[cfg(test)]
+mod stack_safety {
+    use super::*;
+    use crate::term_scan::deep::{
+        aggregate_chain, binding_chain, dismantle, id, on_small_stack, DEPTH,
+    };
+
+    /// The recursive form this module replaced.
+    fn recursive_collect<'t>(term: &'t CheckedTerm, out: &mut Vec<&'t CheckedNodeId>) {
+        match term {
+            CheckedTerm::Reference { target } => out.push(target),
+            CheckedTerm::Application { arguments, .. } => {
+                arguments
+                    .iter()
+                    .for_each(|argument| recursive_collect(argument, out));
+            }
+            CheckedTerm::Aggregate { members, .. } => {
+                members.iter().for_each(|held| recursive_collect(held, out));
+            }
+            CheckedTerm::Binding { value, .. } => recursive_collect(value, out),
+            _ => {}
+        }
+    }
+
+    /// The references come out in the recursive form's order.
+    #[test]
+    fn collect_references_matches_the_recursive_form() {
+        let term = CheckedTerm::aggregate(vec![
+            CheckedTerm::reference(id(1)),
+            CheckedTerm::binding(
+                "b",
+                CheckedTerm::aggregate(vec![
+                    CheckedTerm::reference(id(2)),
+                    CheckedTerm::literal_text(id(9), "x"),
+                    CheckedTerm::reference(id(3)),
+                ]),
+            ),
+            CheckedTerm::reference(id(4)),
+        ]);
+        let (mut found, mut expected) = (Vec::new(), Vec::new());
+        collect_references(&term, &mut found);
+        recursive_collect(&term, &mut expected);
+        assert_eq!(found, expected);
+        assert_eq!(found, [&id(1), &id(2), &id(3), &id(4)]);
+    }
+
+    /// A reference under 100,000 nested aggregates and bindings is found on a
+    /// 512 KiB stack.
+    #[test]
+    fn collect_references_walks_a_deep_term_on_a_small_stack() {
+        on_small_stack(|| {
+            let term = aggregate_chain(
+                DEPTH,
+                binding_chain(DEPTH, "b", CheckedTerm::reference(id(5))),
+            );
+            let mut found = Vec::new();
+            collect_references(&term, &mut found);
+            assert_eq!(found, [&id(5)]);
+            dismantle(term);
+        });
+    }
 }

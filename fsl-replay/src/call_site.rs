@@ -20,16 +20,15 @@
 //! [`crate::spine::Call`]; it names a call site, it does not make one.
 
 use filament_exact::{Cancel, Identifier, NodeKey, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::bound::DomainKey;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CallableFunction, CheckedGraph, CheckedOperationFrame, CheckedStateClause,
-};
+use fsl_semantics::check::{CallableFunction, CheckedOperationFrame, CheckedStateClause};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::package_input;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::execute::{
@@ -683,7 +682,7 @@ impl CallSiteRefusal {
 /// after it only in its last argument, does not compile.
 ///
 /// ```compile_fail,E0277
-/// # use fsl_replay::{call_site, DependencyInput, Identifier, QualifiedName, SourceIdentity};
+/// # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
 /// # let unit = "language \"ix:native\" edition \"1-draft\";\n\
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
@@ -706,7 +705,7 @@ impl CallSiteRefusal {
 /// `f`'s parameter:
 ///
 /// ```
-/// # use fsl_replay::{call_site, DependencyInput, Identifier, QualifiedName, SourceIdentity};
+/// # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
 /// # let unit = "language \"ix:native\" edition \"1-draft\";\n\
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
@@ -1301,7 +1300,7 @@ mod tests {
     fn wire(
         bytes: &[u8],
         function: QualifiedName,
-        declaration: fsl_foundation::source::provenance::OccurrenceKey,
+        declaration: filament_semantic_value::provenance::OccurrenceKey,
         assignments: Vec<CanonicalAssignment>,
     ) -> ReplayRequestWire {
         let package = crate::compile_package(

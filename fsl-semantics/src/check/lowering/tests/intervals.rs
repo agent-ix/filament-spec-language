@@ -4,7 +4,7 @@
 
 use super::*;
 use filament_exact::{Integer, Rational};
-use fsl_foundation::bound::{TemporalInterval, TemporalUpper};
+use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};
 
 use crate::value::member::TimedMember;
 

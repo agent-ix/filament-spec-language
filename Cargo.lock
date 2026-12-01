@@ -5,10 +5,11 @@ version = 4
 [[package]]
 name = "agent-ix-extraction-frontend"
 version = "0.2.1"
-source = "git+https://github.com/agent-ix/filament-core-data?rev=a92d60e650c37fec5800ed5952f579cd3cc8d064#a92d60e650c37fec5800ed5952f579cd3cc8d064"
+source = "git+https://github.com/agent-ix/filament-core-data?rev=5c7bf5038b0f5f95d92e6c403dca68cd8fffdc37#5c7bf5038b0f5f95d92e6c403dca68cd8fffdc37"
 dependencies = [
  "agent-ix-semantic-ir",
  "clap",
+ "ix-trace-rs 0.1.0",
  "quire-rs 0.53.0",
  "serde",
  "serde_json",
@@ -17,7 +18,7 @@ dependencies = [
 [[package]]
 name = "agent-ix-semantic-ir"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-core-data?rev=a92d60e650c37fec5800ed5952f579cd3cc8d064#a92d60e650c37fec5800ed5952f579cd3cc8d064"
+source = "git+https://github.com/agent-ix/filament-core-data?rev=5c7bf5038b0f5f95d92e6c403dca68cd8fffdc37#5c7bf5038b0f5f95d92e6c403dca68cd8fffdc37"
 
 [[package]]
 name = "agent-ix-semantic-schema"
@@ -27,7 +28,7 @@ source = "git+https://github.com/agent-ix/filament-core-data?tag=semantic-schema
 [[package]]
 name = "agent-ix-semantic-schema"
 version = "0.3.0"
-source = "git+https://github.com/agent-ix/filament-core-data?branch=main#5c7bf5038b0f5f95d92e6c403dca68cd8fffdc37"
+source = "git+https://github.com/agent-ix/filament-core-data?branch=main#9c774d98fc1ea3440af8c3de1e565761c93eaaaa"
 
 [[package]]
 name = "ahash"
@@ -154,8 +155,10 @@ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 name = "arch-lint"
 version = "0.1.0"
 dependencies = [
- "ix-trace-rs",
+ "filament-walk",
+ "ix-trace-rs 0.1.2",
  "proc-macro2",
+ "quote",
  "serde_json",
  "syn 2.0.119",
  "tempfile",
@@ -312,11 +315,11 @@ name = "checked-closure-consumer"
 version = "0.1.0"
 dependencies = [
  "filament-eval",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "fsl-cst",
  "fsl-replay",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
 ]
 
 [[package]]
@@ -736,8 +739,8 @@ name = "facade-contract-consumer"
 version = "0.1.0"
 dependencies = [
  "filament-contract-model",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
- "filament-observation 0.1.1 (git+https://github.com/agent-ix/filament-observation?rev=1c48ba8a04f5aa5c96e6fd1cb6fc179db2339203)",
+ "filament-exact",
+ "filament-observation",
  "filament-semantic-value",
  "fsl-analyze",
  "fsl-cst",
@@ -747,7 +750,7 @@ dependencies = [
  "fsl-package",
  "fsl-replay",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "quire-canonical",
  "serde_json",
 ]
@@ -782,11 +785,11 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 [[package]]
 name = "filament-checked"
 version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-eval?rev=6313013662a1acb8ead4aab45dec45fb5c2f9880#6313013662a1acb8ead4aab45dec45fb5c2f9880"
+source = "git+https://github.com/agent-ix/filament-eval?rev=ccd7226a6c73a5d51eb0de8e0c79e94514ddd0d8#ccd7226a6c73a5d51eb0de8e0c79e94514ddd0d8"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "quire-canonical",
  "serde",
  "thiserror",
@@ -795,17 +798,17 @@ dependencies = [
 [[package]]
 name = "filament-contract-codegen"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=fb24658562890349c9541b497e71fcc4ee2b0920#fb24658562890349c9541b497e71fcc4ee2b0920"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=b87c7b7863cbd7e28bb4a84d71b85bd7954efed5#b87c7b7863cbd7e28bb4a84d71b85bd7954efed5"
 dependencies = [
  "filament-contract-ir",
  "filament-contract-model",
  "filament-contract-runtime",
  "filament-eval",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "fsl-package",
  "fsl-replay",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "libc",
  "num-bigint",
  "quire-canonical",
@@ -822,10 +825,10 @@ dependencies = [
 [[package]]
 name = "filament-contract-ir"
 version = "0.1.5"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=d6d132fde84e1d843db76f5b69a5a5f87e1a156d#d6d132fde84e1d843db76f5b69a5a5f87e1a156d"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=e30d420330e05bcfa4347ebf00e721ddea5ae082#e30d420330e05bcfa4347ebf00e721ddea5ae082"
 dependencies = [
  "filament-contract-model",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "serde",
  "serde_json",
  "thiserror",
@@ -834,13 +837,13 @@ dependencies = [
 [[package]]
 name = "filament-contract-model"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=d6d132fde84e1d843db76f5b69a5a5f87e1a156d#d6d132fde84e1d843db76f5b69a5a5f87e1a156d"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=e30d420330e05bcfa4347ebf00e721ddea5ae082#e30d420330e05bcfa4347ebf00e721ddea5ae082"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "filament-verification-contracts",
  "filament-walk",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "jsonschema 0.17.1",
  "num-bigint",
  "num-integer",
@@ -860,14 +863,14 @@ dependencies = [
 [[package]]
 name = "filament-contract-runtime"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-contract-runtime?rev=2707c971c018c4bd8912a417aa6aeaf9e42930e3#2707c971c018c4bd8912a417aa6aeaf9e42930e3"
+source = "git+https://github.com/agent-ix/filament-contract-runtime?rev=ddfce2b0ff8a76941171439b8c001db2f173e0ba#ddfce2b0ff8a76941171439b8c001db2f173e0ba"
 
 [[package]]
 name = "filament-eval"
 version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-eval?rev=6313013662a1acb8ead4aab45dec45fb5c2f9880#6313013662a1acb8ead4aab45dec45fb5c2f9880"
+source = "git+https://github.com/agent-ix/filament-eval?rev=ccd7226a6c73a5d51eb0de8e0c79e94514ddd0d8#ccd7226a6c73a5d51eb0de8e0c79e94514ddd0d8"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "thiserror",
 ]
@@ -875,11 +878,11 @@ dependencies = [
 [[package]]
 name = "filament-exact"
 version = "0.3.0"
-source = "git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31#2123da1768598d3f8476afb547f60ca019b36b31"
+source = "git+https://github.com/agent-ix/filament-exact?rev=13159a2df16631f659f60b1e0b841000902d49df#13159a2df16631f659f60b1e0b841000902d49df"
 dependencies = [
  "allocator-api2",
  "arrayvec",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -894,30 +897,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "filament-exact"
-version = "0.3.0"
-source = "git+https://github.com/agent-ix/filament-exact?rev=55faa981d137831c0192d3820082eeb3cc8965fd#55faa981d137831c0192d3820082eeb3cc8965fd"
-dependencies = [
- "allocator-api2",
- "arrayvec",
- "ix-trace-rs",
- "num-bigint",
- "num-integer",
- "num-traits",
- "once_cell",
- "serde_json",
- "spin",
- "thiserror",
- "triomphe",
- "unicode-normalization",
-]
-
-[[package]]
 name = "filament-mltl"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-mltl?rev=76e72b829a7a2ec9ca2e28d5f3afbe87b01cb45e#76e72b829a7a2ec9ca2e28d5f3afbe87b01cb45e"
+source = "git+https://github.com/agent-ix/filament-mltl?rev=64007944cc7e4d1b2f6d1d97641b4fcd73ac9880#64007944cc7e4d1b2f6d1d97641b4fcd73ac9880"
 dependencies = [
- "filament-observation 0.1.1 (git+https://github.com/agent-ix/filament-observation?rev=cb51718fce4faf838f92d329c565b70ad03300cf)",
+ "filament-observation",
  "serde",
  "serde_json",
  "sha2",
@@ -929,22 +913,9 @@ dependencies = [
 [[package]]
 name = "filament-observation"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-observation?rev=1c48ba8a04f5aa5c96e6fd1cb6fc179db2339203#1c48ba8a04f5aa5c96e6fd1cb6fc179db2339203"
+source = "git+https://github.com/agent-ix/filament-observation?rev=99a4e0d9ef34283cbafa309103eadb9ddebd9a9d#99a4e0d9ef34283cbafa309103eadb9ddebd9a9d"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
- "quire-canonical",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
-]
-
-[[package]]
-name = "filament-observation"
-version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-observation?rev=cb51718fce4faf838f92d329c565b70ad03300cf#cb51718fce4faf838f92d329c565b70ad03300cf"
-dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=55faa981d137831c0192d3820082eeb3cc8965fd)",
+ "filament-exact",
  "quire-canonical",
  "serde",
  "serde_json",
@@ -955,10 +926,10 @@ dependencies = [
 [[package]]
 name = "filament-semantic-value"
 version = "0.1.5"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=6b19436fe1f63516963330ab328c80ab4a16af93#6b19436fe1f63516963330ab328c80ab4a16af93"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=5ba6fef1c1172184acded15e58a06d64846a3e99#5ba6fef1c1172184acded15e58a06d64846a3e99"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
- "ix-trace-rs",
+ "filament-exact",
+ "ix-trace-rs 0.1.2",
  "quire-canonical",
  "thiserror",
 ]
@@ -971,8 +942,8 @@ dependencies = [
  "filament-checked",
  "filament-contract-model",
  "filament-eval",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
- "filament-observation 0.1.1 (git+https://github.com/agent-ix/filament-observation?rev=1c48ba8a04f5aa5c96e6fd1cb6fc179db2339203)",
+ "filament-exact",
+ "filament-observation",
  "filament-semantic-value",
  "filament-specification-qualification",
  "fsl-analyze",
@@ -987,7 +958,7 @@ dependencies = [
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "jsonschema 0.17.1",
  "logos",
  "num-bigint",
@@ -1007,7 +978,7 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-specification?rev=fd25137f4a073e52e1e31666d6059159d31bccd8#fd25137f4a073e52e1e31666d6059159d31bccd8"
+source = "git+https://github.com/agent-ix/filament-specification?rev=752bbd7570b9e61d2770beb0f4878eb2b22e32b4#752bbd7570b9e61d2770beb0f4878eb2b22e32b4"
 
 [[package]]
 name = "filament-verification-contracts"
@@ -1098,8 +1069,8 @@ dependencies = [
  "filament-contract-codegen",
  "filament-contract-model",
  "filament-eval",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
- "filament-observation 0.1.1 (git+https://github.com/agent-ix/filament-observation?rev=1c48ba8a04f5aa5c96e6fd1cb6fc179db2339203)",
+ "filament-exact",
+ "filament-observation",
  "filament-semantic-value",
  "filament-specification-qualification",
  "fsl-analyze",
@@ -1116,7 +1087,7 @@ dependencies = [
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "jsonschema 0.17.1",
  "num-bigint",
  "num-integer",
@@ -1125,7 +1096,9 @@ dependencies = [
  "quire-canonical",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
@@ -1135,7 +1108,7 @@ dependencies = [
  "criterion",
  "filament-checked",
  "filament-eval",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "fsl-analyze",
  "fsl-cst",
@@ -1147,10 +1120,11 @@ dependencies = [
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "nix",
  "proptest",
  "quire-canonical",
+ "regex",
  "serde",
  "serde_json",
 ]
@@ -1160,7 +1134,7 @@ name = "fsl-certificate-mutation"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "quire-canonical",
  "serde",
  "serde_json",
@@ -1171,12 +1145,14 @@ dependencies = [
 name = "fsl-command"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
+ "base64 0.22.1",
  "filament-checked",
  "filament-contract-model",
  "filament-eval",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-mltl",
- "filament-observation 0.1.1 (git+https://github.com/agent-ix/filament-observation?rev=1c48ba8a04f5aa5c96e6fd1cb6fc179db2339203)",
+ "filament-observation",
  "filament-semantic-value",
  "filament-walk",
  "fsl-analyze",
@@ -1190,7 +1166,7 @@ dependencies = [
  "fsl-route",
  "fsl-semantics",
  "fsl-source",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "jsonschema 0.17.1",
  "quire-canonical",
  "serde",
@@ -1208,7 +1184,7 @@ dependencies = [
  "filament-checked",
  "filament-contract-model",
  "filament-eval",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "filament-specification-qualification",
  "filament-verification-contracts",
@@ -1223,7 +1199,7 @@ dependencies = [
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "jsonschema 0.17.1",
  "quire-canonical",
  "serde",
@@ -1236,11 +1212,12 @@ dependencies = [
 name = "fsl-cst"
 version = "0.1.0"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
+ "filament-semantic-value",
  "fsl-cst",
  "fsl-foundation",
  "fsl-proptest-policy",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "logos",
  "proptest",
  "serde_json",
@@ -1252,21 +1229,22 @@ version = "0.3.0"
 dependencies = [
  "filament-checked",
  "filament-contract-model",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "fsl-foundation",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
 ]
 
 [[package]]
 name = "fsl-eval"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "filament-checked",
  "filament-eval",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
- "filament-observation 0.1.1 (git+https://github.com/agent-ix/filament-observation?rev=1c48ba8a04f5aa5c96e6fd1cb6fc179db2339203)",
+ "filament-exact",
+ "filament-observation",
  "filament-semantic-value",
  "filament-specification-qualification",
  "fsl-cst",
@@ -1275,7 +1253,7 @@ dependencies = [
  "fsl-package",
  "fsl-proptest-policy",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "proc-macro2",
  "proptest",
  "quire-canonical",
@@ -1292,12 +1270,12 @@ dependencies = [
 name = "fsl-forms"
 version = "0.1.0"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "filament-walk",
  "fsl-cst",
  "fsl-foundation",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "proc-macro2",
  "syn 2.0.119",
 ]
@@ -1306,11 +1284,12 @@ dependencies = [
 name = "fsl-foundation"
 version = "0.1.0"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
+ "filament-walk",
  "fsl-proptest-policy",
  "hashbrown 0.17.1",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "proptest",
  "quire-canonical",
  "serde",
@@ -1322,11 +1301,11 @@ dependencies = [
 name = "fsl-hybrid-reference"
 version = "0.1.0"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "fsl-foundation",
  "fsl-replay",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "serde_json",
 ]
 
@@ -1334,14 +1313,14 @@ dependencies = [
 name = "fsl-hybrid-test-provider"
 version = "0.1.0"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "fsl-analyze",
  "fsl-command",
  "fsl-foundation",
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "quire-canonical",
  "serde_json",
 ]
@@ -1350,8 +1329,9 @@ dependencies = [
 name = "fsl-inspect"
 version = "0.1.0"
 dependencies = [
+ "filament-checked",
  "filament-contract-model",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "fsl-analyze",
  "fsl-cst",
@@ -1361,7 +1341,7 @@ dependencies = [
  "fsl-package",
  "fsl-replay",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "quire-canonical",
  "serde",
  "serde_json",
@@ -1378,7 +1358,7 @@ dependencies = [
  "cranelift-native",
  "filament-checked",
  "filament-eval",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "fsl-conformance",
  "fsl-cst",
@@ -1388,7 +1368,7 @@ dependencies = [
  "fsl-jit",
  "fsl-package",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "tempfile",
 ]
 
@@ -1399,14 +1379,14 @@ dependencies = [
  "allocation-counter",
  "filament-checked",
  "filament-contract-model",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "filament-specification-qualification",
  "fsl-cst",
  "fsl-forms",
  "fsl-foundation",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "jsonschema 0.17.1",
  "quire-canonical",
  "serde",
@@ -1421,8 +1401,9 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "filament-checked",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
+ "filament-specification-qualification",
  "fsl-analyze",
  "fsl-certificate-mutation",
  "fsl-command",
@@ -1433,7 +1414,8 @@ dependencies = [
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
+ "jsonschema 0.17.1",
  "quire-canonical",
  "serde",
  "serde_json",
@@ -1450,12 +1432,13 @@ dependencies = [
 name = "fsl-replay"
 version = "0.3.0"
 dependencies = [
+ "allocation-counter",
  "base64 0.22.1",
  "filament-checked",
  "filament-contract-model",
  "filament-eval",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
- "filament-observation 0.1.1 (git+https://github.com/agent-ix/filament-observation?rev=1c48ba8a04f5aa5c96e6fd1cb6fc179db2339203)",
+ "filament-exact",
+ "filament-observation",
  "filament-semantic-value",
  "filament-specification-qualification",
  "filament-walk",
@@ -1468,7 +1451,7 @@ dependencies = [
  "fsl-route",
  "fsl-semantics",
  "fsl-source",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "jsonschema 0.17.1",
  "num-bigint",
  "num-integer",
@@ -1488,11 +1471,11 @@ name = "fsl-route"
 version = "0.1.0"
 dependencies = [
  "filament-checked",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "fsl-foundation",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "tempfile",
  "thiserror",
 ]
@@ -1503,9 +1486,10 @@ version = "0.1.0"
 dependencies = [
  "agent-ix-extraction-frontend",
  "agent-ix-semantic-ir",
+ "allocation-counter",
  "filament-checked",
  "filament-contract-model",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "filament-specification-qualification",
  "filament-walk",
@@ -1514,7 +1498,7 @@ dependencies = [
  "fsl-foundation",
  "fsl-proptest-policy",
  "fsv-failing-allocator",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "num-bigint",
  "num-traits",
  "proc-macro2",
@@ -1534,7 +1518,7 @@ name = "fsl-source"
 version = "0.1.0"
 dependencies = [
  "fsl-foundation",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "quire-rs 0.62.3",
  "serde",
  "serde_json",
@@ -1545,7 +1529,8 @@ dependencies = [
 name = "fsl-string-edge"
 version = "0.1.0"
 dependencies = [
- "ix-trace-rs",
+ "filament-walk",
+ "ix-trace-rs 0.1.2",
  "proc-macro2",
  "serde",
  "serde_json",
@@ -1558,7 +1543,7 @@ dependencies = [
 name = "fsl-walk-grow"
 version = "0.1.0"
 dependencies = [
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "stacker",
 ]
 
@@ -1723,9 +1708,9 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 name = "hyper-query-consumer"
 version = "0.1.0"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "fsl-replay",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
 ]
 
 [[package]]
@@ -1889,6 +1874,11 @@ name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
+
+[[package]]
+name = "ix-trace-rs"
+version = "0.1.0"
+source = "git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.1#2ce4ebf47f726b9d76388220545cd0abda8a5cfb"
 
 [[package]]
 name = "ix-trace-rs"
@@ -2427,10 +2417,11 @@ dependencies = [
 name = "qsl3300-drop-profile"
 version = "0.0.0"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
+ "filament-semantic-value",
  "fsl-foundation",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
 ]
 
 [[package]]
@@ -3640,10 +3631,11 @@ dependencies = [
  "arch-lint",
  "filament-contract-model",
  "filament-eval",
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-exact",
  "filament-semantic-value",
  "filament-spec-language",
  "filament-specification-qualification",
+ "filament-walk",
  "fsl-analyze",
  "fsl-command",
  "fsl-conformance",
@@ -3656,7 +3648,7 @@ dependencies = [
  "fsl-route",
  "fsl-semantics",
  "fsl-string-edge",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2",
  "jsonschema 0.17.1",
  "logos",
  "proc-macro2",

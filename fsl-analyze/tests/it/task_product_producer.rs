@@ -8,13 +8,13 @@
 use std::collections::BTreeSet;
 
 use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::zone_check::{
     explore_task_symbolic, no_release_task_product_certificate, read_back_unchanged,
     task_product_certificate, SymbolicGraph, SymbolicStop, ZoneCheckLimits,
 };
 use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay::{
     CertificateCheckLimits, CertificateRule, DivergentTarget, QuotientIdentity, Zone,
@@ -44,7 +44,7 @@ impl SettingLimits for Stated {
     }
 }
 
-fn budget(bounds: &[(Setting, u64)], cancel: &Cancel) -> Budget {
+pub(crate) fn budget(bounds: &[(Setting, u64)], cancel: &Cancel) -> Budget {
     Budget::from_settings(&Stated(bounds.to_vec()), METER, cancel)
 }
 
@@ -750,7 +750,7 @@ fn no_certificate_is_built_for_a_reachable_miss() {
 
 /// The engine's pass obeys its work limit and the cancel (the analyze-level
 /// FR-418-AC-20 test is `a_small_max_check_work_settles_limit_reached`).
-#[trace("TC-371")]
+#[trace("TC-371", "FR-239-AC-8", "FR-277-AC-1", "FR-281-AC-12")]
 #[test]
 fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
     let world = preempting();
@@ -758,21 +758,28 @@ fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "QFp").expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
-    assert!(matches!(
-        explore_task_symbolic(
-            &automaton,
-            &budget(&[(Setting::ZoneCheckMaxCheckWork, 10)], &Cancel::new())
-        ),
-        Err(SymbolicStop::Budget(BudgetStop::Limit(limit)))
-            if limit.setting() == Setting::ZoneCheckMaxCheckWork
-                && limit.configured_bound() == 10
-    ));
-    let cancel = Cancel::new();
-    cancel.cancel(filament_exact::CancelCause::Requested);
-    assert!(matches!(
-        explore_task_symbolic(&automaton, &budget(&[], &cancel)),
-        Err(SymbolicStop::Budget(BudgetStop::Cancelled(_)))
-    ));
+    for bound in [0, 1, 10] {
+        let budget = budget(&[(Setting::ZoneCheckMaxCheckWork, bound)], &Cancel::new());
+        assert!(matches!(
+            explore_task_symbolic(&automaton, &budget),
+            Err(SymbolicStop::Budget(BudgetStop::Limit(limit)))
+                if limit.setting() == Setting::ZoneCheckMaxCheckWork
+                    && limit.configured_bound() == bound
+                    && limit.actual() == u128::from(bound) + 1
+        ));
+        assert_eq!(budget.consumed(Setting::ZoneCheckMaxCheckWork), bound);
+    }
+    for cause in [
+        filament_exact::CancelCause::Requested,
+        filament_exact::CancelCause::Deadline,
+    ] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        assert!(matches!(
+            explore_task_symbolic(&automaton, &budget(&[], &cancel)),
+            Err(SymbolicStop::Budget(BudgetStop::Cancelled(source))) if source == cause
+        ));
+    }
 }
 
 /// A receiver reference whose `object_type` is `null` is not an effective-id

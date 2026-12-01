@@ -16,11 +16,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::EffectiveId;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::{ChannelDelivery, ProtocolNodeKind};
 use fsl_forms::{
-    ChannelDelivery, ProtocolDeclarationForm, ProtocolNodeKind, RefinementForm, RefinementRowForm,
-    RoleLifetime, StepClassKeyword, StepRowForm, StepSourceForm, StepTargetForm,
+    ProtocolDeclarationForm, RefinementForm, RefinementRowForm, RoleLifetime, StepClassKeyword,
+    StepRowForm, StepSourceForm, StepTargetForm,
 };
-use fsl_foundation::{MemoryModelName, Span};
+use fsl_foundation::Span;
 
 use super::{
     CheckedRefinement, Checker, Findings, NameSegments, ObjectType, RefinementCause,
@@ -34,9 +36,9 @@ use crate::check::protocol_obligation::CheckedActivation;
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;
-use crate::model::domain_package::DomainPackageRef;
 use crate::model::operation::OperationDeclaration;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -790,7 +792,7 @@ impl ProtocolRefinement<'_> {
 /// The default scheduler members of a concrete protocol subject (FR-137).
 fn scheduler_fairness(protocol: &CheckedProtocol) -> Vec<RefinementFairness> {
     use crate::check::CheckedScheduling;
-    use fsl_forms::ProtocolNodeKind;
+    use filament_semantic_value::protocol::ProtocolNodeKind;
 
     if protocol.slots.scheduling == CheckedScheduling::Adversarial {
         return Vec::new();
@@ -1106,5 +1108,5 @@ fn applied_operation(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;

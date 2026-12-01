@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use filament_checked::node::{Arithmetic, Connective, NodeKind, OrderedKind};
 use filament_contract_model::{CheckedFieldScope, CheckedFrameModification};
 use filament_exact::{Rational, Value};
-use fsl_semantics::check::{
-    CheckedGraph, CheckedNode, StateClauseKind, StatePredicate, TimedModel,
-};
+use filament_semantic_value::temporal::StateClauseKind;
+use fsl_semantics::check::{CheckedNode, StatePredicate, TimedModel};
+use fsl_semantics::CheckedGraph;
 
 use crate::{ReferenceRefusal, TinyMdp};
 
@@ -318,7 +318,7 @@ impl ReferenceTransitionGraph {
 
 /// Checks state changes against the admitted operation effect row. The tiny
 /// fragment supports field writes only; object and relationship effects refuse.
-fn operation_frame_allows_transition(
+pub(crate) fn operation_frame_allows_transition(
     graph: &CheckedGraph,
     operation: &str,
     locals: &[Value],
@@ -867,6 +867,11 @@ impl ReferenceFiniteState {
                     .get(key)
                     .is_some_and(|found| finite_scalar_equal(value, found))
             })
+    }
+
+    /// Every `(object, field)` entry with its value, in that order.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&(String, String), &Value)> {
+        self.fields.iter()
     }
 
     /// Reads a field value from this state.

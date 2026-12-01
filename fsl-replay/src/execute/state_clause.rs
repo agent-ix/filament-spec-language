@@ -15,14 +15,15 @@
 
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_forms::StateClauseKind;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_semantics::check::CheckedStateClause;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{
     ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationForm, OutOfRange,
     PostStateRange, Provisions,
 };
+use ix_trace_rs::implements;
 
 use super::{
     check_envelope_target, consumed, domain_packages, recompile, wrong_target, ReplayRefusal,
@@ -48,8 +49,8 @@ use fsl_eval::value::{
     CheckedPackageEvaluation, QualifiedName, Separation, SeparationStep, WitnessClaim,
 };
 use fsl_foundation::source::Source;
-use fsl_semantics::check::CheckedGraph;
 use fsl_semantics::model::observation::AdmittedObservations;
+use fsl_semantics::CheckedGraph;
 
 /// FR-122's `stale_dependency`/`content-mismatch`: an envelope clause
 /// identity that is not the recompiled clause's, naming both.
@@ -181,6 +182,7 @@ impl StateClauseReplayResult {
 /// Admission and the domain package re-normalization run under the request's
 /// `stage_limits` entries for their settings, or their published defaults.
 /// The request's accounting limits build the evaluation meter.
+#[implements("FR-122-AC-1")]
 pub fn replay_state_clause(
     wire: ReplayRequestWire,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
@@ -451,6 +453,7 @@ pub(crate) fn prepare_state_clause(
         input: payload.observation.clone(),
     };
     let run = CompiledRun {
+        consequent_limits: None,
         packages: &packages,
         model_limits: limits.spine.model,
         provisions: Provisions {

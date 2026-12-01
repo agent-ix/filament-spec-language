@@ -64,14 +64,14 @@ fn protocol_declarations_with_predicate(cyclic: bool, predicate: &str) -> String
     )
 }
 
-fn checked(text: &str) -> (fsl_semantics::check::CheckedGraph, String) {
+fn checked(text: &str) -> (fsl_semantics::CheckedGraph, String) {
     checked_with_limits(text, CheckingLimits::default())
 }
 
 fn checked_with_limits(
     text: &str,
     limits: CheckingLimits,
-) -> (fsl_semantics::check::CheckedGraph, String) {
+) -> (fsl_semantics::CheckedGraph, String) {
     let (graph, digest) =
         check_result(text, limits).unwrap_or_else(|refusals| panic!("unit checks: {refusals:?}"));
     (graph, digest)
@@ -80,10 +80,8 @@ fn checked_with_limits(
 fn check_result(
     text: &str,
     limits: CheckingLimits,
-) -> Result<
-    (fsl_semantics::check::CheckedGraph, String),
-    Vec<fsl_semantics::check::SemanticCheckRefusal>,
-> {
+) -> Result<(fsl_semantics::CheckedGraph, String), Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
     let identity = package_identity(SPINE_MODEL_DOCUMENT);
@@ -516,10 +514,7 @@ fn mixed_cycle_text(checks: usize, protocol_first: bool) -> String {
     }
 }
 
-fn checked_large_text(
-    text: &str,
-    limits: CheckingLimits,
-) -> (fsl_semantics::check::CheckedGraph, String) {
+fn checked_large_text(text: &str, limits: CheckingLimits) -> (fsl_semantics::CheckedGraph, String) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
@@ -561,7 +556,7 @@ fn checked_large_text(
 }
 
 fn recursion_group(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
 ) -> Vec<&fsl_semantics::check::SemanticNode> {
     graph
         .semantic_graph()
@@ -601,7 +596,7 @@ fn minimum_mixed_cycle_work(calls: usize) -> u64 {
 fn mixed_protocol_cycle_work_is_linear_and_uses_the_exact_budget() {
     let measured = [32, 64, 128].map(minimum_mixed_cycle_work);
     println!("minimum mixed-cycle S3 work for 32/64/128 controls: {measured:?}");
-    assert_eq!(measured, [417, 737, 1_377]);
+    assert_eq!(measured, [419, 739, 1_379]);
     let first_increment = measured[1] - measured[0];
     let second_increment = measured[2] - measured[1];
     assert!(first_increment > 0 && second_increment > 0);
@@ -613,7 +608,7 @@ fn mixed_protocol_cycle_work_is_linear_and_uses_the_exact_budget() {
 
     let (function_first, _) = checked(&mixed_cycle_text(128, false));
     let (protocol_first, _) = checked(&mixed_cycle_text(128, true));
-    let identity = |graph: &fsl_semantics::check::CheckedGraph| {
+    let identity = |graph: &fsl_semantics::CheckedGraph| {
         recursion_group(graph)
             .iter()
             .map(|node| node.recursion().unwrap().anchor().clone())
@@ -660,10 +655,11 @@ fn mixed_protocol_cycle_work_is_linear_and_uses_the_exact_budget() {
 fn emitted_100000_member_cycle() -> (Emission, String) {
     const CHECKS: usize = 100_000;
     // The measured mixed-cycle charge is exactly 10 units per control plus
-    // 97 fixed units (94 plus 3 for the unused `Rock` object, which FR-094
-    // "Model declaration nodes" roots) at 32, 64 and 128 controls; use that measured linear
-    // charge at full scale rather than an unlimited ceiling.
-    const S3_WORK: u64 = 10 * CHECKS as u64 + 97;
+    // 99 fixed units (94, plus 3 for the unused `Rock` object, which FR-094
+    // "Model declaration nodes" roots, plus 2 for the reference-argument
+    // upcast nodes FR-093-AC-79 lowers, #4448) at 32, 64 and 128 controls; use
+    // that measured linear charge at full scale rather than an unlimited ceiling.
+    const S3_WORK: u64 = 10 * CHECKS as u64 + 99;
     let text = mixed_cycle_text(CHECKS, false);
     let limits = CheckingLimits::new(500_000)
         .with_input_bytes(8_000_000)

@@ -599,7 +599,7 @@ fn items_compile_refusal_has_no_items_document() {
 }
 
 #[test]
-#[trace("TC-1713", "FR-651-AC-6")]
+#[trace("TC-1713", "FR-651-AC-6", "FR-267-AC-41")]
 fn unheld_population_selector_gives_one_refused_item() {
     let directory = tempfile::tempdir().unwrap();
     write_cases(directory.path());
@@ -619,6 +619,9 @@ fn unheld_population_selector_gives_one_refused_item() {
     assert!(document["items"][0]["result"]
         .to_string()
         .contains("nowhere"));
+    // FR-267: the population-not-held item names no package and no claim.
+    assert!(document["items"][0]["result"].get("package_id").is_none());
+    assert!(document["items"][0]["result"].get("claim").is_none());
     assert!(document["items"][0].get("object").is_none());
     assert_eq!(
         document["items"][1]["result"]["disposition"]["category"],

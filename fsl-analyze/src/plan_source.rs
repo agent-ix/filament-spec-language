@@ -30,9 +30,10 @@ use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    CheckedBody, CheckedNode, CheckedPlan, CheckedSynthesis, PlanOperation, TemporalClauseNode,
+    CheckedNode, CheckedPlan, CheckedSynthesis, PlanOperation, TemporalClauseNode,
 };
 use fsl_semantics::model::state::StateObject;
+use fsl_semantics::CheckedBody;
 use ix_trace_rs::implements;
 
 use crate::plan_search::{
@@ -159,7 +160,8 @@ impl<'a> SourcePlan<'a> {
     /// Model compatibility is admitted separately against the plan grammar.
     #[ix_trace_rs::string_edge]
     pub fn supports_positive_policy(node: &TemporalClauseNode) -> bool {
-        node.clause().clock() == "model-steps" && StepPolicy::new(node.clause()).is_some()
+        node.clause().clock() == "model-steps"
+            && StepPolicy::new(&node.clause().evaluator_view()).is_some()
     }
 
     /// The rules of `synthesis` over `system`, evaluating under `limits`.
@@ -728,7 +730,7 @@ impl<'a> SourcePlan<'a> {
             let policy = self
                 .policies
                 .get(self.policy_cache.len())
-                .and_then(|node| StepPolicy::new(node.clause()))
+                .and_then(|node| StepPolicy::new(&node.clause().evaluator_view()))
                 .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
             let mut cache = std::mem::take(&mut self.policy_cache);
             self.policy_capacity(&mut cache, 1)?;
@@ -906,7 +908,10 @@ impl<'a> SourcePlan<'a> {
             .iter()
             .map(|read| {
                 self.system
-                    .state_key(read, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        read,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map(|(key, _)| key)
             })
             .collect::<Result<Vec<_>, _>>();

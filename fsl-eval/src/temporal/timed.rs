@@ -33,12 +33,12 @@
 //! Work: one unit for each atom read at a position, one for each (node,
 //! position) value and one for each window position a scan reads.
 
-use filament_exact::{Charge, ChargePoint, Incomplete, Integer, Meter, NonZeroInteger, Rational};
-use fsl_foundation::bound::TimedInterval;
-use fsl_semantics::check::{
+use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause, FormulaNode,
     TemporalProfile, UnaryTemporal,
 };
+use filament_exact::{Charge, ChargePoint, Incomplete, Integer, Meter, NonZeroInteger, Rational};
+use filament_semantic_value::bound::TimedInterval;
 
 use super::letters::{AtomReading, LetterStop, TemporalLetters, UndefinedCause};
 use super::outcome::{
@@ -449,8 +449,8 @@ impl Evaluator<'_> {
         self.charge()?;
         Ok(match node {
             FormulaNode::Constant(value) => Tri::of(*value),
-            FormulaNode::Holds { .. } => return Err(broken("atom-read-from-letters")),
-            FormulaNode::Aggregate { .. } => {
+            FormulaNode::Holds => return Err(broken("atom-read-from-letters")),
+            FormulaNode::Aggregate => {
                 return Err(broken("aggregate-atom-under-timed-profile"));
             }
             FormulaNode::Not(operand) => self.value(operand.index(), i)?.negate(),
@@ -518,7 +518,7 @@ fn read_atoms<L: TemporalLetters>(
         .nodes()
         .iter()
         .enumerate()
-        .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
+        .filter(|(_, node)| matches!(node, FormulaNode::Holds))
         .map(|(index, _)| index)
         .collect();
     let mut insufficient = None;
@@ -688,7 +688,7 @@ fn evaluate<L: TemporalLetters>(
     let (undefined, insufficient) =
         read_atoms(formula, evaluator, letters, represented, loop_start)?;
     for (index, node) in formula.nodes().iter().enumerate().rev() {
-        if matches!(node, FormulaNode::Holds { .. }) {
+        if matches!(node, FormulaNode::Holds) {
             continue;
         }
         for position in 0..evaluator.stamps.len() {

@@ -56,7 +56,7 @@ use fsl_forms::{
     Accumulation, BinaryOperator, BinderQuery, ClauseKind, ExprNode, Expression, FieldInitializer,
     FunctionDeclaration,
 };
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::diagnostic::{LimitExceeded, Locus, StageFailure, Staged};
 use fsl_foundation::Setting;
@@ -1013,17 +1013,17 @@ impl<'a> TargetTypes<'a> {
 ///
 /// **An application inside a clause expression is not (PR #303 review,
 /// finding N4; type name corrected, round 3 finding F5).**
-/// `CheckedGraph::check_clause_expression` (`check/mod.rs`) -- the entry
+/// `FslCheckedGraph::check_clause_expression` (`check/mod.rs`) -- the entry
 /// every precondition, postcondition and operation body clause checks
 /// through -- builds its own `Typer` directly, with its own declaration-local
 /// `nodes` counter and one enclosing shared `CheckContext`; it is a
-/// standalone public entry point on `CheckedGraph`, not something
+/// standalone public entry point on `FslCheckedGraph`, not something
 /// `ValueFunctionFamily::check` (or anything else reached from it) calls. An
 /// `Expression::Call` inside such a clause still reaches this same
 /// application check, through that `Typer`'s own dispatch -- the
 /// algorithm is identical either way -- but that call is not, today, reached
 /// "through the contract" the way a declaration body's own application is;
-/// only the `CheckedGraph` caller that invoked `check_clause_expression`
+/// only the `FslCheckedGraph` caller that invoked `check_clause_expression`
 /// knows it happened at all.
 ///
 /// The shared context reaches nested model checks through the typer.
@@ -2408,7 +2408,7 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::fixtures::{empty_scope, root_location};
     use super::*;
@@ -2477,7 +2477,7 @@ mod tests {
 /// production build.
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures {
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     pub fn fill_key(fill: u8) -> filament_exact::NodeKey {
         filament_exact::NodeKey::new(
             "fixture".to_owned(),
@@ -2720,7 +2720,7 @@ pub mod fixtures {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 pub(crate) mod checking_tests {
     //! Behavioral coverage of what `Value`'s relocated family check
     //! code (`Application`, `check_declaration_body`) accepts and
@@ -3562,7 +3562,18 @@ pub(crate) mod checking_tests {
         let test_only = "#[cfg(test)] mod t { static OK: u8 = 0; }";
         assert!(global_state_findings(test_only).is_empty());
         assert!(declares_test_only_tests("#[cfg(test)] mod tests;"));
-        for production in ["mod tests;", "#[cfg(test)] mod other;"] {
+        assert!(declares_test_only_tests(
+            "#[cfg(all(test, not(feature = \"test-heavy\")))] mod tests;"
+        ));
+        assert!(declares_test_only_tests(
+            "#[cfg(all(test, feature = \"test-heavy\"))] mod tests;"
+        ));
+        for production in [
+            "mod tests;",
+            "#[cfg(test)] mod other;",
+            "#[cfg(not(test))] mod tests;",
+            "#[cfg(feature = \"test-heavy\")] mod tests;",
+        ] {
             assert!(!declares_test_only_tests(production), "{production}");
         }
     }
@@ -3606,10 +3617,22 @@ pub(crate) mod checking_tests {
 
     fn is_cfg_test(attributes: &[syn::Attribute]) -> bool {
         attributes.iter().any(|attribute| {
-            attribute.path().is_ident("cfg")
-                && attribute
-                    .parse_args::<syn::Ident>()
-                    .is_ok_and(|ident| ident == "test")
+            if !attribute.path().is_ident("cfg") {
+                return false;
+            }
+            match attribute.parse_args::<syn::Meta>() {
+                Ok(syn::Meta::Path(path)) => path.is_ident("test"),
+                Ok(syn::Meta::List(list)) if list.path.is_ident("all") => list
+                    .parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                    )
+                    .is_ok_and(|metas| {
+                        metas.iter().any(
+                            |meta| matches!(meta, syn::Meta::Path(path) if path.is_ident("test")),
+                        )
+                    }),
+                Ok(_) | Err(_) => false,
+            }
         })
     }
 
@@ -4075,7 +4098,7 @@ pub(crate) mod checking_tests {
                 ..crate::check::PackageDeclarations::new(
                     super::fixtures::fixture_source(),
                     "fixture",
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
             }
             .check(
@@ -4199,7 +4222,7 @@ pub(crate) mod checking_tests {
             ..crate::check::PackageDeclarations::new(
                 super::fixtures::fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
         .check(
@@ -4237,7 +4260,7 @@ pub(crate) mod checking_tests {
 /// FR-096: a family `check`'s limits name the locus where the charge
 /// failed, over declarations S1, S2 and the FR-091 assembler read from real
 /// source text.
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod locus_tests {
     use super::fixtures::{
         declaration, declaration_signature, declarations_for, empty_scope, fill_key, limits,

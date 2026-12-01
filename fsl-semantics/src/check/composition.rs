@@ -3,7 +3,7 @@
 //! composition declaration, a `Relation` family declaration beside the
 //! implementation guarantee (ADR-012 §3, ADR-017 AR-1).
 //!
-//! [`CheckedGraph::check_declared_compositions`] applies FSpec FR-491 "Static
+//! [`FslCheckedGraph::check_declared_compositions`] applies FSpec FR-491 "Static
 //! checks" 2 to 5 in order and produces one [`CheckedComposition`] per
 //! declaration, or the first refusal of each declaration that is refused. The
 //! composition's constructor is private to this module, so the checker and the
@@ -51,7 +51,7 @@ use super::node_key::{
     ClauseEntry, ComponentEntry, CompositionRule, CompositionTerm, EnvironmentEntry, NodeRef,
     PremiseEntry, SourceOwner, SuppliesEntry, SupplyEntry,
 };
-use super::CheckedGraph;
+use super::FslCheckedGraph;
 
 /// What a refused name was written for.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -900,7 +900,7 @@ struct ComponentFacts {
 /// A component with the graph it is read from.
 struct Component<'g> {
     name: String,
-    graph: &'g CheckedGraph,
+    graph: &'g FslCheckedGraph,
     alias: String,
     facts: ComponentFacts,
     source: Span,
@@ -909,8 +909,8 @@ struct Component<'g> {
 /// The facts of the model `alias` of the package `graph` (identity
 /// `library`): its subject identity, its subject node and every operation of
 /// the object types it exports.
-fn component_facts(graph: &CheckedGraph, library: &str, alias: &str) -> Option<ComponentFacts> {
-    let names = graph.model_names.get(alias)?;
+fn component_facts(graph: &FslCheckedGraph, library: &str, alias: &str) -> Option<ComponentFacts> {
+    let names = graph.model_names.read(alias, None)?;
     let mut subject_node: Option<NodeKey> = None;
     let mut operations = BTreeSet::new();
     for key in names.exports() {
@@ -1443,7 +1443,7 @@ fn composition_components_core(
     Ok(components)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod bounded_components_tests {
     use super::*;
 
@@ -1583,7 +1583,7 @@ mod bounded_components_tests {
     }
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// FSpec FR-491: the unit's checked `compose` declarations, in
     /// declaration order.
     pub fn compositions(&self) -> &[CheckedComposition] {
@@ -1932,7 +1932,7 @@ fn resolve_operation(
         let graph = component.graph;
         let Some(declaring) = graph
             .model_names
-            .get(component.alias.as_str())
+            .read(component.alias.as_str(), None)
             .zip(parts.get(1))
             .and_then(|(model, ty)| model.export(ty))
         else {
@@ -2053,7 +2053,7 @@ pub struct ReadComposition {
     pub spans: CompositionSpans,
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// FSpec FR-491 "Checked-package node", the reader's steps after the
     /// shape, identity, term and canonical-order checks: each target is a node
     /// of the component package it names, in `dependency`'s resolution of the
@@ -2065,7 +2065,7 @@ impl CheckedGraph {
     /// The first defect, in the reader's order.
     pub fn read_composition<'g>(
         &self,
-        dependency: &dyn Fn(&str) -> Option<&'g CheckedGraph>,
+        dependency: &dyn Fn(&str) -> Option<&'g FslCheckedGraph>,
         read: &ReadComposition,
     ) -> Result<CheckedComposition, CompositionRefusal> {
         let internal = |invariant| {
@@ -2086,7 +2086,8 @@ impl CheckedGraph {
                 .ok_or_else(|| missing(CompositionName::Import, &entry.package, entry.span))?;
             let (alias, facts) = graph
                 .model_names
-                .keys()
+                .aliases()
+                .map(|(alias, _)| alias)
                 .find_map(|alias| {
                     component_facts(graph, &entry.package, alias)
                         .filter(|facts| facts.subject_node == entry.subject)

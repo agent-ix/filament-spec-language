@@ -4,13 +4,26 @@
 //! operations of one instant bounded by the choice that takes them.
 
 use filament_exact::Value;
+#[cfg(feature = "test-support")]
+use filament_exact::{Cancel, LimitKind};
+#[cfg(feature = "test-support")]
+use fsl_analyze::analyze::{
+    analyze_items, exact_probabilistic_item, exact_work_checkpoints, reset_exact_work_checkpoints,
+    Engines, ExactWorkCheckpoint, ExactWorkPhase,
+};
+#[cfg(feature = "test-support")]
+use fsl_foundation::RequestIndex;
+#[cfg(feature = "test-support")]
+use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 use fsl_replay::{
     ProbabilisticCounterexample, ProbabilityProductKey, ProbabilityWitnessStep, ProductAction,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use super::{is_refuted, ratio, settle, settle_witness_tampered, PROFILES};
+#[cfg(feature = "test-support")]
+use super::request;
+use super::{is_refuted, ratio, settle, settle_witness_tampered, unsupported_cause, PROFILES};
 use crate::timed_world::{self, World};
 
 /// `first` takes `phase` to 1 and resets `x`; `third` then takes it to 2 and
@@ -104,6 +117,62 @@ fn five_tied() -> World {
         &body,
         &json!({"fourth": {"boolean": false}, "fifth": {"boolean": false}}),
     )
+}
+
+/// `send` reaches phase 1 at 2 ms; `retry` and `reply` then tie at that
+/// timestamp. Both orders reach the same final model state, while retry then
+/// reply takes one more discrete step. The non-origin claim takes the
+/// independent bounded-event replay path rather than the time-window route.
+fn steps_tied() -> World {
+    let body = format!(
+        "{}\
+         pre Send using v on M::Call::send {{ self.phase = 0 and self.x >= 2 ms }}\n\
+         post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+         delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+         pre Retry using v on M::Call::retry {{ self.phase = 1 and not self.retried }}\n\
+         post Retried using v on M::Call::retry {{ self.phase = 1 and self.retried = true }}\n\
+         delay M::Call::retry ~ discrete {{ 0 ms: 1 }};\n\
+         pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+         post Replied using v on M::Call::reply {{ self.phase = 2 and self.retried = true }}\n\
+         delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
+         workload All on M {{ weight Call::send = 1; weight Call::retry = 1; weight Call::reply = 1; }}\n\
+         probabilistic SchedulerMin using ev on M over (c: M::Call) under every scheduler \
+           on each (q: M::Call) when (q.phase = 0) {{ probability >= 0.5 [ steps from \
+           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2 ] }}\n\
+         probabilistic SchedulerMax using ev on M over (c: M::Call) under every scheduler \
+           on each (q: M::Call) when (q.phase = 0) {{ probability <= 0.5 [ steps from \
+           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2 ] }}\n\
+         probabilistic WorkloadMin using ev on M over (c: M::Call) under All \
+           on each (q: M::Call) when (q.phase = 0) {{ probability >= 0.75 [ steps from \
+           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2 ] }}\n\
+         probabilistic WorkloadMax using ev on M over (c: M::Call) under All \
+           on each (q: M::Call) when (q.phase = 0) {{ probability <= 0.25 [ steps from \
+           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2 ] }}\n\
+         probabilistic ZeroSteps using ev on M over (c: M::Call) under every scheduler \
+           on each (q: M::Call) when (q.phase = 0) {{ probability <= 0.5 [ steps from \
+           holds(c.phase = 0) until holds(c.phase = 0) within 5 ms <= 0 ] }}\n",
+        timed_world::DENSE,
+    );
+    timed_world::world(
+        &timed_world::document(
+            &["x"],
+            &[
+                ("send", &["phase"]),
+                ("retry", &["retried"]),
+                ("reply", &["phase", "retried"]),
+            ],
+        ),
+        PROFILES,
+        &body,
+    )
+}
+
+fn assert_ac8_unsupported_without_certificate(world: &World, claim: &str) {
+    let record = settle(world, claim);
+    assert_eq!(unsupported_cause(&record), "not-yet-implemented");
+    assert!(record.terminal().is_none(), "{record:#?}");
+    assert!(record.exact_probabilistic.is_none(), "{record:#?}");
+    assert!(record.probabilistic_counterexample.is_none(), "{record:#?}");
 }
 
 fn witness(world: &World, claim: &str) -> ProbabilisticCounterexample {
@@ -300,8 +369,9 @@ fn an_idle_tail_replays_and_its_delays_are_checked() {
         steps(idle).any(|step| matches!(step.choice, ProductAction::IdleObserve)),
         "{idle:#?}"
     );
+    type Pick = fn(&ProductAction) -> bool;
     type Break = fn(&mut ProbabilityWitnessStep);
-    let breaks: [(fn(&ProductAction) -> bool, Break); 3] = [
+    let breaks: [(Pick, Break); 3] = [
         (
             |choice| matches!(choice, ProductAction::EnterIdleDelay),
             |step| step.elapsed = ratio(0, 1),
@@ -327,6 +397,92 @@ fn an_idle_tail_replays_and_its_delays_are_checked() {
     }
 }
 
+/// The search for the five tied operations expands at least each of the 16 sets
+/// of them taken before the last, and each expansion is charged: its work shows
+/// in the production span, a budget inside the span stops it there, and a cancel
+/// at a poll inside it settles the item cancelled.
+#[cfg(feature = "test-support")]
+#[trace("TC-639", "FR-204-AC-38")]
+#[test]
+fn the_search_of_a_tie_is_charged_and_cancellable() {
+    use std::sync::{Arc, OnceLock};
+
+    let world = five_tied();
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    let run = |work_units: Option<u64>, cancel: &Cancel| {
+        reset_exact_work_checkpoints();
+        let mut request = request(&world, "Tie");
+        if let Some(work_units) = work_units {
+            request.subject.simulation.meter.work_units = work_units;
+        }
+        let item = exact_probabilistic_item(RequestIndex::new(0), request);
+        let record = analyze_items(
+            &engines,
+            vec![item],
+            cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
+        (record, exact_work_checkpoints())
+    };
+    let produced = |checkpoints: &[ExactWorkCheckpoint], completed: bool| {
+        checkpoints
+            .iter()
+            .find(|at| at.phase == ExactWorkPhase::WitnessProduction && at.completed == completed)
+            .map(|at| at.consumed)
+    };
+
+    let (record, checkpoints) = run(None, &Cancel::new());
+    assert!(is_refuted(&record), "{record:#?}");
+    let start = produced(&checkpoints, false).expect("production starts");
+    let end = produced(&checkpoints, true).expect("production ends");
+    assert!(end - start >= 16, "production consumed {}", end - start);
+
+    let (record, checkpoints) = run(Some(start + (end - start) / 2), &Cancel::new());
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: LimitKind::WorkUnits
+                },
+                ..
+            }))
+        ),
+        "{record:#?}"
+    );
+    assert!(produced(&checkpoints, false).is_some(), "{checkpoints:?}");
+    assert!(produced(&checkpoints, true).is_none(), "{checkpoints:?}");
+
+    // The tenth poll after production starts.
+    let cause = filament_exact::CancelCause::Requested;
+    let slot = Arc::new(OnceLock::<Cancel>::new());
+    let weak = Arc::downgrade(&slot);
+    let polls = std::sync::atomic::AtomicU32::new(0);
+    let cancel = Cancel::observing(move || {
+        let producing = exact_work_checkpoints()
+            .last()
+            .is_some_and(|at| at.phase == ExactWorkPhase::WitnessProduction && !at.completed);
+        if producing && polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 9 {
+            weak.upgrade()
+                .expect("the run owns the slot")
+                .get()
+                .expect("the slot is initialized")
+                .cancel(cause);
+        }
+    });
+    slot.set(cancel.clone()).expect("initialized once");
+    let (record, checkpoints) = run(None, &cancel);
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(IncompleteCause::Cancelled { source })) if *source == cause
+        ),
+        "{record:#?}"
+    );
+    assert!(produced(&checkpoints, true).is_none(), "{checkpoints:?}");
+}
+
 /// Whether `step` is a delay whose post-key holds the claim clock at 3 ms with
 /// the one model clock saturated.
 fn to_three_with_a_saturated_clock(step: &ProbabilityWitnessStep) -> bool {
@@ -347,4 +503,22 @@ fn a_claim_clock_wrong_on_its_own_is_refused() {
         to_three_with_a_saturated_clock,
         |step| step.elapsed = step.elapsed.add(&ratio(1, 1)),
     );
+}
+
+#[trace("TC-3211", "FR-875-AC-8")]
+#[test]
+fn timed_on_each_steps_boundary_scenarios_are_unsupported_without_certificate() {
+    let world = steps_tied();
+    for claim in ["SchedulerMin", "SchedulerMax", "ZeroSteps"] {
+        assert_ac8_unsupported_without_certificate(&world, claim);
+    }
+}
+
+#[trace("TC-3211", "FR-875-AC-8")]
+#[test]
+fn timed_on_each_forged_path_scenario_has_no_certificate_to_replay() {
+    let world = steps_tied();
+    for claim in ["WorkloadMin", "WorkloadMax"] {
+        assert_ac8_unsupported_without_certificate(&world, claim);
+    }
 }

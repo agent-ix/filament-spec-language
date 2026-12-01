@@ -11,10 +11,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_foundation::bound::TemporalUpper;
-use fsl_semantics::check::{
+use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, UnaryTemporal,
 };
+use filament_semantic_value::bound::TemporalUpper;
 
 use crate::automaton::error::AutomatonError;
 use crate::automaton::key_state::{Occurrence, PastOperator, Polarity};
@@ -604,7 +604,7 @@ pub(super) fn lower(formula: &CheckedFormula, normal: bool) -> Result<Lowered, A
     let mut atoms = Vec::new();
     let mut letters = vec![None; formula.nodes().len()];
     for (index, node) in formula.nodes().iter().enumerate() {
-        if matches!(node, FormulaNode::Holds { .. }) {
+        if matches!(node, FormulaNode::Holds) {
             let id = formula
                 .node_id(index)
                 .ok_or_else(|| invariant("atom-has-node-id"))?;
@@ -627,7 +627,7 @@ pub(super) fn lower(formula: &CheckedFormula, normal: bool) -> Result<Lowered, A
         };
         let pair = match node {
             FormulaNode::Constant(value) => (ir.constant(*value), ir.constant(!*value)),
-            FormulaNode::Holds { .. } => {
+            FormulaNode::Holds => {
                 let atom = letters
                     .get(index)
                     .copied()
@@ -636,7 +636,7 @@ pub(super) fn lower(formula: &CheckedFormula, normal: bool) -> Result<Lowered, A
                 let positive = ir.atom(atom);
                 (positive, ir.not(positive)?)
             }
-            FormulaNode::Aggregate { .. } => {
+            FormulaNode::Aggregate => {
                 return Err(invariant("aggregate-atom-under-automaton-profile"));
             }
             FormulaNode::Not(operand) => {

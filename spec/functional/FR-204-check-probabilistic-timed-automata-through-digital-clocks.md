@@ -29,6 +29,10 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-920
     type: references
+  - target: ix://agent-ix/filament-spec-language/FR-199
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-921
+    type: references
 ---
 # FR-204: Check probabilistic timed automata through digital clocks
 
@@ -164,16 +168,28 @@ unsupported cause `DelayDistribution{operation}`.
   probability 1, and an event over such a product is refuted by its
   `time-window-measure` document, whose initial value is past the bound
   (FSpec FR-413 "Subsystem certificate"), its path set having no finite
-  price. These forms are decided under a workload with every delay given, on
-  the digital product (AC-27, AC-28, AC-36). **Pending QSL-3683:** the same
-  forms under every scheduler (the window rows of AC-30 to AC-34, whose
-  race and tie rules "The every-scheduler race" and "Ties under every
-  scheduler" state), under a workload with a free delay, on the region route,
-  and a complete weighted window of total weight 0 (undefined, FSpec
-  FR-407-AC-28), settle `unsupported` with the diagnostic
+  price. These forms are decided on the digital product under a workload with
+  every delay given (AC-27, AC-28, AC-36) and under every scheduler on that
+  product, which "Route" gives a claim with no fairness set over a subject whose
+  delays are all given or all free (AC-30 to AC-34, AC-39), whose race and tie
+  rules "The every-scheduler race" and "Ties under every scheduler" state. Under every scheduler the
+  value is the minimum for `>=` and the maximum for `<=`, each zero-delay end
+  component valued at its best exit ("Zero-delay cycles"), and a refutation
+  carries the witness scheduler's choice at each state it reaches: an event
+  over a product with no cycle by a path set, a mean and an event over a
+  product with a cycle by its `time-window-measure` document, which FR-921's
+  checker values on the chain that witness induces. **Pending QSL-3683:** the
+  same forms under a workload with a free delay on digital clocks, on the
+  region route where it is built (the route of a strict clock constraint), and
+  a complete weighted window of total weight 0 (undefined,
+  FSpec FR-407-AC-28), settle `unsupported` with the diagnostic
   `unsupported_construct`/`not-yet-implemented` and no cause (FR-203-AC-22),
   as FSpec FR-421 "Time-window measures" states (AC-37). That stop is a known gap against Admission's first bullet, not a result it
-  admits, and it replaces no criterion.
+  admits, and it replaces no criterion. A window claim whose region process is
+  not built (one with a fairness set, one over a subject mixing given and free
+  delays, or one over a free subject with a reachable time-lock and no strict
+  clock constraint) does not reach that stop: it settles `incomplete`, route
+  unavailable, as "Route" states (AC-37).
 - **Positions.** Every form, deadline events included, SHALL read its
   predicates at positions only: the initial state, each discrete post-step
   and each TS-5 idle observation stutter (FR-196). A delay move is not a
@@ -261,9 +277,15 @@ unsupported cause `DelayDistribution{operation}`.
   instant. When the winning identity disables every other tied identity, that
   sequence has one element.
 - Under a workload, a state whose racing identities all have free delays
-  SHALL offer `UnitDelay` and a single `WorkloadResolve{identity, delay: 0}`
-  whose `identity` is the first enabled identity and whose probability mass
-  splits over every enabled identity in proportion to the workload's weights.
+  SHALL offer the row-factored `FreeDelays` action (FR-196) with one empty
+  given-delay row of probability 1. As in a mixed race, after the given-delay
+  draw the scheduler chooses one delay in its window for every free identity.
+  The least chosen delay wins. The workload weights SHALL order only identities
+  tied at that minimum, without replacement under ADR-024 PM-2; they SHALL
+  NOT assign probability to identities with different chosen delays. A workload
+  with free delays is an MDP: `>=` bounds use the scheduler minimum and `<=`
+  bounds use the scheduler maximum. These semantics apply on the digital and
+  region routes.
 - Under a workload, a state in which given-delay identities `G` and free-delay
   identities `F` race together SHALL NOT be refused. The given vectors `g` are
   the product of each given identity's `discrete` support conditioned on its
@@ -282,15 +304,12 @@ unsupported cause `DelayDistribution{operation}`.
   row's ordered race outcome. Each outcome is one product edge labeled by its
   complete ordered firing sequence and ends at the product key after all
   still-enabled tied identities have fired.
-- `WorkloadResolve{identity, delay}` names one free identity and is made
-  before the draw. In a mixed state with one free identity it is exactly the
-  `FreeDelays` action whose rows all assign that delay to that identity; with
-  two or more free identities it names no SD-3 choice, because the race needs
-  a delay for every free identity at once. A row is not a sequence of
-  `WorkloadResolve` choices: the race is one step that delays once. The mixed
-  state SHALL therefore offer `FreeDelays` only; `WorkloadResolve` remains the
-  choice of a state whose racing identities all have free delays, where no
-  given draw exists and before and after the draw coincide.
+- For a workload race with any free-delay identity, scheduler choices are
+  represented by one `FreeDelays` action assigning delays to all free
+  identities for each given-delay vector. A mixed race has one row per
+  given-delay vector; an all-free race has one row for the empty vector.
+  `WorkloadResolve{identity, delay}` SHALL NOT represent a workload race
+  that includes free delays.
 - For every objective EN-5 decides (finite-horizon backward induction, `Reach`,
   expected rewards), the one-step operator at a FreeDelays state is linear in
   the successor distribution, so for a successor value vector `V` and
@@ -319,7 +338,7 @@ unsupported cause `DelayDistribution{operation}`.
   at delay 2, both attain the maximum's upper iterate, and the witness takes
   delay 2, the exit, so replay reaches the target.
 - An every-scheduler run SHALL carry `Identity` where a workload run carries
-  `WorkloadResolve` or `FreeDelays`, because there the scheduler chooses the
+  `FreeDelays`, because there the scheduler chooses the
   identity itself.
 - **The every-scheduler race.** Over every scheduler, the identities with
   given delays that race at a running state SHALL draw their `discrete` delays
@@ -346,9 +365,9 @@ unsupported cause `DelayDistribution{operation}`.
 
 - A witness scheduler SHALL name FR-202's closed ProductAction choices
   for every digital evidence/continuation state: actual enabled identity or
-  residual PostState, WorkloadResolve, FreeDelays, UnitDelay, EnterIdleDelay, IdleDelay or IdleObserve
+  residual PostState, FreeDelays, UnitDelay, EnterIdleDelay, IdleDelay or IdleObserve
   according to the source mode. Under a workload it resolves only actual
-  free-delay/observation choices; fixed race weights/distributions remain
+  `FreeDelays` and observation choices; fixed race weights/distributions remain
   unchanged. A timed path names the same choice, exact elapsed amount and
   complete post-key; a race edge of a mixed given and free state names
   its `FreeDelays` action, and the witness scheduler's entry at that state is
@@ -423,6 +442,100 @@ unsupported cause `DelayDistribution{operation}`.
   the product does while a case is undecided, not a replacement for
   Admission's rule that the case is decided.
 
+## Delay-weighted long-run reset-position route
+
+Every admitted free-delay `long_run_fraction ... weighted by delay` remains
+a required region-route claim. EN-5 SHALL decide the staged class R defined
+here with [FR-196](FR-196-build-the-probabilistic-product.md)'s symbolic
+reset-position projection and the independently checked timed long-run
+document of
+[FR-920](FR-920-emit-a-timed-product-probability-certificate.md).
+This staged construction does not narrow the admitted language or scheduler
+domain. When EN-5 cannot establish R and has no construction for the required
+general region process, the item SHALL stop with
+`IncompleteCause::RouteUnavailableRegionMdp`, wire
+`{"kind":"route-unavailable","reason":"region-mdp"}`, not a guessed value,
+`Unsupported`, or a fabricated resource limit. The unrestricted exact route
+remains required, including clock predicates, surviving ages/carries, slow
+divergence, zero-time alternatives and authored fairness.
+
+### Class R and complete premise scan
+
+The producer SHALL establish all of the following independently of a selected
+policy; the checker establishes them again with its own code:
+
+- The original checked claim is read `on origin`. The producer SHALL leave an
+  `on each` claim on its required general region route, including an
+  always-true guard or a guard activated with probability below 1; while that
+  route is unavailable it SHALL stop with `RouteUnavailableRegionMdp`.
+  Neither source admission nor the admitted history domain is restricted by
+  this staged boundary. The checker SHALL bind activation from the original
+  checked claim independently before product construction or numerical
+  checking; an origin-shaped document cannot change an `on each` reading.
+- All initial live clocks are zero. Reachable complete nonclock states,
+  identities, finite nonrandom arguments, draws and feasible posts are finite
+  within the request limits; P reads only that nonclock state.
+- The complete live clock places have distinct representable identities in
+  FR-196's existing canonical clock-key contract. Multiple collection slots
+  that collide as the same declaring-type/field/receiver tuple are not given
+  invented field aliases or a private slot-path encoding. Such a subject
+  remains admitted and requires the general region route; this representation
+  premise does not remove collection clocks from the unrestricted requirement.
+- Every completed reachable authored operation makes every NEXT live clock
+  slot zero, including after collection carry/reorder, removal, new presence
+  and post-invariant checking. The scan includes every operation declaration
+  and actual identity/argument, including a query, empty-frame, no-op or an
+  identity enabled only after waiting. An operation is not omitted because
+  it leaves P or the nonclock state unchanged; pure expression evaluation is
+  not a fabricated scheduled operation.
+- From each nonterminal reset position, each actual operation's TOTAL legal
+  delay is a finite union of bounded rational intervals in [tau,U], with
+  exact uniform 0<tau<=U<infinity. Every clock condition affecting flow,
+  enabledness, conditioning or post feasibility belongs to the checked
+  atomic age-versus-rational-constant fragment. The plain LCD makes each
+  interval endpoint an integer; no private scale or finer grid is used.
+- The whole flow to each delay obeys every invariant and urgency condition.
+  On each interval the complete positive conditional draw support and exact
+  probabilities AND every feasible complete post alternative are constant.
+  A singleton boundary with a different law is separate from its neighboring
+  open interval. A positive draw with no post retains the existing NotMarkov
+  intake result; it is not dropped or renormalized.
+- There is no authored fairness set or nonterminal quiescent root with an
+  optional idle tail. Terminal locks and operation-free flow-to-lock choices
+  are independently retained at payoff 0. A terminal quiescent root is folded
+  only after P is proved constant at all tail observations. An unproved or
+  strict unreachable lock boundary is not fabricated as a terminal state.
+
+The producer SHALL partition the synchronized age axis at every relevant
+checked boundary, refine until the full law above is constant, and merge
+adjacent cells only when the whole law and flow proof agree. It SHALL scan
+all reachable roots and all authored operations, retaining either feasible
+intervals or the independently established absence of a feasible action.
+A zero-duration no-op fails R's positive-delay premise; a nonresetting query
+fails the next-live-clock premise; a positive-time full-reset no-op remains
+an actual operation. Failure to establish a premise does not invalidate the
+checked model.
+
+### Preserved histories and values
+
+From a reset position until the next operation, a delay introduces no position
+or fresh model draw. Conditional on the past, a source history scheduler's
+private wait choices can therefore be marginalized into a distribution over
+its next identity and TOTAL delay, followed by the original current draw and
+its conditional post choice given that delay/draw. All original post choices
+remain available. Conversely that macro scheduler performs the legal total
+wait, current draw and current post choice without future information.
+The whole-flow and constant-law premises preserve every finite observable
+prefix probability. Numerator and denominator at actual operation prefixes
+are unchanged: elapsed delay times the last actual-position truth and elapsed
+delay, respectively. Thus both pathwise directional limits and their
+expectations are preserved, without assuming convergence or stationary
+source histories. Infinite bounded-time delay subdivision is not a new
+admitted behavior. Every live admitted R continuation completes another
+operation or reaches a classified terminal payoff; idle observations are not
+subject to tau. The exact bound/sharpness proof is in
+[ADR-038](../decisions/ADR-038-one-timed-run-layer-and-route-admission.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -431,7 +544,7 @@ unsupported cause `DelayDistribution{operation}`.
 | FR-204-AC-2 | §15.5 `MeanTime` settles `proved`, `ExactValue{20/9 ms}` (maximum; the minimum is `10/9 ms`). The no-operation x>=1/cap2 oracle of FR-196 has elapsed infimum1 and supremum+infinity despite eventual observation almost surely; at threshold3 its geometric IdleDelay3/4/IdleObserve1/4 policy has exact value5 and a checked infinite observation continuation. A finite maximum3 or delay-only witness fails. With the guard `self.x > 1 ms` the items are decided over the region MDP, never `unsupported`: the maximum is `20/9 ms`, attained by taking every delay at 2 ms, and the minimum is the infimum `10/9 ms`, approached by delays just above 1 ms and not attained (FR-204-AC-13). | Test (TC-639) |
 | FR-204-AC-3 | `Retx` with `delay Msg::send ~ discrete { 1 ms: 1, 2 ms: 1 };`, under a workload `One` with weight 1 on `send`, is a DTMC over digital timed states; `probability >= 0.99 [eventually[0 ms, 4 ms] holds(m.delivered)]` settles `proved`, `ExactValue{159129/160000}`: after every reset `send` waits 1 or 2 ms with probability 1/2 each, both inside its window `[1, 2]`, loses with `1/10`, and attempts at time stamps up to 4 ms inclusive count. The same claim `under every scheduler` is decided with the distribution applied (FR-204-AC-15); with `delay Msg::send ~ exponential(1 per ms);` under `One` and exact evidence requested it settles `unsupported`, `DelayDistribution`, naming `send`. | Test (TC-639) |
 | FR-204-AC-4 | A variant of `Retx` whose `send` has no `x >= 1 ms` guard and no reset has a zero-delay cycle at its initial state; it is decided with that cycle's end component made transient: once `x` reaches 2 ms time cannot pass before delivery, every time-divergent scheduler delivers with probability 1, so `Deadline`'s minimum and maximum are both `1` and it settles `proved`, never `unsupported` (FR-204-AC-16). `probability >= 0.99 [always[0 ms, 4 ms] holds(not m.delivered)]` over `Retx` is decided as the complement of `eventually[0 ms, 4 ms] holds(m.delivered)`: its minimum is `1 - 9999/10000 = 1/10000` and its maximum `1 - 99/100 = 1/100`, so it settles `refuted`, its minimum being below 0.99 (FR-204-AC-14). | Test (TC-639) |
-| FR-204-AC-5 | §15.5 `Retx`, whose `send` has no `delay` declaration, under the workload `One` (weight 1 on `send`): the workload resolves the scheduled identity and `send`'s delay stays the scheduler's choice in `[1, 2]` ms after each reset, with no distribution assumed for it. `probability >= 0.99 [eventually[0 ms, 4 ms] holds(m.delivered)]` under `One` settles `proved`, `ExactValue{99/100}`, its entry marked a minimum. `probability <= 0.999` over the same event under `One` settles `refuted` on the maximum `9999/10000`, its entry marked a maximum and its witness scheduler choosing `UnitDelay` at `x = 0` and `WorkloadResolve{send, 0}` at `x = 1`. At the same quiescent D=1 idle-delayed key, IdleObserve reads success at D with elapsed0 while IdleDelay crosses D with elapsed1; replay/certificates preserve the distinct actions, post-keys and predicate positions. | Test (TC-642) |
+| FR-204-AC-5 | §15.5 `Retx`, whose `send` has no `delay` declaration, under workload `One` (weight 1 on `send`): the scheduler chooses `send`'s delay in `[1, 2]` ms after each reset, with no distribution assumed. `probability >= 0.99 [eventually[0 ms, 4 ms] holds(m.delivered)]` settles `proved` at the minimum `ExactValue{99/100}` (the scheduler chooses 2 ms on each attempt). `probability <= 0.999` over the same event settles `refuted` on the maximum `ExactValue{9999/10000}` (the scheduler chooses 1 ms on each attempt); its witness scheduler chooses `UnitDelay` at `x = 0` and, at `x = 1`, a `FreeDelays` action with one empty given-delay row assigning `send` delay 0. At the same quiescent D=1 idle-delayed key, `IdleObserve` reads success at D with elapsed 0 while `IdleDelay` crosses D with elapsed 1; replay and certificates preserve the distinct actions, post-keys and predicate positions. | Test (TC-642) |
 | FR-204-AC-6 | The model `Race` (`time dense unit ms`) has `phase` (`Idle` or `Done`) and `b`; the operation `A` is guarded by `phase = Idle`, sets `Done` and declares `delay Race::A ~ discrete { 2 ms: 1 }`; the operation `B` has no `delay` declaration, is guarded by `phase = Idle and x >= 1 ms` under the time invariant `x <= 3 ms` while `Idle`, sets `Done` and `b`; the workload `Both` weights `A` and `B` 1. Under `Both`, `probability >= 0.5 [eventually[0 ms, 5 ms] holds(r.b)]` settles `refuted` on the minimum `ExactValue{0}`, its witness scheduler's `FreeDelays` entry holding the one row given `[2]` to `B` delay 3 (`A` wins at 2 ms, mass 1); `probability <= 0.5` settles `refuted` on the maximum `ExactValue{1}`, its witness entry holding the row given `[2]` to `B` delay 1 (`B` wins at 1 ms, mass 1). The row given `[2]` to `B` delay 2 is the tie at `m = 2`: `B` and `A` each win with probability `1/2`. The state offers the three `FreeDelays` actions and no `WorkloadResolve`. | Test (TC-642) |
 | FR-204-AC-7 | With `B`'s guard changed to `phase = Idle and x >= 2 ms`, the choices of `B` are the delays 2 and 3, so the maximum is `1/2` (the tie) and the minimum `0`: `probability <= 0.5 [eventually[0 ms, 5 ms] holds(r.b)]` under `Both` settles `proved`, `ExactValue{1/2}`, its entry marked a maximum, and `probability <= 0.4` settles `refuted` on that maximum with the `FreeDelays` row given `[2]` to `B` delay 2 as its witness choice. The same claim `under every scheduler` is decided with `A`'s distribution applied, not refused. | Test (TC-642) |
 | FR-204-AC-8 | In `Race` with `A` declaring `delay Race::A ~ discrete { 1 ms: 1, 3 ms: 1 }`, `B` guarded by `phase = Idle and x >= 1 ms` under the invariant `x <= 3 ms` while `Idle`, and `Both` as before: `probability <= 0.7 [eventually[0 ms, 5 ms] holds(r.b)]` settles `refuted` on the maximum `ExactValue{3/4}` (with the draw `1`, `B` at delay 1 ties for `1/2`; with the draw `3`, `B` at delay 1 or 2 wins), and `probability >= 0.3` settles `refuted` on the minimum `ExactValue{1/4}` (with the draw `1`, `B` at delay 2 or 3 loses; with the draw `3`, `B` at delay 3 ties for `1/2`). | Test (TC-642) |
@@ -457,14 +570,16 @@ unsupported cause `DelayDistribution{operation}`.
 | FR-204-AC-28 | Over AC-27's `Send` with an operation `retry` (pre and post `phase = 1`, weight 1): with `retry` given 0 ms at cost 0 and `reply` given 10 ms, `retry` always wins at 2 ms, a zero-delay end component with no exit and so a time-lock at window clock 2; `mean of (fraction holds(c.phase = 0) over [0 ms, 5 ms] weighted by cost) <= 0.25` settles `proved`, `ExactValue{0}` (the time-lock before the window completes), `over [0 ms, 1 ms]` settles `refuted`, `ExactValue{1}` (`send` lands past 1 ms and completes the window first), and `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]` settles `refuted`, `ExactValue{0}` (active at the time-lock, so censored). With `retry` and `reply` both given 0 ms, `retry` at cost 0 and `reply` at cost 3, the two tie at 2 ms and fire once, in one of two orders of probability `1/2` each, at that instant ("The digital MDP"): `reply` first disables `retry`, and `retry` first is followed by `reply`, still enabled, so each order is one edge to the position of `phase = 2` and the product has no cycle. `mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by cost) <= 0.25` settles `refuted`, `ExactValue{3/4}` (`3/(1 + 3)` in the first order; `(0 + 3)/(1 + 0 + 3)` in the second, the position `retry` leaves weighing 0), and `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]` settles `proved`, `ExactValue{1/2}` (2 steps in the first order, 3 in the second). With `retry` at cost 1 the second order weighs `4/(1 + 1 + 3) = 4/5`, and the first claim settles `refuted`, `ExactValue{31/40}` (`(3/4 + 4/5)/2`). With `send` declaring no cost, `over [0 ms, 1 ms]` weighs 0 in total, so the fraction has no value (FSpec FR-407-AC-28), and the item settles `unsupported` with the diagnostic `unsupported_construct`/`not-yet-implemented` and no cause, never `proved` and never a value (Pending QSL-3683). | Test (TC-709) |
 | FR-204-AC-29 | `probability >= 0.5 [eventually[0 ms, 5 ms] holds(c.phase = 2)]`, read `on origin` over `(c: M::Call)` under every scheduler on the race fixture R (TC-709's `Send`: `phase` 0 to 1 by `send`, given 2 ms; 1 to 2 by `reply`, given `discrete { 1 ms: 1, 3 ms: 1 }`; and `retry`, pre and post `phase = 1`, given `discrete { 2 ms: 1 }`), settles `proved`, `ExactValue{3/4}`, with a `timed-product/v1` document that FR-921 accepts, and its `>= 0.8` form settles `refuted`, `ExactValue{3/4}`, by a path set of mass `1/4` that replays. No draw ties, so each race state has the one race choice ("The every-scheduler race"): `reply` fires at 3 ms with probability `1/2`, otherwise `retry` wins alone at 4 ms and the race is drawn again, where `reply` fires at 5 ms with probability `1/2`; the path set is the one path of two lone `retry` wins. | Test (TC-639) |
 | FR-204-AC-30 | Over AC-29's `Send` with `reply` and `retry` both given `discrete { 0 ms: 1 }` and `retry` at cost `r`, which tie at 2 ms, under every scheduler (each item `on origin` over `(c: M::Call)`, its value the minimum for `>=` and the maximum for `<=`, "Ties under every scheduler"): with `r = 0`, `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]` settles `refuted`, `ExactValue{0}` (`retry` picked first: 3 steps) and its `<= 0.5` form settles `refuted`, `ExactValue{1}` (`reply` first: 2 steps); with `r = 1`, `mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by cost)` has minimum `3/4` (`reply` first: `3/(1 + 3)`) and maximum `4/5` (`retry` first: `(1 + 3)/(1 + 1 + 3)`), so `<= 0.78` settles `refuted`, `ExactValue{4/5}`, `>= 0.78` settles `refuted`, `ExactValue{3/4}`, and `>= 0.7` settles `proved`, `ExactValue{3/4}`. | Test (TC-639) |
-| FR-204-AC-31 | Over AC-29's `Send` with `reply` given `discrete { 0 ms: 1 }` and an operation `finish` (pre `phase >= 1`, post `phase = 2`, given `discrete { 0 ms: 1 }`, cost 1), which tie at 2 ms, under every scheduler, each item `on origin` over `(c: M::Call)`, the rewards of a tie being those of each picked step: `probability >= 0.5 [accumulate cost from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 4]` settles `proved`, `ExactValue{1}` (`reply` first completes at `1 + 3` before `finish` fires, `finish` first at `1 + 1`), and `mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by cost) <= 0.58` settles `refuted`, `ExactValue{3/5}` (`reply` first: `3/(1 + 3 + 1)`; `finish` first: `1/(1 + 1)`). | Test (TC-639) |
-| FR-204-AC-32 | Over AC-30's `Send` (`r = 0`) with `reply` given `discrete { 0 ms: 1, 1 ms: 1 }`, where with probability `1/2` `retry` wins alone at the instant it is drawn, the race being drawn again, and otherwise the two tie, `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 3]` read `on origin` over `(c: M::Call)` under every scheduler has maximum `3/4` and minimum `1/2` (`k` lone `retry` wins before the tie have probability `(1/2)^(k+1)`; `reply` picked first meets the bound for `k <= 1` and `retry` first for `k = 0`), settles `proved`, `ExactValue{1/2}`, and its `>= 0.6` form settles `refuted`, `ExactValue{1/2}`, by a path set of mass `1/2` under the witness that picks `retry` first. | Test (TC-639) |
+| FR-204-AC-31 | Over AC-29's `Send` with `reply` given `discrete { 0 ms: 1 }` and an operation `finish` (pre `phase >= 1 and not late`, sets `late` and `phase = 2`, given `discrete { 0 ms: 1 }`, cost 1, so it fires once), which tie at 2 ms, under every scheduler, each item `on origin` over `(c: M::Call)`, the rewards of a tie being those of each picked step: `probability >= 0.5 [accumulate cost from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 4]` settles `proved`, `ExactValue{1}` (`reply` first completes at `1 + 3` before `finish` fires, `finish` first at `1 + 1`), and `mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by cost) <= 0.58` settles `refuted`, `ExactValue{3/5}` (`reply` first: `3/(1 + 3 + 1)`; `finish` first: `1/(1 + 1)`). | Test (TC-639) |
+| FR-204-AC-32 | Over AC-30's `Send` (`r = 0`) with `reply` given `discrete { 0 ms: 1, 1 ms: 1 }`, where with probability `1/2` `retry` wins alone at the instant it is drawn, the race being drawn again, and otherwise the two tie, `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 3]` read `on origin` over `(c: M::Call)` under every scheduler has maximum `3/4` and minimum `1/2` (`k` lone `retry` wins before the tie have probability `(1/2)^(k+1)`; `reply` picked first meets the bound for `k <= 1` and `retry` first for `k = 0`), settles `proved`, `ExactValue{1/2}`, and its `>= 0.6` form settles `refuted`, `ExactValue{1/2}`, by its `time-window-measure` document under the witness that picks `retry` first, the product having a zero-delay cycle ("Time-window measures"). | Test (TC-639) |
 | FR-204-AC-33 | Over AC-29's `Send` with no `delay` line, no clock guard and no time invariant, so that no time-lock is reachable and the route is digital, under every scheduler, `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]` read `on origin` over `(c: M::Call)` settles `refuted`, `ExactValue{0}`, by the path that enters the idle tail at position 0, where the measure is censored, and its `<= 0.5` form settles `refuted`, `ExactValue{1}`, by `send` then `reply` at 0 ms; with a free `retry` (pre and post `phase = 1`) added, the same claim with `>= 2` in place of `<= 2` settles `proved`, `ExactValue{1}`, its zero-delay `retry` self-loop valued at its best exit ("Zero-delay cycles"). | Test (TC-639) |
-| FR-204-AC-34 | Over AC-33's free `Send` with `time invariant SendBy when { self.phase = 0 } { self.x <= 2 ms }`, so that `x` has cap 3 and every run takes `send`, under every scheduler, `mean of (fraction holds(c.phase = 1) over [0 ms, 1 ms] weighted by cost)` read `on origin` over `(c: M::Call)` has maximum `3/4` and minimum `0` (`send` landing at 2 ms, past the window, or the idle tail entered after `send`): `<= 0.8` settles `proved`, `ExactValue{3/4}`, and `>= 0.5` settles `refuted`, `ExactValue{0}`, and the state of `phase = 1`, `x = 3` and window clock 2 has the choices `reply` and EnterIdleDelay only. With a free `retry` (pre and post `phase = 1`, cost 0) added the values are the same: `<= 0.8` settles `proved` over the zero-delay `retry` self-loop valued at its best exit, and `>= 0.5` settles `refuted`, `ExactValue{0}`, by a witness whose entry at each member of that loop is its exit EnterIdleDelay. | Test (TC-639) |
+| FR-204-AC-34 | Over AC-33's free `Send` with `time invariant SendBy when { self.phase = 0 } { self.x <= 2 ms }`, so that `x` has cap 3 and every run takes `send`, under every scheduler, `mean of (fraction holds(c.phase = 1) over [0 ms, 1 ms] weighted by cost)` read `on origin` over `(c: M::Call)` has maximum `3/4` and minimum `0` (`send` landing at 2 ms, past the window, or the idle tail entered after `send`): `<= 0.8` settles `proved`, `ExactValue{3/4}`, and `>= 0.5` settles `refuted`, `ExactValue{0}`, and the state of `phase = 1`, `x = 3` and window clock 2 has the choices `reply` and EnterIdleDelay only. With a free `retry` (pre and post `phase = 1`, cost 0) added the values are the same: `<= 0.8` settles `proved` over the zero-delay `retry` self-loop valued at its best exit, `>= 0.5` settles `refuted`, `ExactValue{0}`, and `<= 0.5` settles `refuted`, `ExactValue{3/4}`, by a witness whose entry at each member of that loop it reaches is an exit, never `retry`, which ties the best exit's value there. | Test (TC-639) |
 | FR-204-AC-35 | Ties are picked one identity at a time under every scheduler ("Ties under every scheduler") on fixture T: TC-709's `Send` with `send` (0 to 1) given `discrete { 2 ms: 1, 7 ms: 1 }`, and `reply` (1 to 2) and `retry` (pre `phase = 1`, sets `retried`) both given `discrete { 0 ms: 1 }`, each claim read `on origin` over `(c: M::Call)`. A `send` at 7 ms lands past the 5 ms window, so each value is half its value at the tie at 2 ms. `probability >= 0.4 [eventually[0 ms, 5 ms] holds(c.phase = 2)]` settles `proved`, `ExactValue{1/2}`; `eventually[0 ms, 5 ms] holds(c.retried)` has minimum 0 (`reply` picked first disables `retry`) and maximum `1/2` (`retry` first), so `>= 0.4` and `<= 0.4` settle `refuted` and `<= 0.6` settles `proved`, `ExactValue{1/2}`, each proof's document holding the tie decision states with FR-920's `pending` member and FR-921 accepting it. With `mark` (pre `phase = 1`, sets `inflight`, given `discrete { 0 ms: 1 }`) added, a tie of three, `holds(not c.retried) until[0 ms, 5 ms] holds(c.inflight and c.retried)` has maximum `1/2`, reached only by the order `mark`, `retry`, `reply`, so `<= 0.4` settles `refuted` and `<= 0.6` settles `proved`, `ExactValue{1/2}`. With `send` guarded `self.x > 1 ms` ("Strict constraints", the region route), whose product builds no tie decision state yet, `probability >= 0.4 [eventually[0 ms, 5 ms] holds(c.phase = 2)]` settles `unsupported` with `unsupported_construct`/`not-yet-implemented`, never a value. | Test (TC-639) |
 | FR-204-AC-36 | Over AC-28's `Send` with `reply` given `discrete { 0 ms: 1, 1 ms: 1 }` and `retry` given 0 ms at cost 0, under its workload: when `reply` draws 1 ms, `retry` wins alone at 2 ms and the race is drawn again at the same key, a zero-delay cycle with an exit, so the product is a chain with a cycle that reaches a terminal with probability 1; when `reply` draws 0 ms the two tie as in AC-28. `mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by cost)` is `3/4` on every run (each position `retry` leaves weighs 0): `<= 0.25` settles `refuted`, `ExactValue{3/4}`, and `<= 0.8` settles `proved`, `ExactValue{3/4}`. `steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2` holds only with no retry and `reply` first, probability `1/2 · 1/2 = 1/4`: `probability >= 0.2` settles `proved`, `ExactValue{1/4}`, and `probability >= 0.5` settles `refuted`, `ExactValue{1/4}`, by its `time-window-measure` document. Over AC-27's `Send` with `reply` given 3 ms and `time invariant Early when { self.phase = 0 } { self.x <= 9 ms }` (so `x` has cap 10), the fraction is still collecting at window clock `h + 1 = 6` while `x` still advances; the product offers those delays and the first claim of AC-27 settles `refuted`, `ExactValue{3/4}`. | Test (TC-709) |
-| FR-204-AC-37 | Over AC-27's `Send`, the first claim of AC-27 under every scheduler, under `Even` with no operation taking a `delay` (free delays; the subject cannot time-lock, so the route is digital), and with the strict invariant `time invariant Early when { self.phase = 0 } { self.x < 9 ms }` (the region route), each settles `unsupported` with the diagnostic `unsupported_construct`/`not-yet-implemented` and no value (Pending QSL-3683); over AC-36's leaky `Send` with `retry` at cost 1, where each retry adds weight 1 with `phase = 1`, the sums grow without bound and the first claim settles `incomplete` naming `max_states`, never a value. | Test (TC-709) |
-| FR-204-AC-38 | FR-921's checker replays every path of a timed probabilistic path witness, of a bounded-window formula or an elapsed measure, as one concrete run from the stated delays ("Evidence"). Fixture W: `time dense unit ms`; `first` takes `phase` 0 to 1 and resets `x`; `third` takes it 1 to 2 and sets `late`; `y` is never reset; claim `probability <= 0.5 [eventually[0 ms, 4 ms] holds(c.late)]` under every scheduler. With `first` guarded `x > 0 ms and x < 1 ms` and `third` guarded `x < 1 ms and y > 1 ms` the item settles `refuted` over the region MDP and its witness, with a delay that is no whole number of milliseconds, replays; with the first positive delay of each path replaced by `3/2`, `0` or `-1/2` ms the item does not settle `refuted` and retains no witness. With both guards `x >= 1 ms` (digital MDP) the honest item settles `refuted`, and with that delay raised by `1/1000000` ms or by 1 ms it does not. With both guards `x > 0 ms`, `time invariant Early when { self.phase = 0 } { self.y <= 1 ms }` and `time invariant Late when { self.phase = 1 } { self.y <= 3 ms }`, `quantile 0.5 of (elapsed from holds(c.phase = 1) until holds(c.late) within 4 ms) >= 3 ms` settles `refuted` over the region MDP by a path whose first delay runs before the measure is active, and with the delay after activation replaced by 0 ms it does not. On the `x >= 1 ms` item a witness whose operation step is rewritten as a terminal stutter or a unit delay, takes 1 ms, or records another post-state, operation, transition or draw, and one whose delay step is rewritten as a stutter or an idle observation or records another post-state or a draw, does not settle `refuted`. Five operations, each with `delay discrete { 1 ms: 1 }` and its own flag, under one workload, with `probability <= 0.1` of eventually all five flags within 4 ms, settle `refuted` and replay; with a race's delay raised to 2 ms or its choice rewritten as a workload resolution they do not. A quiescent subject's refutation of `probability >= 0.5 [eventually[2 ms, 3 ms] holds(c.late)]` replays through `EnterIdleDelay` and `IdleObserve`; with an idle delay of zero, an observation that takes time, or a delay across a saturated model clock lengthened so that only the claim clock is wrong, it does not. | Test (TC-639) |
+| FR-204-AC-37 | Over AC-27's `Send`, the first claim of AC-27 under `Even` with no operation taking a `delay` (free delays; the subject cannot time-lock, so the route is digital), and with the strict invariant `time invariant Early when { self.phase = 0 } { self.x < 9 ms }` (the region route), under `Even` and under every scheduler, each settles `unsupported` with the diagnostic `unsupported_construct`/`not-yet-implemented` and no value (Pending QSL-3683); under every scheduler with `fair weak Call::send`, with `send` given its delay and `reply` free (mixed delays), and over the free subject with the invariant `time invariant Done when { self.phase = 2 } { self.x <= 9 ms }` (a reachable time-lock), the region process is not built and each settles `incomplete`, route unavailable (`region-mdp`), with no value; over AC-36's leaky `Send` with `retry` at cost 1, where each retry adds weight 1 with `phase = 1`, the sums grow without bound and the first claim settles `incomplete` naming `max_states`, never a value. | Test (TC-709) |
+| FR-204-AC-38 | FR-921's checker replays every path of a timed probabilistic path witness, of a bounded-window formula or an elapsed measure, as one concrete run from the stated delays ("Evidence"). Fixture W: `time dense unit ms`; `first` takes `phase` 0 to 1 and resets `x`; `third` takes it 1 to 2 and sets `late`; `y` is never reset; claim `probability <= 0.5 [eventually[0 ms, 4 ms] holds(c.late)]` under every scheduler. With `first` guarded `x > 0 ms and x < 1 ms` and `third` guarded `x < 1 ms and y > 1 ms` the item settles `refuted` over the region MDP and its witness, with a delay that is no whole number of milliseconds, replays; with the first positive delay of each path replaced by `3/2`, `0` or `-1/2` ms the item does not settle `refuted` and retains no witness. With both guards `x >= 1 ms` (digital MDP) the honest item settles `refuted`, and with that delay raised by `1/1000000` ms or by 1 ms it does not. With both guards `x > 0 ms`, `time invariant Early when { self.phase = 0 } { self.y <= 1 ms }` and `time invariant Late when { self.phase = 1 } { self.y <= 3 ms }`, `quantile 0.5 of (elapsed from holds(c.phase = 1) until holds(c.late) within 4 ms) >= 3 ms` settles `refuted` over the region MDP by a path whose first delay runs before the measure is active, and with the delay after activation replaced by 0 ms it does not. On the `x >= 1 ms` item a witness whose operation step is rewritten as a terminal stutter or a unit delay, takes 1 ms, or records another post-state, operation, transition or draw, and one whose delay step is rewritten as a stutter or an idle observation or records another post-state or a draw, does not settle `refuted`. Five operations, each with `delay discrete { 1 ms: 1 }` and its own flag, under one workload, with `probability <= 0.1` of eventually all five flags within 4 ms, settle `refuted` and replay; with a race's delay raised to 2 ms or its choice rewritten as a workload resolution they do not. A quiescent subject's refutation of `probability >= 0.5 [eventually[2 ms, 3 ms] holds(c.late)]` replays through `EnterIdleDelay` and `IdleObserve`; with an idle delay of zero, an observation that takes time, or a delay across a saturated model clock lengthened so that only the claim clock is wrong, it does not. The producer's search for the operations of a tied instant charges the item's work and polls its cancellation: producing the five-operation witness consumes at least one work unit for each of the 16 sets of operations the search expands, a work budget that ends inside it settles the item `incomplete` naming work units with the production unfinished, and a cancel at any poll of the item settles it `incomplete` with the cancel's source or finishes `refuted`. | Test (TC-639) |
+| FR-204-AC-39 | Over AC-27's `Send` (`reply` given 10 ms) with its rewards, under every scheduler, where each race state has one drawn outcome with one winner and the state stamped 12 ms is quiescent, so the minimum and maximum are the workload's values (FSpec FR-421-AC-18): the first claim of AC-27 settles `refuted`, `ExactValue{3/4}`, and `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]` and `probability >= 0.5 [accumulate cost from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 4]` settle `proved`, `ExactValue{1}`, each with a document whose `optimization` is `minimum` and that FR-921 accepts. | Test (TC-709) |
+| FR-204-AC-40 | Over a subject whose `arm` sets `inflight` and whose `land` sets `late`, each given `discrete { 1 ms: 1 }` under the workload `Both` (weights `arm` 1, `land` 1), where the two tie at 1 ms and every fired identity of the outcome is at that same elapsed time ("Under a workload"), `probability >= 0.9 [elapsed from holds(c.inflight) until holds(c.late) within 4 ms <= 1 ms]` read `on origin` over `(c: M::Call)` settles `proved` with `ExactValue{1}`: in the order `arm`, `land` the measure starts at `arm` and completes at `land`; in the order `land`, `arm` it starts and completes at `arm`; elapsed is 0 in both. | Test |
 
 The Chain check also asserts that the six firing orders listed in the worked
 example are represented as six outcome edges from the initial product key,
@@ -473,6 +588,15 @@ of 2 ms and an ordered identity-sequence label. Its replay witness has one
 trace position for each identity in that sequence, at the same timestamp.
 Changing any edge's probability or destination is rejected at the initial
 product key and that edge label.
+
+| ID | Criteria | Verification |
+|----|----------|--------------|
+| FR-204-AC-41 | On a two-phase cycle with P true in A, A leaving after free d in (1,3], B leaving at exactly 1, both resetting the sole clock, delay-weighted extrema are 1/2 and 3/4, with accepted timed long-run certificates. At <=3/5 delay weighting refutes while unweighted and declared unit-reward weighting give 1/2 and prove. The minimum 1/2 has the feasible history realization of FR-920, not a literal enabled d=1 action. | Test |
+| FR-204-AC-42 | Adding a schedulable zero-time no-op or a nonresetting query prevents establishing R; it is not silently omitted. A positive-time full-reset no-op remains a macro operation. An identity enabled only after waiting is scanned and can affect the result. Distinct live collection slots that collide in the existing canonical clock-key identity remain admitted and require the general route, without field aliases or a private slot encoding. | Test |
+| FR-204-AC-43 | A current draw with two feasible posts retains both post choices; a boundary whose complete post law differs from the neighboring open cell remains a separate singleton. A changed collection shape/new clock/carry that leaves a next live age nonzero prevents R, even if every syntactically assigned clock resets. | Test |
+| FR-204-AC-44 | A true-P lock or reachable operation-free flow-to-lock contributes 0; constant true/false terminal idle tails contribute 1/0. A nonterminal root with an optional idle tail prevents R. A stricter unproved classifier never fabricates a locked endpoint or a numerical answer. | Test |
+| FR-204-AC-45 | An admitted free-delay weighted long-run subject outside R stops with route-unavailable/region-mdp while its required general construction is unavailable, without Unsupported or an invented limit. Each existing clock/state/edge/storage/work/rational limit and cancellation stops before a verdict at the actual interrupted phase. | Test |
+| FR-204-AC-46 | The otherwise-valid two-phase model of AC-41 read on origin is eligible for R. Its on-each claim with an always-true guard, or a guard reached with probability below 1, remains admitted and stops with RouteUnavailableRegionMdp while its required general route is unavailable; neither the producer nor checker silently treats it as on-origin or emits Unsupported at source admission. | Test |
 
 ## Worked example: given delays racing under weights
 
@@ -756,7 +880,7 @@ the last column names the fact that reopens it.
 | Question | Ruling | Reason | Reopen when |
 | --- | --- | --- | --- |
 | How the post-draw choice is represented | As the MDP action `FreeDelays` (FR-196) at the pre-draw state, one action per function from given vectors to free assignments as the semantic choice set, built and evaluated row by row (FR-196), not as an intermediate chance-then-decision state with a new ProductKey member. | ADR-026 SD-3 names the choice; the factorization in Behavior shows the action form has the value of ADR-028 SCH-2's intermediate-state form for every objective EN-5 decides, so no new ProductKey tag is needed. | An objective whose one-step operator is not linear in the successor distribution is admitted at a mixed race; then a pending given-draw ProductKey member with canonical bytes replaces the row-factored operator. The built size is `s · w^k` row choices either way, so size is no reason to reopen. |
-| Which free identities a row covers | Every free racing identity at the state; a row naming a subset refuses. `WorkloadResolve` names one free identity before the draw; in a mixed state with one free identity it equals the constant `FreeDelays` action, with two or more it names no SD-3 choice, and the mixed state offers `FreeDelays` only (author decision under this ruling). | SD-3's race delays once over every racing identity, so it needs every free delay in one step; keeping both names in a mixed state would give one decision two spellings. | SD-3 is amended to let the workload exclude free identities from a race. |
+| Which free identities a row covers | Every free racing identity at the state; a row naming a subset refuses. Each `FreeDelays` action assigns one delay to every free identity for every given-delay vector. A mixed race has one row per given-delay vector; an all-free race has one row for the empty given-delay vector, with probability 1. The scheduler chooses the free delays; workload weights order only identities tied at the minimum, without replacement, and assign no probability to identities whose chosen delays differ. | SD-3 resolves all racing delays together and advances once by the least delay; workload weights only order identities tied at that minimum. The all-free case is the same row-factored action as the mixed case with an empty given-delay vector. | SD-3 is amended to let a workload exclude free identities from a race or assign probability to distinct free-delay outcomes. |
 | Witness types in scope | `WitnessScheduler` and `WitnessEntry` (FR-202) are specified here; FR-202's separate `WitnessChoice` wrapper is removed, the choice is FR-196's `ProductAction`, of which `FreeDelays` is a member (author decision under this ruling). | One closed choice type gives one canonical body for the product edge, the witness entry and the certificate policy; a second enum with a second `free-delays` spelling would duplicate it. | A witness choice is needed that is not a product action. |
 
 ## Dependencies

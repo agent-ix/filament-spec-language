@@ -15,6 +15,7 @@
 //! closure finds ([`crate::timed::explore`]); a time-lock counterexample
 //! settles by TD-1's two arms.
 
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Integer, Meter, Rational};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
@@ -25,7 +26,6 @@ use fsl_eval::simulation::Limits;
 use fsl_eval::temporal::{
     evaluate_timed_at, TemporalOutcome, TemporalPosition, TemporalRefusal, TimedTrace,
 };
-use fsl_semantics::check::TemporalProfile;
 use ix_trace_rs::implements;
 
 use super::{
@@ -677,9 +677,10 @@ fn timed_formula(
         formula.letters,
     )?;
     let mut meter = Meter::new(formula.meter);
+    let evaluator_clause = formula.clause;
     Ok(
         match evaluate_timed_at(
-            formula.clause,
+            evaluator_clause,
             &trace,
             TemporalPosition::new(0),
             &mut letters,
@@ -720,8 +721,9 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
     letters: &mut super::ReplayedLetters<'_, S>,
 ) -> Result<LetterRead, ReplayRefusal> {
     let mut meter = Meter::new(formula.meter);
+    let evaluator_clause = formula.clause;
     match evaluate_timed_at(
-        formula.clause,
+        evaluator_clause,
         trace,
         TemporalPosition::new(0),
         letters,

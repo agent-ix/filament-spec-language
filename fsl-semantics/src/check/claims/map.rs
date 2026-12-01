@@ -14,8 +14,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, With};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
 use super::{PathConditionBuilder, RequirementRecord};
@@ -228,7 +228,7 @@ impl fmt::Debug for RequirementMap {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use std::collections::BTreeMap;
 

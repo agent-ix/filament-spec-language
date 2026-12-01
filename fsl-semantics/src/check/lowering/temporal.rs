@@ -845,7 +845,7 @@ fn temporal_interval(
 }
 
 /// A timed interval in its rational wire form.
-fn timed_member(interval: &fsl_foundation::bound::TimedInterval) -> Member {
+fn timed_member(interval: &filament_semantic_value::bound::TimedInterval) -> Member {
     Member::TimedInterval(Box::new(TimedMember {
         lower: interval.lower().clone(),
         lower_closed: interval.lower_closed(),
@@ -854,7 +854,7 @@ fn timed_member(interval: &fsl_foundation::bound::TimedInterval) -> Member {
     }))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tick_interval_tests {
     use filament_exact::{Integer, Rational};
 
@@ -866,7 +866,7 @@ mod tick_interval_tests {
 
     fn timed(lower: Rational, upper: Rational, upper_closed: bool) -> CheckedInterval {
         CheckedInterval::Timed(
-            fsl_foundation::bound::TimedInterval::new(lower, true, upper, upper_closed)
+            filament_semantic_value::bound::TimedInterval::new(lower, true, upper, upper_closed)
                 .expect("a valid interval"),
         )
     }
@@ -877,9 +877,9 @@ mod tick_interval_tests {
     #[ix_trace_rs::trace("TC-524", "FR-337-AC-24")]
     #[test]
     fn a_tick_interval_is_a_step_interval_and_a_timed_one_is_a_fault() {
-        let step = fsl_foundation::bound::TemporalInterval::new(
+        let step = filament_semantic_value::bound::TemporalInterval::new(
             0,
-            fsl_foundation::bound::TemporalUpper::Finite(5),
+            filament_semantic_value::bound::TemporalUpper::Finite(5),
         )
         .expect("an ordered interval");
         assert!(matches!(

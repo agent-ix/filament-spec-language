@@ -1047,7 +1047,7 @@ fn a_duplicate_import_qualifier_is_ambiguous_and_an_unaliased_import_binds_no_na
 fn wrapped_call_site_refusals_keep_their_cause_selection_and_hint() {
     use crate::call_site::CallSiteRefusal;
     use crate::outcome::OutcomeDiagnostic;
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::extension::ExtensionRefusal;
 
     let library_hint = "Supply the library in the request's libraries member, or with --library <identity>=<file> on fsl check.";

@@ -71,7 +71,7 @@ The repository README's first rule shows the same three clauses, `VersionAdvance
 
 The corpus table gives the clause-spine stage and category directly. Work
 exhaustion uses FR-100's outcome
-`{"kind": "incomplete", "limit": "work_units"}`. Every `Current` case selects
+`{"kind": "incomplete", "limit": "work_units", "value": "0", "setting": "accounting.work_units"}`. Every `Current` case selects
 the anchor `handler validate`.
 
 | Case | Spine selection | Disposition (stage, category, truth or code) | Exit |

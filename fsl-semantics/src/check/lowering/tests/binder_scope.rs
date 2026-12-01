@@ -122,7 +122,7 @@ impl Binder {
 fn check_body(
     result: TypeForm,
     body: Expression,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     PackageDeclarations {
         functions: vec![function(
             "f",
@@ -140,7 +140,7 @@ fn check_body(
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(

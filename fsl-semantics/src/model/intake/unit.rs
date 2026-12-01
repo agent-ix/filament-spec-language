@@ -687,16 +687,16 @@ fn selected_exact_rows(
 
     for entry in view.declarations() {
         charge_selected_row_inspection(meter)?;
-        if !entry.visible {
+        if !entry.visible() {
             continue;
         }
-        if let Some(owner) = &entry.preimage.owner_effective_type {
+        if let Some(owner) = entry.owner_effective_type() {
             declarations_by_owner
-                .entry(owner.clone())
+                .entry(owner)
                 .or_insert_with(Vec::new)
                 .push(entry);
         } else {
-            type_identities.insert(entry.preimage.original.clone(), entry.preimage.identity());
+            type_identities.insert(entry.original().clone(), entry.effective_id());
         }
     }
 
@@ -802,7 +802,7 @@ fn selected_exact_rows(
             continue;
         };
         for entry in owner_declarations {
-            let Some(field) = field_records.get(&entry.preimage.original) else {
+            let Some(field) = field_records.get(entry.original()) else {
                 continue;
             };
             let Some(name) = originals
@@ -1008,7 +1008,7 @@ pub fn admit_units_with_cancel(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod selected_exact_identity_tests {
     use super::*;
     use crate::model::domain_package::{
@@ -1068,7 +1068,7 @@ mod selected_exact_identity_tests {
         }
         records.extend(fields);
         let mut package = DomainPackage::new(
-            crate::model::domain_package::DomainPackageRef {
+            filament_checked::model::domain_package::DomainPackageRef {
                 identity: "acme/orders".into(),
             },
             records,
@@ -1109,7 +1109,7 @@ mod selected_exact_identity_tests {
         let unit = key("ix://acme/orders/unit/second");
         let object = key("ix://acme/orders/Order");
         let mut package = DomainPackage::new(
-            crate::model::domain_package::DomainPackageRef {
+            filament_checked::model::domain_package::DomainPackageRef {
                 identity: "acme/orders".into(),
             },
             vec![
@@ -1262,7 +1262,7 @@ mod selected_exact_identity_tests {
     fn intake_mints_a_tuple_row_from_the_selected_model_record() {
         let tuple = key("ix://acme/orders/Pair");
         let package = DomainPackage::new(
-            crate::model::domain_package::DomainPackageRef {
+            filament_checked::model::domain_package::DomainPackageRef {
                 identity: "acme/orders".into(),
             },
             vec![

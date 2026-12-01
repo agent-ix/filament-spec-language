@@ -13,6 +13,7 @@
 //! fsl-bench-probe eval <N>                  # one f0 call on an N-chain
 //! fsl-bench-probe model <types> <depth> <members> # record counts, outcomes
 //! fsl-bench-probe mc <axis> <sizes...>      # one model-check, reach, key or sample run
+//! fsl-bench-probe mc-engine-probe <safety|liveness> <objects> <values> # two atoms, engine counters
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
 //! fsl-bench-probe package <emit|read|replay/request> <1|10|100> # isolated timed-package probe
 //! fsl-bench-probe timed-idle-tail <pieces> # one invariant flat-tail sample run
@@ -44,7 +45,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | mc <axis> <sizes...> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <1|10|100>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <1|10|100>"
     );
     ExitCode::from(2)
 }
@@ -582,7 +583,7 @@ fn run_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> Result<(Work
         "sample" => {
             let epsilon = u32::try_from(at(0)?).map_err(|e| AxisError(e.to_string()))?;
             let world = mc::service(epsilon, parser)?;
-            timed(&mut || mc::run_sample(&world))
+            timed(&mut || mc::run_sample(&world, 1))
         }
         other => Err(AxisError(format!("unknown axis {other}"))),
     }
@@ -614,6 +615,39 @@ fn probe_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> ExitCode {
                 "axis={axis} sizes={sizes:?} {} secs={seconds:.6} peak_rss_kib={}",
                 rates(&work, seconds),
                 rss()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(feature = "engine-probe")]
+#[string_edge]
+fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserContext) -> ExitCode {
+    match mc::run_engine_probe(axis, objects, values, parser) {
+        Ok(counts) => {
+            let atom_evaluations = match axis {
+                "safety" => counts.safety_atom_evaluations,
+                "liveness" => counts.liveness_atom_evaluations,
+                _ => 0,
+            };
+            let per_product_state = (counts.product_states != 0)
+                .then(|| atom_evaluations as f64 / counts.product_states as f64);
+            let per_model_key = (axis == "liveness" && counts.distinct_model_keys != 0)
+                .then(|| counts.raw_liveness_expansions as f64 / counts.distinct_model_keys as f64);
+            println!(
+                "mc_engine axis={axis} atoms=2 atom_evaluations={atom_evaluations} atom_evaluations_per_product_state={} safety_atom_evaluations={} liveness_atom_evaluations={} raw_liveness_expansions={} expansions_per_distinct_model_key={} product_states={} distinct_model_keys={}",
+                per_product_state.map_or_else(|| "n/a".to_owned(), |value| format!("{value:.3}")),
+                counts.safety_atom_evaluations,
+                counts.liveness_atom_evaluations,
+                counts.raw_liveness_expansions,
+                per_model_key.map_or_else(|| "n/a".to_owned(), |value| format!("{value:.3}")),
+                counts.product_states,
+                counts.distinct_model_keys,
             );
             ExitCode::SUCCESS
         }
@@ -743,6 +777,53 @@ fn main() -> ExitCode {
                 }
             },
             None => usage(),
+        },
+        Some("mc-identity-probe") => match (
+            arguments.get(1).map(String::as_str),
+            size(arguments.get(2)),
+            size(arguments.get(3)),
+        ) {
+            (Some(axis), Some(objects), Some(values)) => {
+                #[cfg(feature = "engine-probe")]
+                {
+                    match mc::run_identity_probe(axis, objects, values, parser.context()) {
+                        Ok((work, counts)) => {
+                            println!("mc_identity axis={axis} objects={objects} values={values} states={} edges={} key_bytes={} counts={counts:?}", work.states, work.edges, work.key_bytes);
+                            ExitCode::SUCCESS
+                        }
+                        Err(error) => {
+                            eprintln!("{error}");
+                            ExitCode::FAILURE
+                        }
+                    }
+                }
+                #[cfg(not(feature = "engine-probe"))]
+                {
+                    let _ = (axis, objects, values);
+                    eprintln!("enable engine-probe for identity counters");
+                    ExitCode::from(2)
+                }
+            }
+            _ => usage(),
+        },
+        Some("mc-engine-probe") => match (
+            arguments.get(1).map(String::as_str),
+            size(arguments.get(2)),
+            size(arguments.get(3)),
+        ) {
+            (Some(axis @ ("safety" | "liveness")), Some(objects), Some(values)) => {
+                #[cfg(feature = "engine-probe")]
+                {
+                    probe_engine_mc(axis, objects, values, parser.context())
+                }
+                #[cfg(not(feature = "engine-probe"))]
+                {
+                    let _ = (axis, objects, values);
+                    eprintln!("enable the `engine-probe` feature for model-check counters");
+                    ExitCode::from(2)
+                }
+            }
+            _ => usage(),
         },
         Some("mc-marginal") => match arguments.get(1) {
             Some(axis) => probe_marginal(axis, &arguments[2..], parser.context()),

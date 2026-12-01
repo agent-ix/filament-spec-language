@@ -27,12 +27,12 @@ const EVENTUALLY: &str =
     "probabilistic Eventually using inf on M over (m: M::Msg) under Even on origin \
      { probability >= rational(9, 10) [ eventually holds(m.delivered) ] }";
 
-/// A finite-window probability form is not admitted by the package
-/// eventuality projection, and cannot yield a certificate or verdict.
-#[trace("FR-940-AC-6", "FR-741-AC-2")]
+/// A finite-window probability formula retains its exact source outcome
+/// after the source files have been removed.
+#[trace("FR-940-AC-58")]
 #[test]
-fn an_unimplemented_probability_package_form_keeps_its_typed_refusal() {
-    let ws = Workspace::new("probabilistic-package-bounded-refusal");
+fn a_bounded_probability_package_form_settles_without_sources() {
+    let ws = Workspace::new("probabilistic-package-bounded");
     let unit = LINK_UNIT.replace(
         "profile inf = \"filament.temporal.infinite-trace/v1\";",
         "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
@@ -41,7 +41,7 @@ fn an_unimplemented_probability_package_form_keeps_its_typed_refusal() {
     let path = request_over(
         &ws,
         &format!(
-            "{unit}\nprobabilistic Bounded using ev on M over (m: M::Msg) under Even on origin \
+            "{unit}\nprobabilistic Bounded using ev on M over (m: M::Msg) under every scheduler on origin \
             {{ probability >= rational(9, 10) [ eventually[0,2] holds(m.delivered) ] }}\n"
         ),
         LINK_MODEL,
@@ -68,18 +68,9 @@ fn an_unimplemented_probability_package_form_keeps_its_typed_refusal() {
         ),
     );
     let document = package.document();
-    assert_eq!(package.exit, 21, "{document}");
-    assert_eq!(document["diagnostics"][0]["code"], "unsupported_construct");
-    assert_eq!(document["diagnostics"][0]["cause"], "not-yet-implemented");
-    assert!(
-        document["diagnostics"][0]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("missing-claim-profile")),
-        "{document}"
-    );
-    assert_eq!(document["items"], json!([]));
-    assert!(document.get("certificate").is_none());
-    assert!(document.get("counterexample").is_none());
+    assert_eq!(package.exit, 0, "{document}");
+    assert_eq!(package.item(0), source.item(0));
+    assert_eq!(document["diagnostics"], source.document()["diagnostics"]);
 }
 
 fn assert_missing_profile_without_sources(ws: &Workspace, members: &serde_json::Value) {
@@ -249,7 +240,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
         .expect("the handoff supply joins");
     let selected = fsl_package::AnalysisView::claim_name(&bare, "Eventually")
         .expect("the package names its probabilistic claim");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&selected.declaration)
             .expect("the claim has a structural key"),
         filament_exact::Origin::new(

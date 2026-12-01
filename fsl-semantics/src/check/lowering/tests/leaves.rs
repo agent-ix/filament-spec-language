@@ -147,7 +147,7 @@ fn package(
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
 }
@@ -790,7 +790,7 @@ fn eq_over(
     records: Vec<CompositeDeclaration>,
     compared: &str,
     limits: CheckingLimits,
-) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     package(records, vec![equality("eq", ("a", "b"), named(compared))]).check(
         CheckMode::Linked,
         limits,
@@ -798,7 +798,7 @@ fn eq_over(
     )
 }
 
-fn eq_over_node(limits: CheckingLimits) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn eq_over_node(limits: CheckingLimits) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     eq_over(vec![node_record()], "Node", limits)
 }
 

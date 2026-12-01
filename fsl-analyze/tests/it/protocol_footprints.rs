@@ -183,7 +183,7 @@ fn bounded(
     state: &ProtocolState<Sc>,
 ) -> ClaimReads {
     let clause = &unit.checked.graph().temporal_clauses()[0];
-    let atoms = translate(clause.clause(), 1 << 20)
+    let atoms = translate(&clause.clause().evaluator_view(), 1 << 20)
         .expect("the clause translates")
         .atoms()
         .to_vec();

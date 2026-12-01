@@ -15,8 +15,9 @@ use std::collections::BTreeMap;
 use filament_exact::{ArithmeticOperator, Integer, OrderingOperator, Rational, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_semantics::check::{
-    ArithmeticOp, CheckedFunctionRef, CheckedGraph, CheckedNode, CompareOp, HybridTerm, LogicOp,
+    ArithmeticOp, CheckedFunctionRef, CheckedNode, CompareOp, HybridTerm, LogicOp,
 };
+use fsl_semantics::CheckedGraph;
 
 use super::{HybridReplayMeter, HybridReplayRefusal};
 
@@ -137,7 +138,39 @@ pub(crate) enum Exp {
     Recursive(RecursiveCall),
 }
 
+impl Drop for Exp {
+    fn drop(&mut self) {
+        fsl_foundation::walk::drop_children(self, Self::take_children);
+    }
+}
+
 impl Exp {
+    /// Move the expressions nested directly under `self` onto `out`, leaving
+    /// a leaf in their place (the iterative drop of FR-356-AC-8).
+    fn take_children(&mut self, out: &mut Vec<Self>) {
+        let mut take =
+            |child: &mut Box<Self>| out.push(std::mem::replace(&mut **child, Self::Boolean(false)));
+        match self {
+            Self::Negate(a) | Self::Not(a) | Self::Ranged { value: a, .. } => take(a),
+            Self::Arithmetic(_, a, b, _) | Self::Compare(_, a, b) | Self::Logic(_, a, b) => {
+                take(a);
+                take(b);
+            }
+            Self::Conditional(a, b, c, _) => {
+                take(a);
+                take(b);
+                take(c);
+            }
+            Self::Recursive(call) => out.append(&mut call.arguments),
+            Self::Variable(_)
+            | Self::Activation(_)
+            | Self::Capture(_)
+            | Self::Parameter(_)
+            | Self::Number(_)
+            | Self::Boolean(_) => {}
+        }
+    }
+
     /// Whether a recursive call occurs anywhere in `self`.
     pub(crate) fn calls_recursive(&self) -> bool {
         self.any_node(|node| matches!(node, Self::Recursive(_)))

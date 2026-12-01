@@ -222,7 +222,7 @@ fn plan<'a>(
     if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
         != Some(fsl_semantics::check::TemporalProfile::EventPositionFalseExtension)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -448,7 +448,7 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
                     .map_err(|_| quire_canonical::ReservationDenied)
             }
         }
-        let identity = fsl_foundation::IdentityLimits::default();
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         (|| {
             scope
                 .borrow_mut()
@@ -609,7 +609,7 @@ fn restore_named(
         .collect::<Vec<_>>()
         .try_into()
         .map_err(|_| malformed())?;
-    let identity = fsl_foundation::IdentityLimits::default();
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let raw =
         writer::encode_admitted(&model, identity.input_bytes, &mut admission).map_err(|error| {
             match error {
@@ -832,7 +832,7 @@ fn enumerate(
         system
             .state_key_bytes_with_budget(
                 state,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
                 cancel,
             )
@@ -1052,7 +1052,7 @@ fn enumerate(
                         .weighted_steps_with_budget(
                             &model,
                             workload,
-                            fsl_foundation::IdentityLimits::default(),
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
                             &mut admission,
                             cancel,
                         )
@@ -1076,7 +1076,7 @@ fn enumerate(
                     let actions = system
                         .actions_with_budget(
                             &model,
-                            fsl_foundation::IdentityLimits::default(),
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
                             &mut admission,
                             cancel,
                         )
@@ -1107,7 +1107,7 @@ fn enumerate(
                                     let state = system
                                         .state_key_bytes_with_budget(
                                             &model,
-                                            fsl_foundation::IdentityLimits::default(),
+                                            filament_semantic_value::identity_limits::IdentityLimits::default(),
                                             &mut admission,
                                             cancel,
                                         )
@@ -1211,7 +1211,8 @@ fn enumerate(
                                 limits.storage_bytes,
                                 cancel,
                             );
-                            let identity = fsl_foundation::IdentityLimits::default();
+                            let identity =
+                                filament_semantic_value::identity_limits::IdentityLimits::default();
                             let raw = system
                                 .state_key_bytes_with_budget(
                                     &model,
@@ -1707,39 +1708,49 @@ fn validate_ranges(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<(), ProbabilityDocumentError> {
-    let (lower, upper) = if document.payoff == MeasurePayoffKind::Shifted {
-        let level = document
-            .objective
-            .level
-            .as_ref()
-            .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
-        (
-            arithmetic(
-                filament_exact::RationalArithmetic::Negate(level),
-                meter,
-                cancel,
-            )?,
-            arithmetic(
-                filament_exact::RationalArithmetic::Subtract(&super::rational(1), level),
-                meter,
-                cancel,
-            )?,
-        )
-    } else {
-        (super::rational(0), super::rational(1))
-    };
-    for row in &document.values {
-        poll(cancel)?;
-        if ordered(Order::Less, &row.value, &lower, meter, cancel)?
-            || ordered(Order::Greater, &row.value, &upper, meter, cancel)?
-        {
-            return Err(ProbabilityDocumentError::MalformedMember("values"));
+    // Each conditional ratio's two parts are checked from an explicit stack,
+    // numerator first, so a document of any nesting runs on a small native
+    // stack.
+    let mut pending = vec![document];
+    while let Some(document) = pending.pop() {
+        let (lower, upper) = if document.payoff == MeasurePayoffKind::Shifted {
+            let level = document
+                .objective
+                .level
+                .as_ref()
+                .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
+            (
+                arithmetic(
+                    filament_exact::RationalArithmetic::Negate(level),
+                    meter,
+                    cancel,
+                )?,
+                arithmetic(
+                    filament_exact::RationalArithmetic::Subtract(&super::rational(1), level),
+                    meter,
+                    cancel,
+                )?,
+            )
+        } else {
+            (super::rational(0), super::rational(1))
+        };
+        for row in &document.values {
+            poll(cancel)?;
+            if ordered(Order::Less, &row.value, &lower, meter, cancel)?
+                || ordered(Order::Greater, &row.value, &upper, meter, cancel)?
+            {
+                return Err(ProbabilityDocumentError::MalformedMember("values"));
+            }
         }
-    }
-    if let Some(conditional) = &document.conditional {
-        if let Conditional::Ratio(numerator, denominator) = conditional.as_ref() {
-            validate_ranges(numerator, cancel, meter)?;
-            validate_ranges(denominator, cancel, meter)?;
+        if let Some(conditional) = &document.conditional {
+            if let Conditional::Ratio(numerator, denominator) = conditional.as_ref() {
+                let (numerator, denominator): (
+                    &MeasureProbabilityDocument,
+                    &MeasureProbabilityDocument,
+                ) = (numerator, denominator);
+                pending.push(denominator);
+                pending.push(numerator);
+            }
         }
     }
     Ok(())
@@ -2132,7 +2143,7 @@ pub(super) fn check(
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;
@@ -2790,7 +2801,7 @@ impl MeasurePayoffKind {
 
 fn key_parse_error(
     error: quire_canonical::ReadError,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> ModelKeyError {
     match error {
         quire_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
@@ -3135,5 +3146,68 @@ mod partial_lower_tests {
                 }
             ))
         ));
+    }
+}
+
+#[cfg(test)]
+mod deep_conditional_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn leaf() -> MeasureProbabilityDocument {
+        assemble_measure_probability_document(
+            ObligationIdentity::new(
+                filament_exact::NodeKey::new(
+                    "deep",
+                    vec![filament_exact::PathSegment::Text("ratio".into())],
+                    0,
+                )
+                .unwrap(),
+                None,
+                0,
+            ),
+            MeasurePayoffKind::Event,
+            Vec::new(),
+            Vec::new(),
+            MeasureObjective {
+                kind: "steps",
+                window: 1,
+                reward: None,
+                comparison: None,
+                threshold: None,
+                level: None,
+                optimization: ProbabilityObjective::Minimum,
+                fairness: Vec::new(),
+            },
+            false,
+        )
+    }
+
+    /// FR-356-AC-5: `validate_ranges` checks a 100,000-deep chain of
+    /// conditional ratios on a 512 KiB stack. The document is leaked:
+    /// dropping the boxed ratio chain is a derived recursion of its own.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn validate_ranges_walks_a_deep_ratio_chain_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut document = leaf();
+                for _ in 0..100_000 {
+                    let mut outer = leaf();
+                    outer.conditional = Some(Box::new(Conditional::Ratio(
+                        Box::new(document),
+                        Box::new(leaf()),
+                    )));
+                    document = outer;
+                }
+                let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0);
+                let result = validate_ranges(&document, &Cancel::new(), &mut meter);
+                assert_eq!(result, Ok(()));
+                std::mem::forget(document);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
     }
 }

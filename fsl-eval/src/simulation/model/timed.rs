@@ -31,15 +31,16 @@
 
 use std::sync::Arc;
 
+use filament_checked::model::task::ClockOp;
 use filament_exact::{EffectiveId, Integer, ObjectReference, Rational};
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
-use fsl_semantics::check::{
-    CheckedTimedPredicate, ClockConstraint, ClockId, ClockOp, ElementBinding, ModelTimeSource,
-    PlaceStep, QuantifiedFamily, SlotRef, TimeSourceKind, TimedModel, Urgency,
+use fsl_semantics::source::{
+    CheckedTimedPredicate, ClockConstraint, ClockId, ElementBinding, ModelTimeSource, PlaceStep,
+    QuantifiedFamily, SlotRef, TimeSourceKind, TimedModel, Urgency,
 };
 
 use filament_checked::key::DeclarationKey;
@@ -48,7 +49,7 @@ use fsl_semantics::model::state::ModelState;
 
 use super::encode::declaration_text;
 use super::state_predicate::PredicateReading;
-use super::walk::{expand_enabled_with_clock_selectors, stop};
+use super::walk::stop;
 use super::BROKEN;
 use super::{ModelSimState, ModelSystem};
 use crate::simulation::expansion::ExpansionStop;
@@ -56,6 +57,7 @@ use crate::simulation::reduction::Permutation;
 use crate::temporal::UndefinedCause;
 use crate::value::Provenance;
 
+mod guarded_memo;
 mod over_time;
 pub use over_time::{DelayInterval, ScheduledWindow, TimeLock, TimedTerminalClass};
 pub mod admission;
@@ -107,9 +109,13 @@ impl ClockPlace {
         state: &'s ModelState,
     ) -> Option<&'s fsl_semantics::model::state::StateObject> {
         let key = self.object.object().as_str();
-        self.populations
-            .iter()
-            .find_map(|population| state.populations.get(population)?.get(key))
+        self.populations.iter().find_map(|population| {
+            state
+                .populations
+                .get(population)?
+                .get(key)
+                .map(std::sync::Arc::as_ref)
+        })
     }
 
     /// The slot of each collection on the clock's path, outermost first.
@@ -323,6 +329,16 @@ pub struct PlaceConstraint {
     bound: Rational,
 }
 
+fn evaluator_clock_op(op: fsl_semantics::source::ClockOp) -> ClockOp {
+    match op {
+        fsl_semantics::source::ClockOp::Less => ClockOp::Less,
+        fsl_semantics::source::ClockOp::LessOrEqual => ClockOp::LessOrEqual,
+        fsl_semantics::source::ClockOp::Equal => ClockOp::Equal,
+        fsl_semantics::source::ClockOp::GreaterOrEqual => ClockOp::GreaterOrEqual,
+        fsl_semantics::source::ClockOp::Greater => ClockOp::Greater,
+    }
+}
+
 impl PlaceConstraint {
     /// `place op bound`, over a place index the caller names: one of
     /// [`TimedSystem::places`], or a clock an engine adds past them, such as
@@ -350,7 +366,17 @@ impl PlaceConstraint {
     pub fn holds(&self, clocks: &ClockValuation) -> bool {
         clocks
             .get(self.place)
-            .is_some_and(|value| self.op.holds(value, &self.bound))
+            .is_some_and(|value| clock_op_holds(self.op, value, &self.bound))
+    }
+}
+
+pub(super) fn clock_op_holds(op: ClockOp, value: &Rational, bound: &Rational) -> bool {
+    match op {
+        ClockOp::Less => value < bound,
+        ClockOp::LessOrEqual => value <= bound,
+        ClockOp::Equal => value == bound,
+        ClockOp::GreaterOrEqual => value >= bound,
+        ClockOp::Greater => value > bound,
     }
 }
 
@@ -751,10 +777,14 @@ pub struct TimedSystem<'s, 'a> {
     task_timing_rows: Vec<TaskTimingRow>,
     /// The checked source operations that release task jobs.
     task_releases: Vec<TaskReleaseBinding>,
+    task_guarded: Option<guarded_memo::GuardedMemo>,
 }
 
 impl<'s, 'a> TimedSystem<'s, 'a> {
     /// The timed subject of `system` under the timed model of `model`.
+    /// Two units may bind one alias to two packages (FR-480 "Selections and
+    /// imports"): the alias then names no timed model, and
+    /// [`Self::in_package`] names the package.
     ///
     /// # Errors
     ///
@@ -763,6 +793,33 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// universe.
     pub fn new(system: &'s ModelSystem<'a>, model: &str) -> Result<Self, TimedSubjectRefusal> {
         Self::with_max_clocks(system, model, DEFAULT_MAX_CLOCKS)
+    }
+
+    /// [`Self::new`] under the timed model of `model` on the package
+    /// `package`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    #[implements("FR-480-AC-22")]
+    pub fn in_package(
+        system: &'s ModelSystem<'a>,
+        model: &str,
+        package: &str,
+    ) -> Result<Self, TimedSubjectRefusal> {
+        Self::build(system, model, Some(package), DEFAULT_MAX_CLOCKS)
+    }
+
+    /// [`Self::in_package`] over the model a claim states its subject on.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn for_subject(
+        system: &'s ModelSystem<'a>,
+        subject: &fsl_semantics::source::ModelSubjectRef,
+    ) -> Result<Self, TimedSubjectRefusal> {
+        Self::in_package(system, &subject.alias, &subject.package.identity)
     }
 
     /// [`Self::new`] under the bound `max_clocks` on the live clocks of a
@@ -783,11 +840,24 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         model: &str,
         max_clocks: std::num::NonZeroU64,
     ) -> Result<Self, TimedSubjectRefusal> {
+        Self::build(system, model, None, max_clocks)
+    }
+
+    fn build(
+        system: &'s ModelSystem<'a>,
+        model: &str,
+        package: Option<&str>,
+        max_clocks: std::num::NonZeroU64,
+    ) -> Result<Self, TimedSubjectRefusal> {
         let input = system.input();
         let missing = || TimedSubjectRefusal::NoTimedModel {
             model: model.to_owned(),
         };
-        let timed = input.timed_model(model).ok_or_else(missing)?;
+        let timed = match package {
+            Some(package) => input.timed_model_in(model, package),
+            None => input.timed_model(model),
+        }
+        .ok_or_else(missing)?;
         let source = input
             .time_sources
             .iter()
@@ -804,7 +874,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .iter()
                     .any(|random| {
                         random.parameter() == name
-                            && random.operation().declaring() == guard.operation().declaring
+                            && random.operation().declaring() == &guard.operation().declaring
                             && random.operation().name() == guard.operation().declaration.name()
                     })
             };
@@ -930,6 +1000,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             holders,
             task_timing_rows: Vec::new(),
             task_releases: Vec::new(),
+            task_guarded: None,
         })
     }
 
@@ -937,6 +1008,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// product lowering. Ordinary timed subjects carry no task rows.
     #[must_use]
     pub fn with_task_timing_rows(mut self, rows: Vec<TaskTimingRow>) -> Self {
+        self.task_guarded = None;
         self.task_timing_rows = rows;
         self
     }
@@ -950,6 +1022,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// Attach the checked release bindings to this task-product subject.
     #[must_use]
     pub fn with_task_releases(mut self, releases: Vec<TaskReleaseBinding>) -> Self {
+        self.task_guarded = None;
         self.task_releases = releases;
         self
     }
@@ -987,6 +1060,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             holders: Vec::new(),
             task_timing_rows: Vec::new(),
             task_releases: Vec::new(),
+            task_guarded: None,
         })
     }
 
@@ -1627,7 +1701,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                             .iter()
                             .filter(move |(_, object)| object.type_identity == *type_key)
                             .map(move |(key, _)| {
-                                (population.clone(), key.clone(), field.key.clone(), *min)
+                                (population.clone(), key.to_string(), field.key.clone(), *min)
                             })
                     })
             })
@@ -1638,12 +1712,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let grown = |added: &[u64]| {
             let mut next = state.clone();
             for ((population, key, field, min), extra) in holders.iter().zip(added) {
-                let Some(object) = next
-                    .state_mut()
-                    .populations
-                    .get_mut(population)
-                    .and_then(|objects| objects.get_mut(key))
-                else {
+                let Some(object) = next.state_mut().object_mut(population, key) else {
                     continue;
                 };
                 object.fields.insert(
@@ -1815,7 +1884,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn applying(
         &self,
         state: &ModelSimState,
-        alternatives: &[fsl_semantics::check::StateAlternative],
+        alternatives: &[fsl_semantics::source::StateAlternative],
         context: EffectiveId,
         site: &dyn Fn() -> TimedSite,
     ) -> Result<Vec<ObjectReference>, TimedStop> {
@@ -1834,7 +1903,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn holding(
         &self,
         state: &ModelSimState,
-        alternatives: &[fsl_semantics::check::StateAlternative],
+        alternatives: &[fsl_semantics::source::StateAlternative],
         context: EffectiveId,
         site: &dyn Fn() -> TimedSite,
     ) -> Result<Holding, TimedStop> {
@@ -1895,7 +1964,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 })
                 .map(move |(place, _)| PlaceConstraint {
                     place,
-                    op: constraint.op(),
+                    op: evaluator_clock_op(constraint.op()),
                     bound: constraint.bound().clone(),
                 })
         })
@@ -1992,6 +2061,63 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
     }
 
+    /// Concrete data actions evaluated with this timed subject's authenticated
+    /// post-place presence and clock-selector frame context. This entry does
+    /// not apply physical clock guards; combine it with guarded_expansion to
+    /// derive the feasible timed instances of each data action.
+    ///
+    /// # Errors
+    /// Returns the same expansion and evaluation stops as ModelSystem actions.
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43")]
+    pub fn actions_with_cancel(
+        &self,
+        state: &ModelSimState,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        Result<Vec<super::probabilistic::Action>, super::probabilistic::UndecidedSuccessor>,
+        ExpansionStop,
+    > {
+        let post_presence = |candidate: &ModelState| self.place_presences(candidate);
+        self.system.actions_with_timed_context(
+            state,
+            &post_presence,
+            &self.clock_selectors,
+            cancel,
+            None,
+        )
+    }
+
+    /// Timed concrete actions with cumulative admission for raw state keys.
+    ///
+    /// # Errors
+    /// Identity admission and ordinary expansion stops remain distinct.
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43", "FR-203-AC-29")]
+    pub fn actions_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        Result<Vec<super::probabilistic::Action>, super::probabilistic::UndecidedSuccessor>,
+        super::ModelKeyExpansionError,
+    > {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let post_presence = |candidate: &ModelState| self.place_presences(candidate);
+        scope.finish(self.system.actions_with_timed_context(
+            state,
+            &post_presence,
+            &self.clock_selectors,
+            cancel,
+            Some(&scope),
+        ))
+    }
+
     /// The steps [`Self::guarded_steps`] returns, with the first contract
     /// conjunction or protocol expression the expansion of `state`
     /// evaluated undefined (ADR-018 UE-6). An undefined conjunct is read as
@@ -2002,19 +2128,115 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// # Errors
     ///
     /// As [`Self::guarded_steps`], except for an undefined finding.
+    #[implements("FR-249-AC-8")]
     pub fn guarded_expansion(&self, state: &ModelSimState) -> Result<GuardedSteps, TimedStop> {
         self.within_max_clocks(state)?;
+        let Some(memo) = self.task_guarded.as_ref().filter(|_| {
+            !self.system.shares_evaluation_meter()
+                && self.system.probability_work.is_none()
+                && self.system.probability_admission().is_none()
+        }) else {
+            return self.compute_guarded_expansion(state, None);
+        };
+        self.poll_source_cancel()?;
+        let Some((key, _)) = self.system.optional_source_key(state) else {
+            return self.compute_guarded_expansion(state, None);
+        };
+        if let Some(found) = memo.find(key, state.anchor()) {
+            let mut budget = self.system.budget();
+            for _ in 0..found.candidates {
+                self.poll_source_cancel()?;
+                budget.charge()?;
+            }
+            return Ok(found.steps.clone());
+        }
+        let candidates = std::cell::Cell::new(0);
+        let steps = self.compute_guarded_expansion(state, Some(&candidates))?;
+        if steps.undefined.is_none() && steps.refused.is_none() {
+            memo.retain(self.system, key, state.anchor(), &steps, candidates.get());
+        }
+        Ok(steps)
+    }
+
+    #[implements("FR-249-AC-8")]
+    pub(super) fn with_task_source_memo(mut self) -> Self {
+        self.task_guarded = Some(guarded_memo::GuardedMemo::default());
+        self
+    }
+
+    #[implements("FR-281-AC-12")]
+    fn poll_source_cancel(&self) -> Result<(), TimedStop> {
+        let cancel = self
+            .system
+            .request_cancel
+            .lock()
+            .expect("request cancellation lock")
+            .clone();
+        if cancel.as_ref().is_some_and(filament_exact::Cancel::poll)
+            || self
+                .system
+                .probability_cancel
+                .as_ref()
+                .is_some_and(filament_exact::Cancel::poll)
+        {
+            return Err(TimedStop::Expansion(super::walk::exhausted(
+                crate::simulation::ExpansionLimit::EvaluationMeter(
+                    filament_exact::LimitKind::WorkUnits,
+                ),
+            )));
+        }
+        Ok(())
+    }
+
+    /// Raw task-source expansion attempts performed by this subject.
+    #[cfg(feature = "test-support")]
+    pub fn task_source_expansion_count(&self) -> u64 {
+        self.task_guarded.as_ref().map_or(0, |memo| {
+            memo.computed.load(std::sync::atomic::Ordering::Relaxed)
+        })
+    }
+
+    /// Stable task-source expansions currently retained by this subject.
+    #[cfg(feature = "test-support")]
+    pub fn task_source_memo_entries(&self) -> usize {
+        self.task_guarded
+            .as_ref()
+            .map_or(0, guarded_memo::GuardedMemo::len)
+    }
+
+    /// The actual candidate count attached to a retained source expansion.
+    #[cfg(feature = "test-support")]
+    pub fn task_source_cached_candidates(&self, state: &ModelSimState) -> Option<u64> {
+        let key = self.system.canonical_state_key_ref(state).ok()?;
+        self.task_guarded
+            .as_ref()?
+            .find(key, state.anchor())
+            .map(|entry| entry.candidates)
+    }
+
+    #[implements("FR-231-AC-1")]
+    fn compute_guarded_expansion(
+        &self,
+        state: &ModelSimState,
+        candidates: Option<&std::cell::Cell<u64>>,
+    ) -> Result<GuardedSteps, TimedStop> {
+        #[cfg(feature = "test-support")]
+        if let Some(memo) = &self.task_guarded {
+            memo.computed
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if self.free_delay {
-            return self.free_delay_steps(state);
+            return self.free_delay_steps(state, candidates);
         }
         // A postcondition's `present(self.v)` reads the candidate's presence
         // bits (FSpec FR-322 `CW-05`).
         let post_presence = |candidate: &ModelState| self.place_presences(candidate);
-        let (expansion, enabled) = expand_enabled_with_clock_selectors(
+        let (expansion, enabled) = super::walk::expand_enabled_counted(
             self.system,
             state,
             Some(&post_presence),
             Some(&self.clock_selectors),
+            candidates,
         )?;
         let undefined = first_undefined(&expansion.findings);
         let refused = first_refused(&expansion.findings);
@@ -2266,12 +2488,18 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// Data-enabled steps of an untimed subject: no concrete clock guards,
     /// resets, carries or placements.
-    fn free_delay_steps(&self, state: &ModelSimState) -> Result<GuardedSteps, TimedStop> {
-        let (expansion, enabled) = expand_enabled_with_clock_selectors(
+    #[implements("FR-900-AC-5")]
+    fn free_delay_steps(
+        &self,
+        state: &ModelSimState,
+        candidates: Option<&std::cell::Cell<u64>>,
+    ) -> Result<GuardedSteps, TimedStop> {
+        let (expansion, enabled) = super::walk::expand_enabled_counted(
             self.system,
             state,
             None,
             Some(&self.clock_selectors),
+            candidates,
         )?;
         let undefined = first_undefined(&expansion.findings);
         let refused = first_refused(&expansion.findings);
@@ -2499,7 +2727,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             };
             placed.push(PlaceConstraint {
                 place,
-                op: constraint.op(),
+                op: evaluator_clock_op(constraint.op()),
                 bound: constraint.bound().clone(),
             });
         }
@@ -2802,7 +3030,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .ok_or_else(|| stop(BROKEN))?;
                 Ok(PlaceConstraint {
                     place,
-                    op: constraint.op(),
+                    op: evaluator_clock_op(constraint.op()),
                     bound: constraint.bound().clone(),
                 })
             })
@@ -2913,7 +3141,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .ok_or_else(|| stop(BROKEN))?;
                 Ok(PlaceConstraint {
                     place,
-                    op: constraint.op(),
+                    op: evaluator_clock_op(constraint.op()),
                     bound: constraint.bound().clone(),
                 })
             })
@@ -2994,7 +3222,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let reference = model
                 .object_reference(&stored.type_identity, object.object().as_str())
                 .ok()?;
-            (reference.universe() == object.universe()).then_some(stored)
+            (reference.universe() == object.universe()).then_some(stored.as_ref())
         })
     }
 
@@ -3490,7 +3718,7 @@ impl TimedBehaviour {
     pub fn clause_reading(
         &self,
         system: &TimedSystem<'_, '_>,
-        profile: fsl_semantics::check::TemporalProfile,
+        profile: fsl_semantics::source::TemporalProfile,
     ) -> Result<BehaviourReading, MoveRefusal> {
         let len = u64::try_from(self.positions.len()).unwrap_or(u64::MAX);
         if profile.is_bounded() {
@@ -3499,7 +3727,7 @@ impl TimedBehaviour {
             ));
         }
         let timed = self.timed_trace(system, true)?;
-        if profile == fsl_semantics::check::TemporalProfile::Timed {
+        if profile == fsl_semantics::source::TemporalProfile::Timed {
             return Ok(BehaviourReading::Timed(Box::new(timed)));
         }
         Ok(BehaviourReading::Untimed(
@@ -3550,7 +3778,7 @@ impl<L: crate::model_subject::ModelLetters> crate::temporal::TemporalLetters
 {
     fn atom(
         &mut self,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         position: crate::temporal::TemporalPosition,
         meter: &mut filament_exact::Meter,
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {

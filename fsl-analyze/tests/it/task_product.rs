@@ -18,6 +18,8 @@ use ix_trace_rs::trace;
 
 use crate::timed_world::{document, world, DENSE};
 
+mod false_claim;
+
 fn world_with_task(work: u32, deadline: u32) -> crate::timed_world::World {
     world_with_task_bounds(work, work, deadline)
 }
@@ -1039,7 +1041,7 @@ fn task_product_lowering_preserves_each_period_and_deadline() {
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
 
-    let rows = TaskQueueBound::from_checked_task_set(product.plan().task_set)
+    let rows = TaskQueueBound::from_evaluator_task_set(product.plan().task_set)
         .expect("checked tasks fit the FR-418 queue schema");
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].task, "alpha");
@@ -1570,12 +1572,30 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
 #[test]
 fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_routes() {
     let world = world_with_task(2, 1);
+    let model = world.system();
+    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
+    let initial = product.initial().into_iter().next().expect("initial state");
+    let source_step = product
+        .source_steps(&initial)
+        .expect("enabled source transitions")
+        .into_iter()
+        .next()
+        .expect("the task product has a source transition");
     let claim = &world.package.graph().task_sets().claims()[0];
     let node = claim.node_id().expect("the claim has a node").clone();
     let occurrence = claim.occurrence().expect("the claim has an occurrence");
     let payload = TemporalCounterexample::<ModelTransition> {
         initial_state: 0,
-        prefix: Vec::new(),
+        prefix: vec![ModelStep {
+            transition: source_step.source.transition().clone(),
+            post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
+                product
+                    .state_key(&source_step.state)
+                    .expect("source successor key"),
+            ),
+            delay: Some(crate::zone_support::exact(0, 1)),
+        }],
         over_binding: None,
         fairness: Vec::new(),
         kind: CounterexampleKind::Formula,

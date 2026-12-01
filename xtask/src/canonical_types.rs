@@ -51,6 +51,7 @@ use syn::spanned::Spanned;
 use syn::visit::Visit;
 
 use arch_lint::graph;
+use arch_lint::walk::UseLeafKind;
 
 use crate::error::{Error, Result};
 use crate::typestate_scan::shipped_files;
@@ -412,39 +413,33 @@ impl FileScan<'_> {
     }
 
     #[ix_trace_rs::string_edge]
-    fn use_tree(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>) {
-        match tree {
-            syn::UseTree::Path(path) => {
-                prefix.push(path.ident.to_string());
-                self.use_tree(&path.tree, prefix);
-                prefix.pop();
-            }
-            syn::UseTree::Name(name) => {
-                let ident = name.ident.to_string();
-                if ident != "self" {
-                    self.reexport(ident, prefix, false, &name.ident);
+    #[implements("FR-356-AC-10")]
+    fn use_tree(&mut self, tree: &syn::UseTree) {
+        for leaf in arch_lint::walk::use_leaves(tree) {
+            let prefix: Vec<String> = leaf.prefix.iter().map(ToString::to_string).collect();
+            match leaf.kind {
+                UseLeafKind::Name(name) => {
+                    let ident = name.ident.to_string();
+                    if ident != "self" {
+                        self.reexport(ident, &prefix, false, &name.ident);
+                    }
                 }
-            }
-            syn::UseTree::Rename(rename) => {
-                let ident = rename.ident.to_string();
-                if ident != "self" {
-                    self.reexport(ident, prefix, true, &rename.ident);
+                UseLeafKind::Rename(rename) => {
+                    let ident = rename.ident.to_string();
+                    if ident != "self" {
+                        self.reexport(ident, &prefix, true, &rename.ident);
+                    }
                 }
-            }
-            syn::UseTree::Glob(glob) => {
-                let site = self.site(glob);
-                self.reexports.push(Reexport {
-                    ident: String::new(),
-                    glob: true,
-                    root: prefix.first().cloned().unwrap_or_default(),
-                    renamed: false,
-                    site,
-                    package: self.package,
-                });
-            }
-            syn::UseTree::Group(group) => {
-                for item in &group.items {
-                    self.use_tree(item, prefix);
+                UseLeafKind::Glob(glob) => {
+                    let site = self.site(glob);
+                    self.reexports.push(Reexport {
+                        ident: String::new(),
+                        glob: true,
+                        root: prefix.first().cloned().unwrap_or_default(),
+                        renamed: false,
+                        site,
+                        package: self.package,
+                    });
                 }
             }
         }
@@ -578,7 +573,7 @@ impl<'ast> Visit<'ast> for FileScan<'_> {
             return;
         }
         if matches!(node.vis, syn::Visibility::Public(_)) {
-            self.use_tree(&node.tree, &mut Vec::new());
+            self.use_tree(&node.tree);
         }
     }
 
@@ -1838,11 +1833,9 @@ mod tests {
 
     #[test]
     #[trace("TC-748", "FR-273-AC-45")]
-    fn replay_occurrence_key_reexport_names_foundation_owner_path() {
+    fn replay_occurrence_key_reexport_names_semantic_value_owner_path() {
         let source = include_str!("../../fsl-replay/src/lib.rs");
-        assert!(source.contains(
-            "pub use fsl_foundation::source::provenance::{OccurrenceKey, SourceRegion};"
-        ));
+        assert!(source.contains("pub use filament_semantic_value::provenance::OccurrenceKey;"));
         assert!(!source.contains("OccurrenceKey as"));
         assert_no_reexport_finding("OccurrenceKey");
     }

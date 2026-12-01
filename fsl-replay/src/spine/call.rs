@@ -34,12 +34,12 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::diagnostic::{Code, Locus, RefusalRecord};
 use fsl_foundation::source::Source;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::CheckedGraph;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::refusal::OfferedSelection;
 use fsl_semantics::model::state::CompositeBounds;
 use fsl_semantics::value::environment_stage::membership_failure_code;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::lifecycle as front_end;
@@ -311,11 +311,7 @@ impl CallIncomplete {
     /// limits retain their counter name; the session limit reports its
     /// qualified setting name.
     pub fn limits_field(&self) -> &'static str {
-        if self.record.limit_kind == filament_exact::LimitKind::LiveOccurrences {
-            self.setting_name()
-        } else {
-            self.record.limit_kind.as_str()
-        }
+        crate::limits::AccountingLimits::limit_field(self.record.limit_kind)
     }
 
     /// The setting that raises this bound at every entry point (FR-255

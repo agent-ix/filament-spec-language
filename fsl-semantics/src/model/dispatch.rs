@@ -51,7 +51,7 @@ use crate::model::normalize::{EffectiveView, ModelRefusal, ModelRefusalCause};
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::diagnostic::Code;
 
-/// Whether a [`crate::model::domain_package::DomainPackageRef`]'s generalization graph
+/// Whether a [`filament_checked::model::domain_package::DomainPackageRef`]'s generalization graph
 /// is closed. See the module docs: this is not a `DomainPackage` field.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GeneralizationClosure {
@@ -338,10 +338,10 @@ pub(crate) fn link_dispatch_counted(
     // only, filtered by domain-package-level conformance to `receiver_type`.
     let mut subtypes: Vec<DeclarationKey> = Vec::new();
     for entry in view.declarations() {
-        if entry.preimage.owner_effective_type.is_some() {
+        if !entry.is_type() {
             continue; // a member entry, not a type entry.
         }
-        let candidate_subtype = &entry.preimage.original;
+        let candidate_subtype = entry.original();
         if index.is_abstract(candidate_subtype) {
             continue; // D05: an abstract subtype is never a dispatch target.
         }

@@ -18,6 +18,7 @@ use crate::liveness_support::{
     applies, assert_weakly_fair, counter, fixture, fixture_in_mode, instance, is_three, is_zero,
     lasso_of, violated, Fixture,
 };
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Meter};
 use fsl_analyze::model_check::{Product, ProductTransition, PropertyComponent};
 use fsl_eval::simulation::{ExpansionStop, TransitionSystem};
@@ -30,7 +31,6 @@ use fsl_replay::{
     Lasso, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ReachedLimit,
     TemporalCertificateCheck, UndefinedLocus,
 };
-use fsl_semantics::check::FormulaNodeId;
 use fsl_semantics::model::observation::AnchorKind;
 use ix_trace_rs::trace;
 
@@ -129,6 +129,20 @@ fn a_run_with_no_fair_accepting_component_holds_with_a_component_certificate() {
 /// the closure adds a self-loop, which the plain certificate's `Trivial`
 /// witnesses ("no edge to itself") deny, so a proof the core did not check
 /// over the closure is never reported as one it did.
+///
+/// FR-1051-AC-16, route R-35 (components over the stutter closure): over the
+/// closure the claim `always eventually holds(c.value = 3)` is false, since
+/// the run may stutter at value 0 forever and never reach 3.
+///
+/// Hand derivation: the plain certificate lists values 0 to 2 as `Trivial`
+/// components (no edge to itself), true of the plain graph and a
+/// self-consistent proof there. The closure adds a self-loop at each, so the
+/// first `Trivial` component is denied by its own self-loop: the check
+/// rejects it with the witness rule at the value-0 product state, which is the
+/// first component of the certificate (the initial state), and analysis over
+/// the closure never settles the claim `proved`: the same outcome settled
+/// over the stutter closure is `inconclusive`, `certificate-rejected`.
+#[trace("FR-1051-AC-16")]
 #[test]
 fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_closure() {
     let fixture = counter(document(false), "", "always eventually holds(c.value = 3)");
@@ -142,9 +156,29 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
         &Cancel::new(),
     )
     .expect("the request is checked");
+    let initial = certificate.components[0].states[0].clone();
     assert!(
-        matches!(over_closure, TemporalCertificateCheck::Rejected(_)),
+        matches!(&over_closure, TemporalCertificateCheck::Rejected(rejection)
+            if rejection.rule == fsl_replay::CertificateRule::WitnessFails
+                && rejection.at == fsl_replay::CertificateLocus::ProductState(initial)),
         "{over_closure:?}"
+    );
+    let settled = fsl_replay::settle_model_check_over_stutter_closure(
+        &fixture.decide(is_three).expect("the clause is decided"),
+        &ModelCheckLimits::default(),
+        &request,
+        &Cancel::new(),
+        |_| panic!("a holding outcome has no counterexample to replay"),
+    );
+    assert!(
+        matches!(
+            settled.value,
+            fsl_replay::TerminalValue::Inconclusive(
+                fsl_replay::InconclusiveCause::CertificateRejected { .. }
+            )
+        ),
+        "{:?}",
+        settled.value
     );
 }
 
@@ -651,8 +685,9 @@ fn evaluated(
         }
     }
     let mut letters = Positions { values, atom };
+    let evaluator_clause = fixture.clauses[0].evaluator_view();
     evaluate(
-        &fixture.clauses[0],
+        &evaluator_clause,
         trace,
         &mut letters,
         &mut Meter::new(UNLIMITED),
@@ -814,11 +849,17 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
     assert_eq!(value(&again.model, "c"), 3, "position 3 repeats");
     assert_eq!(
         model
-            .state_key(&again.model, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &again.model,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
             .expect("encodes")
             .1,
         model
-            .state_key(&state.model, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state.model,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
             .expect("encodes")
             .1,
         "the stutter returns to the same state"
@@ -894,4 +935,56 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
         );
     }
     assert!(!matches!(run(None).value(), TerminalValue::Incomplete(_)));
+}
+
+/// FR-126-AC-3: monitor states and bindings that share a canonical model key
+/// reuse one retained raw expansion.
+#[cfg(feature = "engine-probe")]
+#[trace("FR-126-AC-3")]
+#[test]
+fn liveness_expands_each_model_key_once() {
+    let fixture = fixture(
+        document(false),
+        CONTRACT,
+        "",
+        "always eventually holds(c.value = 3)",
+        &[("a", 0), ("b", 0)],
+    );
+    // Keep every bound instance proved so the run reaches the next binding;
+    // the shared raw expansion is then observed across both bindings.
+    let letters = fixture.letters(|_| Some(true));
+    let request = fsl_analyze::model_check::ModelCheckRequest {
+        workers: 1,
+        temporal_clock_selections: &fixture.temporal_clock_selections,
+        subject: crate::counter::subject(
+            &fixture.package,
+            &fixture.documents,
+            fixture.initial.clone(),
+            &fixture.keys,
+            UNLIMITED,
+        ),
+        item: fsl_replay::ModelCheckItem::Clause {
+            clause: &fixture.clauses[0],
+            letters: &letters,
+        },
+        max_depth: None,
+        limits: ModelCheckLimits::default(),
+        smt_encoding: Default::default(),
+        smt_run: Default::default(),
+        reductions: Default::default(),
+    };
+    let probe = fsl_analyze::model_check::ModelCheckProbe::default();
+    let outcome =
+        fsl_analyze::model_check::check_model_with_probe_counters(request, &Cancel::new(), &probe)
+            .expect("checked");
+    assert!(
+        matches!(outcome, ModelCheckOutcome::Holds { .. }),
+        "{outcome:?}"
+    );
+    let snapshot = probe.snapshot();
+    assert!(snapshot.product_states > snapshot.distinct_model_keys);
+    assert_eq!(
+        snapshot.raw_liveness_expansions,
+        snapshot.distinct_model_keys
+    );
 }

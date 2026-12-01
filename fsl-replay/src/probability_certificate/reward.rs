@@ -94,7 +94,11 @@ pub(super) fn objective(
         .rewards()
         .iter()
         .find(|reward| {
-            reward.name() == name.as_str() && reward.operation().model() == claim.subject.alias
+            reward.name() == name.as_str()
+                && claim.subject.owns(
+                    reward.operation().model(),
+                    &reward.operation().key().package,
+                )
         })
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     charge(storage, limits.storage_bytes, name.as_str().len() as u64)?;
@@ -150,7 +154,7 @@ pub(super) fn enumerate(
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     profile: RewardProfile,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
     meter: &mut filament_exact::Meter,
@@ -686,7 +690,7 @@ fn step_costs(
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     storage: &mut u64,
     meter: &mut filament_exact::Meter,
     remaining_edges: &mut usize,

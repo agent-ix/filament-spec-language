@@ -155,7 +155,7 @@ fn host_allocation_failed(
 ///
 /// # Errors
 /// Preserves strict-reader refusals and cumulative typed budget denials.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub(crate) fn admit_checked_package_with_budget(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
@@ -173,7 +173,7 @@ pub(crate) fn admit_checked_package_with_budget(
 ///
 /// # Errors
 /// Preserves strict-reader refusals and cumulative typed budget denials.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub(crate) fn admit_checked_package_with_evidence(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,

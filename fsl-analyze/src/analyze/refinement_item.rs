@@ -13,9 +13,9 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -230,7 +230,12 @@ impl<'a> PackageRefinementSubject<'a> {
             .package()
             .refinement(declaration)
             .map_err(|refusal| fsl_replay::PackageRefinementRefusal::Unsupported(refusal.fact))?;
-        let refinement = fsl_replay::PackageRefinement::read(view, input.package(), input)?;
+        let refinement = fsl_replay::PackageRefinement::read(
+            view,
+            input.package(),
+            input,
+            fsl_replay::OpenArgumentRows::Refuse,
+        )?;
         Ok(Self {
             input,
             refinement,

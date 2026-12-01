@@ -10,8 +10,8 @@ use filament_contract_model::{
 };
 use filament_exact::{NodeKey, PathSegment, ScalarLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ExpansionLimits;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, Code};
 use fsl_package::{
     BarePackage, DependencyArtifact, DependencyJoinRefusal, Emission, EmitLimits,
@@ -498,7 +498,7 @@ fn selecting(artifact: &DependencyArtifact, selected: &[&str]) -> Vec<u8> {
     encode_checked_package_v2(
         package.name(),
         &lock,
-        package.graph(),
+        &package.graph().to_owned_wire(),
         CheckedPackageSourceCorrespondenceRef {
             source_map: package.source_map(),
             refinement_step_rows: None,

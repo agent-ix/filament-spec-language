@@ -6,6 +6,8 @@
 //! adapter (`fsl_command::command::run`) and asserts on the output document.
 //! Separately staged extensions retain named ignores.
 
+mod no_initial_plan;
+
 use crate::support::config_version_spine::{spine, Case};
 use fsl_foundation::{AccountingSetting, Setting};
 use ix_trace_rs::trace;
@@ -29,7 +31,7 @@ const PLAN_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
        (result implies convert<Integer>(self.versionNumber) = pre(self.versionNumber) + 1)\n\
        and (not result implies self.versionNumber = pre(self.versionNumber)) }\n";
 
-const MODEL_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
+pub(crate) const MODEL_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.model.complete/v1\";\n\
      model Config = \"example/config-version\";\n";
 
@@ -46,7 +48,7 @@ const BRAKING: &str = "language \"ix:native\" edition \"1-draft\";\n\
      temporal SlowEnough using p over (h: Braking) clock \"model-time\" \
      on origin { always holds(h.v < 30) }\n";
 
-fn source(file: &str) -> Value {
+pub(crate) fn source(file: &str) -> Value {
     json!({"file": file, "authority": "agent-ix", "identity": format!("test:s1-16:{file}"),
         "document": "S116", "formal_revision": 1})
 }
@@ -129,7 +131,7 @@ fn run_plan(unit: &str, mut synthesis: Value) -> (u8, Value) {
     )
 }
 
-fn write_request(directory: &Path, request: &Value) -> (u8, Value) {
+pub(crate) fn write_request(directory: &Path, request: &Value) -> (u8, Value) {
     let path = directory.join("request.json");
     std::fs::write(&path, serde_json::to_vec(request).unwrap()).unwrap();
     match fsl_command::command::run(&path, &crate::negotiation::Fr290) {
@@ -666,11 +668,11 @@ fn executing_a_plan_blocks_only_descendants_of_a_failed_step() {
     assert_eq!(exit, 22, "{value}");
 }
 
-/// FSpec FR-824-AC-1's request, with no `initial`: no step settles `failed` for
-/// want of an initial state. FSpec expects `tested` to run from every state
-/// its domain admits; the FR-752 entry cannot enumerate them yet.
+/// A state-subject request with neither initial states nor a supplied finite
+/// population universe declines before cases, retaining its unbounded roots.
+#[trace("FR-1038-AC-2", "FR-120-AC-38", "FR-752-AC-12", "FR-753-AC-6")]
 #[test]
-fn a_step_consuming_initial_with_none_is_unsupported_never_failed() {
+fn a_step_with_no_initial_or_universe_requires_a_bound_before_cases() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     std::fs::write(
@@ -687,18 +689,23 @@ fn a_step_consuming_initial_with_none_is_unsupported_never_failed() {
             "verification_plan": {"plan": "Release", "seed": 7, "max_trace_length": 8}}}),
     );
     let outcome = &value["verification_plan"];
-    // The FR-752 entry cannot enumerate a domain's initial states, so the step
-    // is `unsupported` with its cause stated, and no step is `failed`.
     let tested = &outcome["dispositions"]["tested"];
-    assert_eq!(tested["status"], "unsupported", "{value}");
-    assert_eq!(
-        tested["result"]["refusal"],
-        json!({"code": "unsupported_projection",
-            "cause": "unsupported-requested-capability", "member": "initial"}),
+    assert_eq!(tested["status"], "declined", "{value}");
+    let refusal = &tested["result"]["refusal"];
+    assert_eq!(refusal["code"], "requires_bound", "{value}");
+    assert_eq!(refusal["cause"], "requires-bound", "{value}");
+    assert_eq!(refusal["member"], "subject", "{value}");
+    assert!(
+        refusal["details"]["domains"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|root| root["key"]["kind"] == "population"),
         "{value}"
     );
+    assert!(tested["result"].get("cases").is_none(), "{value}");
     assert_eq!(outcome["failed_steps"], json!([]), "{value}");
-    assert_ne!(exit, 30, "{value}");
+    assert_eq!(exit, 20, "{value}");
     assert_eq!(
         outcome["inputs"],
         json!({"initial": null, "seed": "7", "max_trace_length": "8", "max_value_bits": null}),
@@ -2193,12 +2200,31 @@ fn an_initial_cross_evaluation_over_a_handoff_directory_returns_the_source_recor
     }
 }
 
+/// FR-267 "Run identity wire": `document`, a clause run over the handoff
+/// [`compile_handoff`] writes, names that package and the claim it drove.
+fn assert_names_handoff_run(document: &Value) {
+    assert_eq!(
+        document["package_id"]["name"], "test:s1-16:unit.native",
+        "{document}"
+    );
+    assert!(document["package_id"]["lock"].is_object(), "{document}");
+    assert_eq!(
+        document["claim"]["node"]["package"], "test:s1-16:unit.native",
+        "{document}"
+    );
+    assert_eq!(
+        document["claim"]["occurrence"],
+        json!({"role": "claim", "ordinal": 0}),
+        "{document}"
+    );
+}
+
 /// FR-931 "Cross-evaluation" (package route): a request the source route
 /// answers with its clause report, a sample its record type refuses, is
 /// answered with the same report, byte-equal and with the same exit code,
 /// over the handoff `{"directory": D}`.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
 fn a_refused_sample_in_a_cross_evaluation_returns_the_source_clause_report() {
     let unit = lasso_unit();
     let directory = tempfile::tempdir().unwrap();
@@ -2215,6 +2241,7 @@ fn a_refused_sample_in_a_cross_evaluation_returns_the_source_clause_report() {
     );
     assert_eq!(code, source_code, "{from_package}\n{from_source}");
     assert_eq!(from_package, from_source);
+    assert_names_handoff_run(&from_package);
 }
 
 /// FR-931 "Cross-evaluation" (package route): an `initial` snapshot with an
@@ -3446,6 +3473,7 @@ fn package_clause_selection_outcomes(
             assert_eq!(actual, expected, "{clause}");
             fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&actual.1).unwrap())
                 .expect("the result reads through the native result reader");
+            assert_names_handoff_run(&actual.1);
             if clause["selection"]["temporal"]["trace"]
                 .get("model")
                 .is_some()
@@ -3497,7 +3525,7 @@ fn package_clause_selection_outcomes(
 /// FR-1039 Outputs: finite observations and distinct lasso slots have the
 /// source outcome, including undefined conditions, with no source file available.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
 fn package_clause_selections_snapshot_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
@@ -3526,7 +3554,7 @@ fn package_clause_selections_snapshot_results_match_source() {
 /// FR-1039 Outputs: model behaviours are re-executed over the package world;
 /// a terminal state's true and undefined conditions retain the source outcomes.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
 fn package_clause_selections_model_results_match_source() {
     for (body, objects, expected) in [
         ("holds(c.versionNumber <= 2)", SelectionObjects::Present, 0),
@@ -3552,7 +3580,7 @@ fn package_clause_selections_model_results_match_source() {
 /// FR-1039 Outputs: timed snapshots use exact intervals, finite completeness
 /// and the lasso period, authenticating the same selected clock occurrence.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
 fn package_clause_selections_timed_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
@@ -4096,7 +4124,13 @@ fn package_clause_selections_timed_samples_match_source() {
 /// Actual shared atoms preserve support positions and caller whitespace; a
 /// differing spelling selects the checked canonical label on both routes.
 #[test]
-#[trace("TC-1295", "FR-501-AC-31", "FR-1039-AC-10", "FR-283-AC-18")]
+#[trace(
+    "TC-1295",
+    "FR-501-AC-31",
+    "FR-1039-AC-10",
+    "FR-283-AC-18",
+    "FR-267-AC-42"
+)]
 fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes() {
     let fixture = include_str!("../corpus/temporal/timestamped-window.native");
     let clocks = json!({"sensor": {"kind": "timestamped_event", "timestamp_unit": "ms"}});
@@ -4244,7 +4278,8 @@ fn package_window_adapter_controls(
     label: &str,
     support_count: usize,
 ) {
-    use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef, SourceRegion};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use fsl_foundation::{Source, SourceIdentity};
     use fsl_replay::spine::{self as replay, ClauseDisposition, TemporalVerdict};
     let limits = replay::SpineLimits::default();
@@ -4284,8 +4319,8 @@ fn package_window_adapter_controls(
         key.clone(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
     );
-    let clause = model
-        .temporal_run_clause(&claim, limits.checking.nodes())
+    let (source_clause, clause) = model
+        .temporal_run_clause_with_source(&claim, limits.checking.nodes())
         .unwrap();
     let source_identity = SourceIdentity::new("agent-ix", "test:s1-16:unit.native");
     let source = |identity: SourceIdentity, bytes: &[u8]| {
@@ -4337,7 +4372,7 @@ fn package_window_adapter_controls(
         .formula()
         .nodes()
         .iter()
-        .position(|node| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
+        .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
         .unwrap();
     let projected = bare.project_holds(&key, first_atom).unwrap();
     let projection = projected.projection();
@@ -4418,7 +4453,7 @@ fn package_window_adapter_controls(
                 progress_capacity: capacity,
                 evaluator: (&bare).into(),
                 name: "StampedPulse",
-                clause: Some((&clause, &key)),
+                clause: Some((&source_clause, &key)),
                 types: model.input().types,
                 trace: &trace,
                 accounting,
@@ -4437,6 +4472,46 @@ fn package_window_adapter_controls(
         full.disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })
     ));
+    // FR-267 "Run identity wire": both library producers over the admitted
+    // package bind it, and the claim they drove.
+    let bound = full.binding.as_deref().expect("the sampled run binds");
+    assert_eq!(&bound.package_id.name[..], "test:s1-16:unit.native");
+    assert_eq!(bound.claim.as_ref().map(|claim| claim.node()), Some(&key));
+    let input = fsl_replay::PackageModelCheckInput::from(model.input());
+    let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
+    let over = replay::OverObject {
+        population: "P".to_owned(),
+        key: "k".to_owned(),
+    };
+    for (name, driven) in [
+        ("StampedPulse", Some((&source_clause, &key))),
+        ("NoSuchClause", None),
+    ] {
+        let report = replay::run_package_snapshots(&replay::PackageSnapshotRequest {
+            sources: &sources,
+            progress_capacity: limits.progress.covered_positions,
+            package: &bare,
+            input: &input,
+            name,
+            clause: driven,
+            packages: &packages,
+            model_limits: limits.model,
+            snapshots: &snapshots,
+            observation_limits: Default::default(),
+            accounting,
+            trace: &trace,
+            over: &over,
+            ledger: None,
+            emit: replay::PackageLimits::default().emit(),
+        })
+        .expect("the snapshot route reports");
+        let bound = report.binding.as_deref().expect("the snapshot run binds");
+        assert_eq!(&bound.package_id.name[..], "test:s1-16:unit.native");
+        assert_eq!(
+            bound.claim.as_ref().map(|claim| claim.node()),
+            driven.map(|(_, key)| key)
+        );
+    }
     let window = full.finite_window.as_ref().unwrap();
     assert_eq!(
         window.support,

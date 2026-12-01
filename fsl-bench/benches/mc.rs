@@ -17,6 +17,8 @@
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use fsl_bench::mc::{self, Work};
+use std::env;
+use std::hint::black_box;
 use std::time::Duration;
 
 /// Ring sizes `(objects, values)`.
@@ -40,7 +42,35 @@ fn states(work: &Work) -> Throughput {
     Throughput::Elements(work.states)
 }
 
+/// Criterion applies its filter after invoking each group, so avoid building
+/// unrelated worlds before it can discard their measurements.
+fn selected_axis(axis: &str) -> bool {
+    let filter = env::args()
+        .skip(1)
+        .find(|argument| !argument.starts_with('-'));
+    let Some(filter) = filter else {
+        return true;
+    };
+    let axes = [
+        "mc/state_graph",
+        "mc/safety",
+        "mc/liveness",
+        "mc/frame_candidates",
+        "mc/observation",
+    ];
+    let selected = axes
+        .iter()
+        .find(|candidate| filter.starts_with(**candidate) || candidate.starts_with(&filter));
+    match selected {
+        Some(selected) => *selected == axis,
+        None => true,
+    }
+}
+
 fn state_graph(c: &mut Criterion) {
+    if !selected_axis("mc/state_graph") {
+        return;
+    }
     let mut group = group(c, "mc/state_graph");
     for symmetric in [false, true] {
         let label = if symmetric { "symmetric" } else { "plain" };
@@ -58,6 +88,9 @@ fn state_graph(c: &mut Criterion) {
 }
 
 fn safety(c: &mut Criterion) {
+    if !selected_axis("mc/safety") {
+        return;
+    }
     let mut group = group(c, "mc/safety");
     for deadlock in [false, true] {
         let label = if deadlock { "deadlock" } else { "invariant" };
@@ -75,6 +108,9 @@ fn safety(c: &mut Criterion) {
 }
 
 fn liveness(c: &mut Criterion) {
+    if !selected_axis("mc/liveness") {
+        return;
+    }
     let mut group = group(c, "mc/liveness");
     for (n, k) in RINGS {
         let world =
@@ -91,6 +127,9 @@ fn liveness(c: &mut Criterion) {
 }
 
 fn frame_candidates(c: &mut Criterion) {
+    if !selected_axis("mc/frame_candidates") {
+        return;
+    }
     let mut group = group(c, "mc/frame_candidates");
     for (m, r) in WIDES {
         let world = mc::wide(m, r, &fsl_cst::ParserContext::new()).expect("the model builds");
@@ -106,14 +145,17 @@ fn frame_candidates(c: &mut Criterion) {
 }
 
 fn observation(c: &mut Criterion) {
+    if !selected_axis("mc/observation") {
+        return;
+    }
     let mut group = group(c, "mc/observation");
     for records in UNRELATED {
         let world =
             mc::observation(records, &fsl_cst::ParserContext::new()).expect("the model builds");
-        let work = mc::run_observation(&world).expect("the item holds");
-        group.throughput(states(&work));
+        let (system, state) = mc::observation_case(&world).expect("the system observes its state");
+        group.throughput(Throughput::Elements(1));
         group.bench_with_input(BenchmarkId::from_parameter(records), &(), |b, ()| {
-            b.iter(|| mc::run_observation(&world))
+            b.iter(|| system.observe(black_box(&state)))
         });
     }
     group.finish();

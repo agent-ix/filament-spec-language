@@ -29,8 +29,8 @@
 //!   retained byte against `zone_check.*` and `analysis.retained_bytes`; the
 //!   item's `max_states` and `max_transitions` bound its states and edges.
 
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_foundation::Setting;
 use fsl_route::Mode;
@@ -101,13 +101,14 @@ pub(super) fn item<'a>(
         .collect();
     let first_release = releases.first()?;
     let model = first_release.operation().model();
-    if releases
-        .iter()
-        .any(|release| release.operation().model() != model)
-    {
+    let package = &first_release.operation().key().package;
+    if releases.iter().any(|release| {
+        release.operation().model() != model || &release.operation().key().package != package
+    }) {
         return None;
     }
     let model = model.to_owned();
+    let package = package.to_owned();
     let claim_name = checked_claim.name.clone();
     let checked_claim: &'a fsl_semantics::check::CheckedScheduleClaim = checked_claim;
     let claim = claim.clone();
@@ -126,7 +127,9 @@ pub(super) fn item<'a>(
                 Ok(system) => system,
                 Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
             };
-            let timed = match fsl_eval::simulation::model::TimedSystem::new(&system, &model) {
+            let timed = match fsl_eval::simulation::model::TimedSystem::in_package(
+                &system, &model, &package,
+            ) {
                 Ok(timed) => timed,
                 Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
             };

@@ -3,6 +3,8 @@
 //! evaluated through the one clause evaluator over a concrete state of
 //! ADR-020 §8's ring buffer (`tests/support/ring_queue.rs`).
 
+use std::sync::Arc;
+
 use std::collections::BTreeMap;
 
 use filament_eval::Evaluation;
@@ -104,22 +106,22 @@ impl World {
         let ring = |field: &str| key(RING, &format!("Ring/{field}"));
         let slot = |field: &str| key(RING, &format!("Slot/{field}"));
         let rings = BTreeMap::from([(
-            "r".to_owned(),
-            StateObject {
+            Arc::<str>::from("r"),
+            Arc::new(StateObject {
                 type_identity: key(RING, "Ring"),
                 fields: BTreeMap::from([
                     (ring("head"), integer(head)),
                     (ring("size"), integer(size)),
                 ]),
-            },
+            }),
         )]);
         let slots = values
             .iter()
             .enumerate()
             .map(|(index, value)| {
                 (
-                    keys[index].to_owned(),
-                    StateObject {
+                    Arc::<str>::from(keys[index]),
+                    Arc::new(StateObject {
                         type_identity: key(RING, "Slot"),
                         fields: BTreeMap::from([
                             (slot("ring"), Value::Reference(self.reference("Ring", "r"))),
@@ -129,12 +131,15 @@ impl World {
                             ),
                             (slot("value"), integer(*value)),
                         ]),
-                    },
+                    }),
                 )
             })
             .collect();
         ModelState {
-            populations: BTreeMap::from([(key(RING, "rings"), rings), (key(RING, "slots"), slots)]),
+            populations: BTreeMap::from([
+                (key(RING, "rings"), Arc::new(rings)),
+                (key(RING, "slots"), Arc::new(slots)),
+            ]),
             extents: Vec::new(),
         }
     }
@@ -166,7 +171,7 @@ impl World {
         };
         evaluate_refinement_row(
             &self.package,
-            &queue.fields[index].expression,
+            &queue.fields[index].expression.evaluator_view(),
             &self.observe(state),
             vec![Value::Reference(self.reference("Ring", "r"))],
             meter,
@@ -293,7 +298,7 @@ fn a_form_charges_one_work_unit_per_object_visited() {
     };
     evaluate_refinement_row(
         &world.package,
-        &queue.fields[USED].expression,
+        &queue.fields[USED].expression.evaluator_view(),
         &environment,
         vec![Value::Reference(world.reference("Ring", "r"))],
         &mut Meter::new(UNLIMITED),
@@ -509,19 +514,23 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
     assert_eq!(render(&wide.value(&full, TOTAL)), render(&integer(3)));
     // Move both slots to a ring `q`, so none satisfies `s.ring = self`.
     let mut moved = full;
-    let rings = moved
-        .populations
-        .get_mut(&key(RING, "rings"))
-        .expect("rings");
+    let rings = Arc::make_mut(
+        moved
+            .populations
+            .get_mut(&key(RING, "rings"))
+            .expect("rings"),
+    );
     let ring = rings["r"].clone();
-    rings.insert("q".to_owned(), ring);
-    for slot in moved
-        .populations
-        .get_mut(&key(RING, "slots"))
-        .expect("slots")
-        .values_mut()
+    rings.insert(Arc::<str>::from("q"), ring);
+    for slot in Arc::make_mut(
+        moved
+            .populations
+            .get_mut(&key(RING, "slots"))
+            .expect("slots"),
+    )
+    .values_mut()
     {
-        slot.fields.insert(
+        Arc::make_mut(slot).fields.insert(
             key(RING, "Slot/ring"),
             Value::Reference(wide.reference("Ring", "q")),
         );

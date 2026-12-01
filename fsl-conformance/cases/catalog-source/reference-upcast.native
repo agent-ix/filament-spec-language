@@ -1,0 +1,8 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+model M = "catalog/reference-upcast";
+body Accept using v on M::Widget::accept(x) { true }
+body AcceptChild using v on M::Widget::acceptChild(x) { true }
+invariant Invoke using v on M::Widget at current {
+  let a = self.child in self.accept(a)
+}

@@ -17,11 +17,12 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{
     BinaryOperator, BuiltinType, DeclarationSpans, Expression, ExpressionSpans,
     FunctionDeclaration, TypeForm,
 };
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef, SourceRegion};
+use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SemanticCheckRefusal;
@@ -120,6 +121,7 @@ pub(in crate::emit) mod source_objects;
 mod source_record_rows;
 mod source_tuple_rows;
 mod source_union_rows;
+mod stack_safe_walks;
 mod state_graph_claim;
 mod state_transition;
 mod step_relation;
@@ -227,18 +229,18 @@ fn h() -> FunctionDeclaration {
     )
 }
 
-fn graph_of(functions: Vec<FunctionDeclaration>) -> fsl_semantics::check::CheckedGraph {
+fn graph_of(functions: Vec<FunctionDeclaration>) -> fsl_semantics::CheckedGraph {
     graph_of_named("pkg", functions)
 }
 
 fn graph_of_named(
     package_name: &str,
     functions: Vec<FunctionDeclaration>,
-) -> fsl_semantics::check::CheckedGraph {
+) -> fsl_semantics::CheckedGraph {
     let mut declarations = PackageDeclarations::new(
         source(),
         package_name,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.functions = functions;
     declarations
@@ -275,8 +277,11 @@ fn tree() -> CheckedPackage {
         [],
     )
     .expect("FR-143 admits Tree");
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = types;
     CheckedPackage::link(
         declarations
@@ -1012,8 +1017,11 @@ pub(super) fn nodes(wire: &Value) -> &[Value] {
 #[test]
 fn a_function_identity_survives_emission_and_the_i2_read() {
     let checked = |functions| {
-        let mut declarations =
-            PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+        let mut declarations = PackageDeclarations::new(
+            source(),
+            "pkg",
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
         declarations.functions = functions;
         declarations
             .check(
@@ -1616,8 +1624,11 @@ fn declared_types(
     enums: Vec<fsl_semantics::check::EnumBinding>,
     functions: Vec<FunctionDeclaration>,
 ) -> CheckedPackage {
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = point_and_pair_types();
     declarations.enums = enums;
     declarations.functions = functions;
@@ -1777,8 +1788,11 @@ fn a_declared_name_segment_that_is_no_identifier_refuses_by_that_segment() {
         [],
     )
     .expect("the environment admits the shape");
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = types;
     let refusals = declarations
         .check(
@@ -2055,14 +2069,17 @@ fn a_recursion_group_holding_an_application_is_written() {
 #[trace("FR-093-AC-7", "TC-416")]
 #[test]
 fn an_empty_package_refuses_during_check() {
-    let refusals =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default())
-            .check(
-                CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-            )
-            .expect_err("an empty package has no graph to emit");
+    let refusals = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    )
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+    )
+    .expect_err("an empty package has no graph to emit");
     assert!(matches!(
         refusals.as_slice(),
         [SemanticCheckRefusal { cause, .. }]
@@ -2456,11 +2473,11 @@ fn call_source() -> RawSourceRef {
 }
 
 /// `functions`, checked (not yet linked) against [`call_source`].
-fn checked_call_package(functions: Vec<FunctionDeclaration>) -> fsl_semantics::check::CheckedGraph {
+fn checked_call_package(functions: Vec<FunctionDeclaration>) -> fsl_semantics::CheckedGraph {
     let mut declarations = PackageDeclarations::new(
         call_source(),
         "pkg",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.functions = functions;
     declarations
@@ -2475,7 +2492,7 @@ fn checked_call_package(functions: Vec<FunctionDeclaration>) -> fsl_semantics::c
 /// The call node's own key and (identity, role, ordinal) occurrence,
 /// resolved against `checked`.
 fn call_identity_and_location(
-    checked: &fsl_semantics::check::CheckedGraph,
+    checked: &fsl_semantics::CheckedGraph,
 ) -> (NodeKey, Origin, Location) {
     let identity = checked
         .semantic_graph()
@@ -2620,8 +2637,11 @@ fn generated_nodes_are_placed_at_their_enclosing_declaration() {
         fsl_foundation::SourceIdentity::new("a", "u"),
         INT_TEXT,
     );
-    let mut declarations =
-        PackageDeclarations::new(source, "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source,
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.functions = vec![inc_read_from_text()];
     let package = CheckedPackage::link(
         declarations
@@ -2839,8 +2859,11 @@ pub(super) fn q_and_t_package_over(
         None,
         Expression::binary(BinaryOperator::Equal, square(), square()),
     );
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = TypeEnvironment::default().with_units(units);
     declarations.aliases = vec![("Length".to_owned(), ValueType::Quantity(metre))];
     declarations.functions = vec![q, t()];
@@ -3810,7 +3833,7 @@ fn dependency(name: &str) -> CheckedPackage {
     CheckedPackage::link(graph_of_named(name, vec![t_read_from_text()]))
 }
 
-fn root_graph() -> fsl_semantics::check::CheckedGraph {
+fn root_graph() -> fsl_semantics::CheckedGraph {
     graph_of(vec![f()])
 }
 
@@ -4196,10 +4219,11 @@ fn e4_refuses_a_conflicting_diamond() {
 /// inheriting `attemptUpdate` (FR-114-AC-4).
 fn config_version_model(with_sub: bool) -> fsl_semantics::model::intake::SelectedModel {
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-        NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord, ValueTypeRef,
+        DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType,
+        ObjectTypeRecord, OperationEffect, OperationMemberRecord, ValueTypeRef,
     };
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
@@ -4305,7 +4329,7 @@ const VERSION_UNCHANGED: &str =
 fn check_attempt_unit(
     unit: &str,
     with_sub: bool,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-309"),

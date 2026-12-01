@@ -9,12 +9,12 @@
 //! as the zone search, its certificate check and the replay of its
 //! counterexample (FR-237, through `replay_model_trace`'s timed reading).
 
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, TimedSubjectRefusal,
     TimedSystem, DEFAULT_MAX_CLOCKS,
 };
 use fsl_eval::simulation::NotSimulated;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{RequestIndex, Setting, SettingLimits};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -501,7 +501,7 @@ mod tests {
         };
         let silent = zone_bounds(&form, EngineBounds::default());
         assert_eq!(zone_limits(&silent), published);
-        assert_eq!(certificate_limits(&silent).max_check_work, 100_000_000);
+        assert_eq!(certificate_limits(&silent).max_check_work, 100_000);
 
         let mut caller = EngineBounds::default();
         assert!(caller.set(Setting::ZoneCheckMaxSymbolicStates, 2));
@@ -561,7 +561,7 @@ mod tests {
         .expect("a valid node key");
         let domains = fsl_semantics::family::ClaimExtent::from_domains(
             [(
-                fsl_foundation::bound::DomainKey::Node { node, path: vec![] },
+                filament_semantic_value::bound::DomainKey::Node { node, path: vec![] },
                 fsl_foundation::bound::DomainKind::Integer,
             )]
             .into(),

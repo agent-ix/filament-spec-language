@@ -152,13 +152,12 @@ pub fn settle_state_graph(
             if !held {
                 return record_of(Row::failed(), instance, method, None, None);
             }
-            if let Err(refusal) = StateGraphIdentity::resolve(
+            if let Err(refusal) = StateGraphIdentity::resolve_for_run(
+                &subject.simulation,
                 package,
-                subject.simulation.packages,
                 claim,
                 temporal_clock_selections,
                 cancel,
-                subject.simulation.emit,
             ) {
                 let row = match refusal {
                     ClauseRootRefusal::Cancelled(source) => {

@@ -21,15 +21,45 @@ pub fn universe_form(universe: &UniverseId) -> Json {
 }
 
 /// A node id as `{"package": S, "path": [S | node id, ...], "ordinal": N}`.
+///
+/// Nested ids are written from an explicit heap stack, so an id of any depth
+/// runs on a small native stack.
 fn node_form(node: NodeKeyView<'_>) -> Json {
-    let path = node
-        .path()
-        .map(|segment| match segment {
-            PathSegmentView::Text(text) => Json::String(text.to_owned()),
-            PathSegmentView::Node(nested) => node_form(nested),
-        })
-        .collect::<Vec<_>>();
-    json!({"package": node.package(), "path": path, "ordinal": node.ordinal()})
+    struct Frame<'a> {
+        node: NodeKeyView<'a>,
+        segments: std::vec::IntoIter<PathSegmentView<'a>>,
+        built: Vec<Json>,
+    }
+    impl<'a> Frame<'a> {
+        fn open(node: NodeKeyView<'a>) -> Self {
+            Self {
+                segments: node.path().collect::<Vec<_>>().into_iter(),
+                built: Vec::new(),
+                node,
+            }
+        }
+    }
+    let mut stack = vec![Frame::open(node)];
+    let mut done = Json::Null;
+    while let Some(top) = stack.last_mut() {
+        match top.segments.next() {
+            Some(PathSegmentView::Text(text)) => top.built.push(Json::String(text.to_owned())),
+            Some(PathSegmentView::Node(nested)) => stack.push(Frame::open(nested)),
+            None => {
+                let Some(frame) = stack.pop() else { break };
+                let mut object = Map::new();
+                object.insert("package".to_owned(), Json::from(frame.node.package()));
+                object.insert("path".to_owned(), Json::Array(frame.built));
+                object.insert("ordinal".to_owned(), Json::from(frame.node.ordinal()));
+                let form = Json::Object(object);
+                match stack.last_mut() {
+                    Some(parent) => parent.built.push(form),
+                    None => done = form,
+                }
+            }
+        }
+    }
+    done
 }
 
 /// The effective id as `{"owner_effective_type": E | null, "original":
@@ -83,43 +113,107 @@ pub(crate) fn read_universe(form: &Json, path: &mut Path) -> Result<UniverseId, 
     read_node(form, path).map(UniverseId::new)
 }
 
+/// The node id `form` spells, read from an explicit heap stack so an id of
+/// any depth runs on a small native stack. `path` is the same position the
+/// reader names in a refusal, and is restored on return.
 fn read_node(form: &Json, path: &mut Path) -> Result<NodeKey, ReadStop> {
-    let object = closed(form, &["package", "path", "ordinal"], path)?;
-    let package = match &object["package"] {
-        Json::String(package) => package.clone(),
-        _ => return Err(wrong_kind_at(path, "package")),
-    };
-    let Some(segments) = object["path"].as_array() else {
-        return Err(wrong_kind_at(path, "path"));
-    };
-    let ordinal = match object["ordinal"].as_u64() {
-        Some(ordinal) if ordinal <= MAX_NODE_ORDINAL => ordinal,
-        Some(_) => {
-            return Err(defect_below(
-                Code::InvalidRuntimeInput,
-                "invalid-value",
-                path,
-                &["ordinal"],
-            ))
-        }
-        None => return Err(wrong_kind_at(path, "ordinal")),
-    };
-    let mut path_segments = Vec::with_capacity(segments.len());
-    for (index, segment) in segments.iter().enumerate() {
-        let position = index.to_string();
-        path.push("path");
-        path.push(&position);
-        let read = match segment {
-            Json::String(text) => Ok(PathSegment::Text(text.clone())),
-            Json::Object(_) => read_node(segment, path).map(PathSegment::Node),
-            _ => Err(wrong_kind(path)),
-        };
-        path.pop();
-        path.pop();
-        path_segments.push(read?);
+    struct Frame<'a> {
+        package: String,
+        ordinal: u64,
+        segments: std::iter::Enumerate<std::slice::Iter<'a, Json>>,
+        built: Vec<PathSegment>,
     }
-    NodeKey::new(package, path_segments, ordinal)
-        .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
+    fn open<'a>(form: &'a Json, path: &Path) -> Result<Frame<'a>, ReadStop> {
+        let object = closed(form, &["package", "path", "ordinal"], path)?;
+        let package = match &object["package"] {
+            Json::String(package) => package.clone(),
+            _ => return Err(wrong_kind_at(path, "package")),
+        };
+        let Some(segments) = object["path"].as_array() else {
+            return Err(wrong_kind_at(path, "path"));
+        };
+        let ordinal = match object["ordinal"].as_u64() {
+            Some(ordinal) if ordinal <= MAX_NODE_ORDINAL => ordinal,
+            Some(_) => {
+                return Err(defect_below(
+                    Code::InvalidRuntimeInput,
+                    "invalid-value",
+                    path,
+                    &["ordinal"],
+                ))
+            }
+            None => return Err(wrong_kind_at(path, "ordinal")),
+        };
+        Ok(Frame {
+            package,
+            ordinal,
+            built: Vec::with_capacity(segments.len()),
+            segments: segments.iter().enumerate(),
+        })
+    }
+
+    // Segment positions pushed onto `path` and not yet popped, two names each.
+    let mut pushed = 0usize;
+    let outcome = 'walk: {
+        let mut stack = match open(form, path) {
+            Ok(frame) => vec![frame],
+            Err(stop) => break 'walk Err(stop),
+        };
+        loop {
+            let Some(top) = stack.last_mut() else {
+                break 'walk Err(defect(Code::InvalidRuntimeInput, "invalid-value", path));
+            };
+            match top.segments.next() {
+                Some((index, segment)) => {
+                    let position = index.to_string();
+                    path.push("path");
+                    path.push(&position);
+                    pushed += 2;
+                    match segment {
+                        Json::String(text) => {
+                            top.built.push(PathSegment::Text(text.clone()));
+                            path.pop();
+                            path.pop();
+                            pushed -= 2;
+                        }
+                        Json::Object(_) => match open(segment, path) {
+                            Ok(frame) => stack.push(frame),
+                            Err(stop) => break 'walk Err(stop),
+                        },
+                        _ => break 'walk Err(wrong_kind(path)),
+                    }
+                }
+                None => {
+                    let Some(frame) = stack.pop() else {
+                        break 'walk Err(defect(Code::InvalidRuntimeInput, "invalid-value", path));
+                    };
+                    let key = match NodeKey::new(frame.package, frame.built, frame.ordinal) {
+                        Ok(key) => key,
+                        Err(_) => {
+                            break 'walk Err(defect(
+                                Code::InvalidRuntimeInput,
+                                "invalid-value",
+                                path,
+                            ))
+                        }
+                    };
+                    match stack.last_mut() {
+                        Some(parent) => {
+                            parent.built.push(PathSegment::Node(key));
+                            path.pop();
+                            path.pop();
+                            pushed -= 2;
+                        }
+                        None => break 'walk Ok(key),
+                    }
+                }
+            }
+        }
+    };
+    for _ in 0..pushed {
+        path.pop();
+    }
+    outcome
 }
 
 /// The effective id `form` spells, at `path`.
@@ -165,4 +259,34 @@ pub(crate) fn is_effective_form(form: &Json) -> bool {
 /// a universe.
 pub fn node_key_form(node: &NodeKey) -> Json {
     node_form(node.view())
+}
+
+#[cfg(test)]
+mod deep_node_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: a node id nested 100,000 deep is written and read back
+    /// on a 512 KiB stack.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn deep_node_id_round_trips_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut key = NodeKey::new("p", vec![PathSegment::Text("t".into())], 0)
+                    .expect("the leaf id is valid");
+                for _ in 0..100_000 {
+                    key = NodeKey::new("p", vec![PathSegment::Node(key)], 0)
+                        .expect("the nested id is valid");
+                }
+                let form = node_key_form(&key);
+                let read = read_node(&form, &mut Path::new()).expect("the form reads back");
+                assert!(read == key);
+                fsl_foundation::node_wire::discard_node_json(form);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the writer and reader do not overflow the stack");
+    }
 }

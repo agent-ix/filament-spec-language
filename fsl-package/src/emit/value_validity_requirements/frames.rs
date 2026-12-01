@@ -17,9 +17,10 @@ use filament_contract_model::{
     CheckedSourceMapEntry, CheckedSourceRef, CheckedTerm, PathConditionFrame, PathConditionFrameId,
 };
 use filament_exact::NodeKey;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::wire_id::StructuralIds;
-use fsl_semantics::check::{Capability, CheckedGraph, RequirementRecord};
+use fsl_semantics::check::{Capability, RequirementRecord};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{EmitRefusal, Omitted};
@@ -52,18 +53,18 @@ struct Candidate {
 }
 
 #[derive(Default)]
-struct Table {
+struct Table<'visit> {
     rows: Vec<Candidate>,
     lookup: HashMap<(Option<usize>, usize, u64, bool), usize>,
     /// Whether an owner's walk has touched the row yet.
     touched: Vec<bool>,
     /// The rows the current owner's walk touched first, in visit order.
     first_touched: Vec<usize>,
-    /// The node, syntax owner, scope and per-node syntax ordinal of each visit.
-    visited: Vec<(usize, usize, bool, usize)>,
+    /// Consume visits as they occur; guard-only walks retain no visit history.
+    on_visit: Option<&'visit mut dyn FnMut(Visit)>,
 }
 
-impl Table {
+impl Table<'_> {
     fn intern(
         &mut self,
         parent: Option<usize>,
@@ -109,7 +110,7 @@ struct SyntaxContext {
 
 enum Task<'a> {
     /// Leave the node at the position: its body is fully walked.
-    Leave(usize),
+    Leave(usize, Option<usize>),
     Node(&'a CheckedNodeId, Option<usize>, SyntaxContext),
     Term(&'a CheckedTerm, Option<usize>, SyntaxContext),
 }
@@ -215,6 +216,7 @@ impl<'a> Walk<'a> {
 
     /// Walk the body rooted at `root`: the terminal frame of every
     /// application occurrence, keyed by node position and occurrence.
+    #[implements("FSpec-FR-825-AC-11")]
     #[ix_trace_rs::string_edge]
     fn owner(
         &mut self,
@@ -223,7 +225,7 @@ impl<'a> Walk<'a> {
         derive: bool,
         syntax_measure: bool,
         visits: &mut HashMap<usize, usize>,
-        table: &mut Table,
+        table: &mut Table<'_>,
     ) -> HashMap<(usize, u64), Option<usize>> {
         let mut derived = HashMap::new();
         let mut pending = vec![Task::Node(
@@ -236,7 +238,7 @@ impl<'a> Walk<'a> {
             },
         )];
         let mut next_scope = 1_usize;
-        let mut syntax_visits = HashMap::<(usize, usize), usize>::new();
+        let mut syntax_visits = HashMap::<usize, HashMap<usize, usize>>::new();
         // The nodes whose bodies the walk is inside. A reference back to one is
         // a recursive call: the walk does not enter it again, so a recursive
         // owner is walked once, not without end. The owner's own function node
@@ -245,8 +247,13 @@ impl<'a> Walk<'a> {
         let mut active = HashSet::from([root_owner]);
         while let Some(task) = pending.pop() {
             match task {
-                Task::Leave(position) => {
+                Task::Leave(position, scope) => {
                     active.remove(&position);
+                    if let Some(scope) = scope {
+                        // No pending task can refer to a completed callee's
+                        // syntax scope. Keep only scopes still on the walk.
+                        syntax_visits.remove(&scope);
+                    }
                 }
                 Task::Node(id, terminal, mut syntax) => {
                     let Some(position) = self.position(id) else {
@@ -262,19 +269,36 @@ impl<'a> Walk<'a> {
                     // active set stops recursive call cycles; the package-wide
                     // owner loop still derives each function's records under
                     // that function's own owner.
+                    let mut completed_scope = None;
                     if self.nodes[position].node_tag.as_ref() == "function" {
                         syntax.owner = position;
                         syntax.measure = false;
                         syntax.scope = next_scope;
                         next_scope = next_scope.saturating_add(1);
+                        // A saturated scope id can be reused; retain its
+                        // counters just as the original walk did.
+                        if syntax.scope != usize::MAX {
+                            completed_scope = Some(syntax.scope);
+                        }
                     }
-                    let syntax_counter = syntax_visits.entry((syntax.scope, position)).or_default();
+                    let syntax_counter = syntax_visits
+                        .entry(syntax.scope)
+                        .or_default()
+                        .entry(position)
+                        .or_default();
                     let syntax_ordinal = *syntax_counter;
                     *syntax_counter += 1;
                     let visit = visits.entry(position).or_default();
-                    table
-                        .visited
-                        .push((position, syntax.owner, syntax.measure, syntax_ordinal));
+                    if let Some(on_visit) = &mut table.on_visit {
+                        on_visit(Visit {
+                            owner: root_owner,
+                            syntax_owner: syntax.owner,
+                            syntax_measure: syntax.measure,
+                            syntax_ordinal,
+                            measure: syntax_measure,
+                            node: position,
+                        });
+                    }
                     let occurrence = self.expression_ordinal(position, *visit);
                     *visit += 1;
                     let node = &self.nodes[position];
@@ -283,7 +307,7 @@ impl<'a> Walk<'a> {
                     {
                         derived.insert((position, expression_ordinal), terminal);
                     }
-                    pending.push(Task::Leave(position));
+                    pending.push(Task::Leave(position, completed_scope));
                     pending.push(Task::Term(&node.body, terminal, syntax));
                 }
                 Task::Term(term, terminal, syntax) => match term {
@@ -417,72 +441,49 @@ pub(super) struct Visit {
     pub(super) node: usize,
 }
 
-/// Every visit of the package-wide owner walk over `nodes`, in walk order: the
+/// Consume every kept visit of the package-wide owner walk over `nodes`: the
 /// function owners in FR-322's order, each owner's body and then its
-/// termination measure.
+/// termination measure. Consumers retain only the fields they need, rather
+/// than keeping a second package-wide copy of all transitive visits.
+#[implements("FSpec-FR-825-AC-11")]
 pub(super) fn visits(
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     keep: &[bool],
-) -> Vec<Visit> {
+    mut on_visit: impl FnMut(Visit),
+) {
     let index = positions(nodes);
     let mut walk = Walk {
         nodes,
         index: &index,
         resolved: HashMap::new(),
     };
-    let mut table = Table::default();
+    let mut kept_visit = |visit: Visit| {
+        if keep[visit.node] {
+            on_visit(visit);
+        }
+    };
+    let mut table = Table {
+        on_visit: Some(&mut kept_visit),
+        ..Table::default()
+    };
     let mut counters = HashMap::<usize, usize>::new();
-    let mut found = Vec::new();
     for owner in owner_order(nodes, source_map) {
         let Some(root) = function_body_root(&nodes[owner].body) else {
             continue;
         };
         walk.owner(owner, root, true, false, &mut counters, &mut table);
-        found.extend(
-            table
-                .visited
-                .drain(..)
-                .filter(|&(node, _, _, _)| keep[node])
-                .map(
-                    |(node, syntax_owner, syntax_measure, syntax_ordinal)| Visit {
-                        owner,
-                        syntax_owner,
-                        syntax_measure,
-                        syntax_ordinal,
-                        measure: false,
-                        node,
-                    },
-                ),
-        );
         if let Some(measure) = function_measure_root(&nodes[owner].body) {
             walk.owner(owner, measure, false, true, &mut counters, &mut table);
-            found.extend(
-                table
-                    .visited
-                    .drain(..)
-                    .filter(|&(node, _, _, _)| keep[node])
-                    .map(
-                        |(node, syntax_owner, syntax_measure, syntax_ordinal)| Visit {
-                            owner,
-                            syntax_owner,
-                            syntax_measure,
-                            syntax_ordinal,
-                            measure: true,
-                            node,
-                        },
-                    ),
-            );
         }
     }
-    found
 }
 
 /// The frames some record's chain holds, in the reader's canonical order, and
 /// each candidate row's id in that table.
 fn canonical(
     nodes: &[CheckedSemanticNodeV2],
-    table: &Table,
+    table: &Table<'_>,
     mut touched_by: Vec<(usize, Vec<usize>)>,
     terminals: &[usize],
 ) -> Result<(Vec<PathConditionFrame>, Vec<usize>), EmitRefusal> {
@@ -599,7 +600,6 @@ pub(super) fn derive(
             walk.owner(position, measure, false, true, &mut visits, &mut table);
         }
         touched_by.push((position, table.take_owner_touches()));
-        table.visited.clear();
         let Some(records) = records_of.get(owner_id) else {
             continue;
         };
@@ -700,7 +700,6 @@ pub(super) fn rederive(
             walk.owner(position, measure, false, true, &mut visits, &mut table);
         }
         touched_by.push((position, table.take_owner_touches()));
-        table.visited.clear();
         for &(at, application, occurrence) in wanted.get(&position).into_iter().flatten() {
             terminals[at] = derived
                 .get(&(application, occurrence))

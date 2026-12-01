@@ -6,7 +6,7 @@
 //!
 //! # Design note: re-deriving the domain package's effective view
 //!
-//! `check::CheckedGraph` resolves a state clause's context and operation
+//! `CheckedGraph` resolves a state clause's context and operation
 //! frame only as opaque [`EffectiveId`]s (ADR-013 O-05): the raw producer
 //! identity strings, population declarations and operation effect frames
 //! that admission needs to validate a document against are not retained on
@@ -14,7 +14,7 @@
 //! consumed by `Lowering` and discarded). This module (which the model ->
 //! check import edge must stay empty, FR-074-AC-3, so it never names that
 //! type directly) re-admits and re-normalizes each of the caller's own
-//! `check::CheckedGraph::model_selections()`'s domain packages, passed in
+//! `CheckedGraph::model_selections()`'s domain packages, passed in
 //! as [`ClauseFacts`] and `&[DomainPackageRef]`, through the same
 //! [`crate::model::intake`]/[`crate::model::normalize`]
 //! pipeline `crate::model::intake::admit_unit` already runs at compile time
@@ -33,13 +33,13 @@ use filament_exact::{
 };
 pub use filament_semantic_value::admission::{AdmissionRecord, PathStep};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::diagnostic::{BudgetDenial, Code, LimitExceeded, ALLOCATION_FAILED};
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 
 use crate::model::accounting::ModelNormalizationLimits;
-use crate::model::domain_package::{DomainPackage, DomainPackageRef, OperationEffect};
+use crate::model::domain_package::{DomainPackage, OperationEffect};
 use crate::model::intake::{admit_selections, read_records, PackageInput};
 use crate::model::intake::{
     normalize_model_with_provenance, NormalizedModel, NormalizedModelProvenance, UnitIntakeCause,
@@ -48,12 +48,13 @@ use crate::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use crate::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
 use crate::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::declaration::TypeEnvironment;
 
 // ---------------------------------------------------------------------------
 // Clause facts (the model -> check edge must stay empty, FR-074-AC-3): the
 // plain model-level facts a caller reads off its own `check::
-// CheckedStateClause`/`check::CheckedGraph` and passes in here, so this
+// CheckedStateClause`/`CheckedGraph` and passes in here, so this
 // module depends on no `check` type. `fsl-replay/src/spine/clause.rs`
 // builds these from the checked package it already holds.
 // ---------------------------------------------------------------------------
@@ -533,7 +534,7 @@ pub fn admit_protocol_reference_seeds(
     seeds: &[(ObjectReference, filament_exact::NodeKey, Vec<PathStep>)],
     clock_context: Option<(
         &super::clock_reference::normalization::ClockDeclarationTable,
-        fsl_foundation::IdentityLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
     )>,
 ) -> Result<(), AdmissionFailure> {
     let environment = &observation.environment;
@@ -631,7 +632,7 @@ pub fn admit_protocol_reference_seeds(
 /// its typed limit record.
 pub(super) fn decode_clock_identity(
     text: &str,
-    limits: fsl_foundation::IdentityLimits,
+    limits: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<super::clock_reference::identity::PlaceIdentity, AdmissionRecord> {
     use super::clock_reference::identity::{IdentityError, PlaceIdentity};
     PlaceIdentity::decode(text, quire_canonical::Limits::new(limits.input_bytes)).map_err(|error| {
@@ -655,6 +656,7 @@ pub(super) fn decode_clock_identity(
     })
 }
 
+#[implements("FR-106-AC-65", "FR-390-AC-6")]
 fn admit_protocol_clock_seed(
     types: &TypeEnvironment,
     environment: &ObjectEnvironment,
@@ -663,11 +665,9 @@ fn admit_protocol_clock_seed(
     provenance: &super::object_environment::PopulationProvenance,
     context: Option<(
         &super::clock_reference::normalization::ClockDeclarationTable,
-        fsl_foundation::IdentityLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
     )>,
 ) -> Result<(), AdmissionRecord> {
-    use super::clock_reference::identity::DeclarationScope;
-
     let Some((table, limits)) = context else {
         return Err(
             admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
@@ -683,12 +683,6 @@ fn admit_protocol_clock_seed(
             admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
                 .with("reason", "missing-type-representation")
         })?;
-    if matches!(scope, DeclarationScope::Source { .. }) {
-        return Err(
-            admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
-                .with("reason", "missing-type-representation"),
-        );
-    }
     let dangling = || {
         admission_record(
             Code::DanglingReference,
@@ -1845,11 +1839,12 @@ fn structure_identity<'t>(
                     );
                 }
                 RawForm::Record(record) => {
+                    let mut fields: Vec<_> = record.fields().collect();
+                    fields.sort_unstable_by_key(|(left, _)| *left);
                     let names: Vec<String> = std::iter::once(record.type_identity().to_owned())
                         .chain(std::iter::once(record.has_extra_member().to_string()))
-                        .chain(record.fields().map(|(name, _)| name.to_owned()))
+                        .chain(fields.iter().map(|(name, _)| (*name).to_owned()))
                         .collect();
-                    let fields: Vec<_> = record.fields().collect();
                     work.push(Task::Combine {
                         tag: b'R',
                         names,
@@ -4533,7 +4528,7 @@ fn admit_operation(
 
 /// FR-115: the selected operation a `Frame` run admits its invocation
 /// against, read by the caller off its own checked graph
-/// (`check::CheckedGraph::operation_frame`), as [`ClauseFacts`] is.
+/// (`CheckedGraph::operation_frame`), as [`ClauseFacts`] is.
 pub struct FrameFacts {
     /// The context object type `T` of `M::T::op`.
     pub context: EffectiveId,
@@ -4902,7 +4897,7 @@ mod helpers {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;

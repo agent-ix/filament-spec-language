@@ -2,11 +2,12 @@
 //! The checked nodes the S6a [`super::Machine`] walks (FR-390 "One admitted
 //! checked-term view"): one machine over any source of checked nodes.
 
-use filament_checked::node::{CheckedLiteral, NodeKind};
+use filament_checked::node::{CheckedLiteral, CheckedNode, NodeId, NodeKind};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_semantics::check::{CheckedGraph, CheckedNode, NodeId};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 /// A handle to one checked node, from which its operands and the bodies of
 /// the functions it calls are reached.
@@ -52,8 +53,14 @@ pub(crate) trait NodeSource<'a>: Copy + 'a {
     /// names by location.
     fn occurrence(self) -> Option<OccurrenceKey>;
 
+    /// The admitted occurrence without materializing its owned role string.
+    fn occurrence_ref(self) -> Option<&'a OccurrenceKey>;
+
     /// Direct operands in evaluation order.
     fn children(self) -> Vec<Self>;
+
+    /// Visit direct operands without allocating a list, stopping on denial.
+    fn try_for_each_child<E>(self, child: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E>;
 
     /// Function `function` of `graph`, the package a call at this node
     /// evaluates against: a `NodeKind::Call` index, an imported library's
@@ -105,15 +112,28 @@ impl<'a> NodeSource<'a> for CheckedNode<'a> {
         None
     }
 
+    #[implements("FR-107-AC-23")]
+    fn occurrence_ref(self) -> Option<&'a OccurrenceKey> {
+        None
+    }
+
     fn children(self) -> Vec<Self> {
         CheckedNode::children(self)
     }
 
+    #[implements("FR-107-AC-23")]
+    fn try_for_each_child<E>(self, child: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E> {
+        CheckedNode::try_for_each_child(self, child)
+    }
+
     fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Callee<'a, Self>> {
-        graph?.function_state(function).map(|state| Callee {
-            name: state.name,
-            body: state.body,
-            slots: state.slots,
-        })
+        graph?
+            .evaluator_functions()
+            .function_state(function)
+            .map(|state| Callee {
+                name: state.name(),
+                body: state.body(),
+                slots: state.slots(),
+            })
     }
 }

@@ -27,11 +27,11 @@ use super::assemble::{source_member_type, AssemblyCause, AssemblyError, SourceOb
 use super::lowering::strongly_connected;
 use super::type_form::{resolve_form, TypeNames};
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
-    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
-    OperationParameterRecord, OperationResult, PopulationRecord, ScalarTypeRecord,
-    ScalarValueDomain, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
+    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord,
+    OperationResult, PopulationRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
 };
+use filament_checked::model::domain_package::DomainPackageRef;
 
 /// The alias the source model is selected under: empty, so no `model`
 /// declaration can take it and a qualified name never reaches it.

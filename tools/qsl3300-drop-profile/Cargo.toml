@@ -13,3 +13,4 @@ ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" 
 # never a normal edge (FR-087-AC-1, FR-400-AC-9).
 [dev-dependencies]
 fsl-semantics = { path = "../../fsl-semantics", features = ["test-support"] }
+filament-semantic-value = { workspace = true }

@@ -18,7 +18,8 @@ use std::num::{NonZeroU32, NonZeroU64};
 use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -1515,7 +1516,7 @@ fn probabilistic_item(
                 .unwrap_or("0")
                 .parse::<u64>()
                 .map_err(|_| ())?;
-            let sampler = fsl_foundation::selection::DefinitionRef::new(
+            let sampler = filament_semantic_value::selection::DefinitionRef::new(
                 "agent-ix",
                 "filament.simulation.sampler/v1",
             )
@@ -2149,6 +2150,8 @@ fn generated_operation_contract_occurrences(
 mod composition_item;
 mod held_identity;
 mod package_run;
+#[cfg(feature = "test-support")]
+pub use package_run::simulation_extents;
 pub(crate) mod package_value;
 
 pub use composition_item::{ComponentOwner, CompositionClaim};
@@ -4601,6 +4604,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
         .engines
         .admit_source_items(package, &binding, selections, &items)
         .map_err(AnalyzeDocumentError::Refused)?;
+    refuse_clock_claim_items(package, &items)?;
     let source_input = fsl_eval::simulation::model::ModelCheckInput::source(package);
     let Negotiation {
         components,
@@ -4694,7 +4698,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     let mut outcome = super::request::analyze_bound(
-        &super::RunInput::source(package),
+        super::RunInput::source(package),
         &binding,
         &provision,
         &negotiated,
@@ -5574,35 +5578,34 @@ const fn has_activation_scope(kind: Capability) -> bool {
     )
 }
 
-/// FR-621: beside each state key of a counterexample, the state it names,
-/// whose values are FSpec FR-181's typed canonical forms. A state key is the
-/// unpadded base64url spelling of the state's canonical bytes, so the state
-/// is read back from the key and nothing is recomputed.
-#[ix_trace_rs::string_edge]
-fn spell_states(value: &mut Value) {
-    use base64::Engine;
-    match value {
-        Value::Object(members) => {
-            let state = members
-                .get("key")
-                .and_then(Value::as_str)
-                .and_then(|key| {
-                    base64::engine::general_purpose::URL_SAFE_NO_PAD
-                        .decode(key)
-                        .ok()
-                })
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .filter(|state| state["type"] == "simulation-state");
-            if let Some(state) = state {
-                members.insert("state".to_owned(), state);
-            }
-            for member in members.values_mut() {
-                spell_states(member);
-            }
+/// A result writes each item's claim key against the package's graph, and
+/// the package holds no node of a clock-reading claim's source key, so a run
+/// naming one is refused before any item runs
+/// ([`fsl_package::clock_claim_unnamed`]).
+#[implements("FR-254-AC-17")]
+fn refuse_clock_claim_items(
+    package: &CheckedPackage,
+    items: &[ResolvedItem],
+) -> Result<(), AnalyzeDocumentError> {
+    fn named(item: &ResolvedItem) -> Option<&str> {
+        match item {
+            ResolvedItem::Claim(claim) => Some(claim.claim_name.as_str()),
+            ResolvedItem::Settled { claim_name, .. } => claim_name.as_deref(),
+            ResolvedItem::Simulation(_) | ResolvedItem::Composition(_) => None,
         }
-        Value::Array(entries) => entries.iter_mut().for_each(spell_states),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
+    let claims = package.graph().probabilistic_model();
+    if items.iter().filter_map(named).any(|name| {
+        claims
+            .claim(name)
+            .is_some_and(fsl_semantics::check::CheckedProbabilisticClaim::reads_clock)
+    }) {
+        return Err(held_identity::HeldIdentityError::NoGraph(
+            super::GraphUnavailable::EmitRefused(Box::new(fsl_package::clock_claim_unnamed())),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// FSpec FR-322, FR-412, FSL FR-621: write every node id of `item` in the
@@ -5848,9 +5851,9 @@ fn certificate_kind(document: &Value) -> &'static str {
     bound.unwrap_or(if long_run { "long-run" } else { "exact" })
 }
 
-/// Write `locus` into every `undefined-evaluation` rejection cause of a
-/// statistical `verdict`: the replay layer holds no claim, and FSpec FR-410's
-/// `where` requires its `locus`.
+/// Write `locus` into every `undefined-evaluation` rejection cause and
+/// undefined witness value of a statistical `verdict`: the replay layer holds
+/// no claim, and FSpec FR-410 gives each its expression locus.
 fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
     let fill = |decision: &mut Value| {
         if let Some(at) = decision
@@ -5866,11 +5869,21 @@ fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
             fill(&mut test["decision"]);
         }
     }
+    if let Some(witnesses) = verdict["witnesses"].as_array_mut() {
+        for witness in witnesses {
+            if let Some(at) = witness
+                .pointer_mut("/value/where")
+                .and_then(Value::as_object_mut)
+            {
+                at.insert("locus".to_owned(), locus.clone());
+            }
+        }
+    }
 }
 
 /// One FR-621 item from the FR-286 item `written`.
 #[ix_trace_rs::string_edge]
-#[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-29")]
+#[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
 fn item_document(written: Value, members: ItemMembers) -> Value {
     let ItemMembers {
         claim_name,
@@ -5893,6 +5906,15 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     let certificate_document = record.remove("certificate_document");
     let certificate = record.remove("certificate");
     let counterpart = record.remove("counterpart");
+    // FR-621 "Item notes": one array holds the record's notes and the item's
+    // own, ascending by `code`; the sort is stable, so the notes of one code
+    // keep the order their writer gave them.
+    let mut notes = match record.remove("notes") {
+        Some(Value::Array(notes)) => notes,
+        _ => Vec::new(),
+    };
+    notes.extend(smt_cross_check_disagreement);
+    notes.sort_by(|a, b| a["code"].as_str().cmp(&b["code"].as_str()));
     let mut item = Map::new();
     item.insert("request_index".to_owned(), index);
     item.insert(
@@ -5901,9 +5923,6 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     );
     item.insert("request".to_owned(), request.unwrap_or(Value::Null));
     item.insert("category".to_owned(), category);
-    if let Some(note) = smt_cross_check_disagreement {
-        item.insert("notes".to_owned(), Value::Array(vec![note]));
-    }
     let task_search_identity = identity.clone();
     if record.get("result").and_then(Value::as_str) == Some("measured") {
         if let Some(identity) = task_search_identity.clone() {
@@ -5948,8 +5967,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         }
     }
     let mut spelled = None;
-    if let Some(mut counterexample) = counterexample {
-        spell_states(&mut counterexample);
+    if let Some(counterexample) = counterexample {
         spelled = Some(counterexample.clone());
         if let Some(target) = target {
             item.insert(
@@ -5960,6 +5978,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         item.insert("counterexample".to_owned(), counterexample);
     }
     for member in [
+        "instance",
         "obligations",
         "closure",
         "global",
@@ -6087,8 +6106,89 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         record.insert("backend".to_owned(), json!(backend));
     }
     item.insert("record".to_owned(), Value::Object(record));
+    if !notes.is_empty() {
+        item.insert("notes".to_owned(), Value::Array(notes));
+    }
     if let Some(counterpart) = counterpart {
         item.insert("counterpart".to_owned(), counterpart);
     }
     Value::Object(item)
+}
+
+#[cfg(test)]
+mod verdict_locus_tests {
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    /// An undefined witness's `where` takes the claim locus, as the
+    /// rejection cause does; any other witness value is left as written.
+    #[trace("FSpec-TC-359", "FSpec-FR-408-AC-11")]
+    #[test]
+    fn an_undefined_witness_value_takes_the_claim_locus() {
+        let locus = json!({"unit": "claim"});
+        let at = json!({"test": 0, "trace_index": "3"});
+        let mut verdict = json!({
+            "decision": {"type": "rejected"},
+            "witnesses": [
+                {"value": {"type": "undefined-evaluation", "where": at}},
+                {"value": {"type": "event", "value": false}},
+            ],
+        });
+
+        super::name_rejection_locus(&mut verdict, &locus);
+
+        assert_eq!(
+            verdict["witnesses"],
+            json!([
+                {"value": {"type": "undefined-evaluation",
+                    "where": {"test": 0, "trace_index": "3", "locus": {"unit": "claim"}}}},
+                {"value": {"type": "event", "value": false}},
+            ])
+        );
+    }
+}
+
+#[cfg(test)]
+mod item_notes_tests {
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    /// FR-621 "Item notes": an item holding notes from both sources writes
+    /// every one, ascending by `code` in byte order, then each
+    /// `witness-omitted` by `test` as a number.
+    #[trace("TC-3136", "FR-621-AC-15")]
+    #[test]
+    fn an_item_keeps_every_note_in_code_order() {
+        let omitted = |test: &str| {
+            json!({"code": "witness-omitted",
+                "details": {"test": test, "trace": "3", "at": "/value"}})
+        };
+        let disagreement = json!({"code": "smt-cross-check-disagreement",
+            "details": {"tool": "z3", "primary": "proved", "cross_check": "refuted"}});
+        let written = json!({"request_index": 0, "category": "success",
+            "result": "measured", "notes": [omitted("9"), omitted("10")]});
+
+        let item = super::item_document(
+            written,
+            super::ItemMembers {
+                claim_name: None,
+                request: None,
+                identity: None,
+                target: None,
+                detail: None,
+                scoped: false,
+                axes: fsl_replay::OutcomeAxes::of_record(&fsl_replay::TerminalValue::Failed, false),
+                producer: None,
+                disposed: false,
+                smt_cross_check_disagreement: Some(disagreement.clone()),
+            },
+        );
+
+        assert_eq!(
+            item["notes"],
+            json!([disagreement, omitted("9"), omitted("10")]),
+            "{item}"
+        );
+        assert!(item["record"].get("notes").is_none(), "{item}");
+    }
 }

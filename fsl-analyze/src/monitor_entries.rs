@@ -29,10 +29,10 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId};
 use filament_exact::{Integer as ExactInteger, Rational};
 use fsl_eval::temporal::{operator_parts, temporal_leaves, TickBound, TickShape};
 use fsl_replay::{MonitorPlanRefusal, TimedMonitorPlan};
-use fsl_semantics::check::{Activation, FormulaNode};
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;
@@ -314,11 +314,11 @@ impl Thresholds {
 }
 
 fn expr_of(nodes: &[FormulaNode], index: usize) -> Expr {
-    let child = |id: fsl_semantics::check::FormulaNodeId| Box::new(expr_of(nodes, id.index()));
+    let child = |id: FormulaNodeId| Box::new(expr_of(nodes, id.index()));
     match &nodes[index] {
         FormulaNode::Constant(value) => Expr::Const(*value),
-        FormulaNode::Holds { .. } => Expr::Atom(index),
-        FormulaNode::Aggregate { .. } => Expr::Unknown,
+        FormulaNode::Holds => Expr::Atom(index),
+        FormulaNode::Aggregate => Expr::Unknown,
         FormulaNode::Not(a) => Expr::Not(child(*a)),
         FormulaNode::And(a, b) => Expr::And(child(*a), child(*b)),
         FormulaNode::Or(a, b) => Expr::Or(child(*a), child(*b)),
@@ -330,7 +330,7 @@ fn expr_of(nodes: &[FormulaNode], index: usize) -> Expr {
 /// Derive the generator input from a produced plan, or name the construct
 /// the generator does not cover.
 pub fn spec_from_plan(plan: &TimedMonitorPlan) -> Result<EntrySpec, EntryRefusal> {
-    let formula = plan.program().formula();
+    let formula = plan.program().evaluator_formula();
     let arena = formula.nodes();
     let root = plan.program().root().index();
     let bounds: BTreeMap<usize, TickBound> = plan
@@ -433,7 +433,7 @@ pub fn spec_from_plan(plan: &TimedMonitorPlan) -> Result<EntrySpec, EntryRefusal
     let root_is_temporal = operator_parts(&arena[root]).is_some();
     Ok(EntrySpec {
         atoms: (0..arena.len())
-            .filter(|index| matches!(arena[*index], FormulaNode::Holds { .. }))
+            .filter(|index| matches!(arena[*index], FormulaNode::Holds))
             .collect(),
         nodes,
         root,

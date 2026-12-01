@@ -5,7 +5,8 @@ use fsl_eval::simulation::model::ModelCheckInput;
 use fsl_eval::simulation::protocol::{PackageProtocolProgram, ResolvedMemory};
 use fsl_eval::value::ProtocolSlot;
 use fsl_package::protocol_view::{self, ControlBody, ControlOperation};
-use fsl_semantics::check::{self, CheckedBody, CheckedControl, CheckedControlTree, ProtocolNodeId};
+use fsl_semantics::check::{self, CheckedControl, CheckedControlTree, ProtocolNodeId};
+use fsl_semantics::CheckedBody;
 
 pub(super) enum Body<'a> {
     Source(&'a CheckedBody),
@@ -58,9 +59,9 @@ pub(super) enum Ordering<'a> {
 pub(super) struct Channel<'a> {
     pub name: String,
     pub ordering: Ordering<'a>,
-    pub delivery: check::ChannelDelivery,
-    pub capacity: check::ChannelCapacity,
-    pub overflow: check::ChannelOverflow,
+    pub delivery: filament_semantic_value::protocol::ChannelDelivery,
+    pub capacity: filament_semantic_value::protocol::ChannelCapacity,
+    pub overflow: filament_semantic_value::protocol::ChannelOverflow,
 }
 
 pub(super) struct Role {
@@ -222,7 +223,7 @@ impl<'a> Protocol<'a> {
                 let case_id = ProtocolNodeId(controls.len());
                 controls.push(CheckedControl {
                     node: case_id,
-                    kind: fsl_forms::ProtocolNodeKind::Case,
+                    kind: filament_semantic_value::protocol::ProtocolNodeKind::Case,
                     name: path.last()?.clone(),
                     path,
                     children: vec![ProtocolNodeId(controls.len() + 1)],
@@ -232,11 +233,19 @@ impl<'a> Protocol<'a> {
             let node = ProtocolNodeId(controls.len());
             ids.insert(id, node);
             let kind = match control.operation {
-                ControlOperation::Sequence => fsl_forms::ProtocolNodeKind::Sequence,
-                ControlOperation::Choice => fsl_forms::ProtocolNodeKind::Choice,
-                ControlOperation::Send => fsl_forms::ProtocolNodeKind::Send,
-                ControlOperation::Receive => fsl_forms::ProtocolNodeKind::Receive,
-                ControlOperation::Check => fsl_forms::ProtocolNodeKind::Check,
+                ControlOperation::Sequence => {
+                    filament_semantic_value::protocol::ProtocolNodeKind::Sequence
+                }
+                ControlOperation::Choice => {
+                    filament_semantic_value::protocol::ProtocolNodeKind::Choice
+                }
+                ControlOperation::Send => filament_semantic_value::protocol::ProtocolNodeKind::Send,
+                ControlOperation::Receive => {
+                    filament_semantic_value::protocol::ProtocolNodeKind::Receive
+                }
+                ControlOperation::Check => {
+                    filament_semantic_value::protocol::ProtocolNodeKind::Check
+                }
                 _ => return None,
             };
             controls.push(CheckedControl {
@@ -320,7 +329,7 @@ impl<'a> Protocol<'a> {
         let children = controls
             .iter()
             .map(|control| {
-                if control.kind == fsl_forms::ProtocolNodeKind::Case {
+                if control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Case {
                     return Some(control.children.clone());
                 }
                 let candidate = program
@@ -433,26 +442,36 @@ impl<'a> Protocol<'a> {
                 return None;
             };
             let delivery = match protocol_view::delivery(channel).ok()? {
-                protocol_view::Delivery::Unknown => check::ChannelDelivery::Unknown,
-                protocol_view::Delivery::AtMostOnce => check::ChannelDelivery::AtMostOnce,
-                protocol_view::Delivery::AtLeastOnce => check::ChannelDelivery::AtLeastOnce,
+                protocol_view::Delivery::Unknown => {
+                    filament_semantic_value::protocol::ChannelDelivery::Unknown
+                }
+                protocol_view::Delivery::AtMostOnce => {
+                    filament_semantic_value::protocol::ChannelDelivery::AtMostOnce
+                }
+                protocol_view::Delivery::AtLeastOnce => {
+                    filament_semantic_value::protocol::ChannelDelivery::AtLeastOnce
+                }
                 protocol_view::Delivery::ExactlyOncePremise => {
-                    check::ChannelDelivery::ExactlyOncePremise
+                    filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
                 }
                 protocol_view::Delivery::Between { lower, upper } => {
-                    check::ChannelDelivery::Between { lower, upper }
+                    filament_semantic_value::protocol::ChannelDelivery::Between { lower, upper }
                 }
             };
             let overflow = match protocol_view::queue_overflow(queue).ok()? {
-                protocol_view::Overflow::Reject => check::ChannelOverflow::Reject,
-                protocol_view::Overflow::Block => check::ChannelOverflow::Block,
+                protocol_view::Overflow::Reject => {
+                    filament_semantic_value::protocol::ChannelOverflow::Reject
+                }
+                protocol_view::Overflow::Block => {
+                    filament_semantic_value::protocol::ChannelOverflow::Block
+                }
                 _ => return None,
             };
             channels.push(Channel {
                 name: channel_name(channel)?,
                 ordering: Ordering::Unordered,
                 delivery,
-                capacity: check::ChannelCapacity::Literal(capacity),
+                capacity: filament_semantic_value::protocol::ChannelCapacity::Literal(capacity),
                 overflow,
             });
         }
@@ -555,7 +574,7 @@ fn structural_edges(controls: &[CheckedControl]) -> Vec<check::CausalEdge> {
     let mut edges = Vec::new();
     for control in controls {
         match control.kind {
-            fsl_forms::ProtocolNodeKind::Sequence => {
+            filament_semantic_value::protocol::ProtocolNodeKind::Sequence => {
                 let node = control.node;
                 if let (Some(&first), Some(&last)) =
                     (control.children.first(), control.children.last())
@@ -586,7 +605,7 @@ fn structural_edges(controls: &[CheckedControl]) -> Vec<check::CausalEdge> {
                     ));
                 }
             }
-            fsl_forms::ProtocolNodeKind::Choice => {
+            filament_semantic_value::protocol::ProtocolNodeKind::Choice => {
                 for case in &control.children {
                     let body = controls
                         .iter()

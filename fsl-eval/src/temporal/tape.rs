@@ -6,10 +6,11 @@
 //! the state holds a position by value only where a reading did not reduce to
 //! a letter ([`TapeEntry::Held`]).
 
+use filament_checked::model::temporal::{Activation, FormulaNode};
 use filament_exact::{Meter, ObjectReference, Value};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::source::TemporalClauseNode;
 
 use super::letters::{AtomReading, CaptureReading, TemporalLetters, UndefinedCause};
 use super::observed::{ObservedLetters, ObservedPositions};
@@ -273,31 +274,29 @@ fn read_letter(
     let mut letters =
         ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len: 1 });
     let at = TemporalPosition::new(0);
-    let checked = clause.clause();
+    let checked = clause.clause().evaluator_view();
     let formula = checked.formula();
     let mut atoms = Vec::new();
     for (index, node) in formula.nodes().iter().enumerate() {
         match node {
-            FormulaNode::Holds { .. } => {
+            FormulaNode::Holds => {
                 let id = formula.node_id(index)?;
                 let reading = letters.atom(id, at, meter).ok()?;
                 atoms.push((index, TapeReading::of(&reading)?));
             }
-            FormulaNode::Aggregate { .. } => return None,
+            FormulaNode::Aggregate => return None,
             _ => {}
         }
     }
     let activation = match checked.activation() {
-        fsl_semantics::check::Activation::Each { guarded: true } => {
-            match letters.activation(at, meter) {
-                Ok(AtomReading::True) => Some(true),
-                Ok(AtomReading::False) => Some(false),
-                _ => return None,
-            }
-        }
+        Activation::Each { guarded: true } => match letters.activation(at, meter) {
+            Ok(AtomReading::True) => Some(true),
+            Ok(AtomReading::False) => Some(false),
+            _ => return None,
+        },
         _ => None,
     };
-    let captures = if checked.captures().len() == 0 {
+    let captures = if checked.captures().is_empty() {
         false
     } else {
         match letters.captures(at, meter) {

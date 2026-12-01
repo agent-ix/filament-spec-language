@@ -41,8 +41,8 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::{AnalysisView, BarePackage, BareSelectionFailure, CheckedPackage};
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -117,6 +117,10 @@ pub enum ParameterDomain {
     /// A finite enum or union domain, in the checked declaration's order.
     Values(Vec<Value>),
     /// A union whose payload domains are enumerated lazily under `max_cases`.
+    /// Its payload domains are `Boolean` or `Integers` only: `union_domains`
+    /// refuses any other payload (below, in the `position` match), so a union
+    /// domain never nests and the derived `Drop` and `Debug` stay one level
+    /// deep.
     Union(Vec<(filament_exact::UnionMember, Vec<ParameterDomain>)>),
     /// The mathematical `Integer`, which a bound must restrict.
     Unbounded,

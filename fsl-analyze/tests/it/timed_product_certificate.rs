@@ -27,11 +27,16 @@ use crate::long_run_support::limits;
 use crate::timed_world::{self, World};
 
 mod bounded_monitor_profile;
+mod elapsed_region;
 mod region_idle;
 mod region_successor;
 mod region_walks;
+mod reset_long_run;
+mod tie_elapsed;
+mod window_witness;
 mod witness_delays;
 mod witness_run;
+mod witness_ties;
 
 const PROFILES: &str = "profile ev = \"filament.temporal.timed/v1\";\n\
      profile inf = \"filament.temporal.infinite-trace/v1\";\n";
@@ -255,6 +260,32 @@ pub(crate) fn is_refuted(record: &AnalyzeRecord) -> bool {
         record.terminal().map(|terminal| terminal.value()),
         Some(TerminalValue::Refuted)
     )
+}
+
+/// The exact initial value in an independently replayed reset-ratio subsystem.
+fn refuted_ratio_value(record: &AnalyzeRecord) -> Rational {
+    let replayed = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("an independently replayed refutation");
+    // Subsystem coverage is the whole probability space; its ratio is a
+    // separate value row and is not the path-set probability mass.
+    assert_eq!(replayed.mass(), Some(&ratio(1, 1)));
+    let evidence = replayed.found.evidence();
+    let document = fsl_replay::read_reset_long_run_probability_certificate(
+        evidence.subsystem.as_ref().expect("subsystem").as_bytes(),
+        limits(),
+        &Cancel::new(),
+    )
+    .expect("the reproduced typed certificate");
+    document
+        .certificate
+        .values
+        .iter()
+        .find(|row| row.state == evidence.initial_key)
+        .expect("the checked actual initial row")
+        .value
+        .clone()
 }
 
 /// The `timed-product/v1` document a proof retains.
@@ -594,7 +625,7 @@ fn strict_mean_time_is_certified_over_boundary_regions() {
 /// in independently checked expected-elapsed documents.
 #[trace("TC-633", "FR-198-AC-6")]
 #[test]
-#[ignore = "QSL-3496: a fairness set reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: waits on #4490"]
 fn fair_expected_elapsed_certifies_both_extrema() {
     let claims = concat!(
         "probabilistic MeanLow using inf on M over (c: M::Msg) under every scheduler fair strong Msg::send on origin { expected elapsed until holds(c.late) >= 1 ms }\n",
@@ -1093,6 +1124,7 @@ fn every_scheduler_discrete_delay_refutes() {
         .as_ref()
         .expect("the refutation carries its witness")
         .mass()
+        .expect("replayed path-set mass")
         .clone();
     assert_eq!(mass, ratio(871, 160_000));
 }
@@ -1115,7 +1147,10 @@ fn deadline_at_995_refutes_with_two_losses_at_the_horizon() {
         .probabilistic_counterexample
         .as_ref()
         .expect("the refutation has reproduced path evidence");
-    assert_eq!(counterexample.mass(), &ratio(1, 100));
+    assert_eq!(
+        counterexample.mass().expect("replayed path-set mass"),
+        &ratio(1, 100)
+    );
     let evidence = counterexample.evidence();
     assert_eq!(evidence.paths.len(), 1);
     let path = &evidence.paths[0];
@@ -1227,7 +1262,7 @@ fn a_timed_witness_with_another_binding_is_refused() {
     let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replayed else {
         panic!("the produced witness reproduces: {replayed:?}");
     };
-    assert_eq!(token.mass(), &ratio(1, 1));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 1));
     let mut named = witness.clone();
     named.instance = named.binding.clone();
     for (name, altered) in [
@@ -1381,7 +1416,10 @@ fn a_forged_decided_target_is_neither_counted_nor_reported() {
                     .post_key = other;
             });
             if let Some(reproduced) = forged.probabilistic_counterexample.as_ref() {
-                assert_eq!(reproduced.mass(), honest_witness.mass());
+                assert_eq!(
+                    reproduced.mass().expect("replayed path-set mass"),
+                    honest_witness.mass().expect("producer path-set mass")
+                );
                 assert!(reproduced.evidence().paths.len() <= paths);
                 dropped_one |= reproduced.evidence().paths.len() < paths;
             }
@@ -1394,7 +1432,7 @@ fn a_forged_decided_target_is_neither_counted_nor_reported() {
 /// reach the bound, whatever claim it is replayed against.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: waits on #4490"]
 fn a_witness_of_the_non_failing_choice_is_not_refuted() {
     let claim = |name: &str, comparison: &str| {
         format!(
@@ -1455,7 +1493,7 @@ fn distribution_free_values_are_rejected() {
 /// scheduler's choice, so the maximum is 1 and a bound of `<= 0.6` is refuted.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: waits on #4490"]
 fn every_scheduler_tie_is_the_schedulers_choice() {
     // `send` is drawn at 2 ms; `tick` is free but can only fire at x = 2 ms.
     let claim = |name: &str, scheduler: &str| {
@@ -1486,7 +1524,7 @@ fn every_scheduler_tie_is_the_schedulers_choice() {
 /// weights and gives `21/40`.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: waits on #4490"]
 fn a_workload_resolves_a_timed_tie_by_its_weights() {
     let claim = |name: &str, scheduler: &str| {
         format!(
@@ -1547,7 +1585,7 @@ fn weighted_tie(bound: &str) -> World {
 /// checker's own exact mass of the forbidden outcome.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: waits on #4490"]
 fn a_workload_refutes_a_timed_deadline_with_its_exact_mass() {
     let world = weighted_tie("<= 0.5");
     let record = settle(&world, "Weighted");
@@ -1557,6 +1595,7 @@ fn a_workload_refutes_a_timed_deadline_with_its_exact_mass() {
         .as_ref()
         .expect("the refutation carries its witness")
         .mass()
+        .expect("replayed path-set mass")
         .clone();
     assert_eq!(mass, ratio(21, 40));
 }
@@ -1564,7 +1603,7 @@ fn a_workload_refutes_a_timed_deadline_with_its_exact_mass() {
 /// FR-923-AC-3: a workload value altered in the certificate is rejected.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: waits on #4490"]
 fn a_tampered_workload_certificate_is_rejected() {
     let world = weighted_tie("<= 0.6");
     let record = settle_tampered(&world, "Weighted", |certificate| {
@@ -1629,6 +1668,7 @@ fn witness_mass(record: &AnalyzeRecord) -> Rational {
         .as_ref()
         .expect("the refutation carries its witness")
         .mass()
+        .expect("replayed path-set mass")
         .clone()
 }
 
@@ -1667,7 +1707,7 @@ fn free_tick_world(delays: &str, claims: &[(&str, &str)]) -> World {
 /// `7876923/10240000`.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: waits on #4490"]
 fn a_workload_with_a_delay_choice_is_decided_on_its_extremum() {
     let world = free_tick_world(
         "{ 1 ms: 1, 2 ms: 1 }",
@@ -1713,7 +1753,7 @@ fn between_world() -> World {
 /// maximum 1 fails with 1.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: waits on #4490"]
 fn a_bound_between_the_extrema_is_refuted_with_the_recomputed_mass() {
     let world = between_world();
     let below = settle(&world, "AtLeastBetween");
@@ -1731,7 +1771,7 @@ fn a_bound_between_the_extrema_is_refuted_with_the_recomputed_mass() {
 /// cannot refute the bound the maximum fails.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: waits on #4490"]
 fn a_witness_of_the_other_extremum_settles_parity() {
     let world = between_world();
     let low = settle(&world, "AtLeastBetween")
@@ -2179,6 +2219,7 @@ fn elapsed_quantile_at_least_is_certified_over_regions() {
 /// lowered below the checker's own enumeration is rejected `InequalityFails`,
 /// and one raised to a non-negative initial value misses the strict threshold.
 #[trace("TC-2494", "FR-201")]
+#[trace("FR-877-AC-3")]
 #[test]
 fn elapsed_quantile_altered_upper_value_is_rejected() {
     let world = quantiles();
@@ -2219,6 +2260,7 @@ fn elapsed_quantile_tight_search_refutes() {
         .as_ref()
         .expect("the refutation carries its witness")
         .mass()
+        .expect("replayed path-set mass")
         .clone();
     assert_eq!(mass, ratio(9, 10));
 }
@@ -2237,6 +2279,7 @@ fn elapsed_quantile_at_most_refutation_carries_its_replayed_mass() {
         .as_ref()
         .expect("the refutation carries its witness")
         .mass()
+        .expect("replayed path-set mass")
         .clone();
     assert_eq!(mass, ratio(1, 1));
 }
@@ -2395,7 +2438,7 @@ fn a_chain_search_over_an_endless_grid_stops_at_the_iteration_limit() {
 /// rather than check one without `tick`.
 #[trace("TC-2492")]
 #[test]
-#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: waits on #4490"]
 fn the_checker_refuses_a_workload_that_weighs_an_enabled_operation_at_zero() {
     let world = |scheduler: &str| {
         retx_with(
@@ -2823,7 +2866,7 @@ fn a_certificate_of_other_tie_weights_is_refused() {
 /// 1/2, `(1,2)` 0 and 0, `(2,1)` 1 and 3/5, `(2,2)` 3/4 and 0, so the maximum
 /// is `5/8` and the minimum `11/40`.
 #[test]
-#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: waits on #4490"]
 fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
     let claims = format!(
         "{}{}",
@@ -3180,7 +3223,10 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
         .probabilistic_counterexample
         .as_ref()
         .expect("the refutation carries its replayed witness");
-    assert_eq!(counterexample.mass(), &ratio(1, 4));
+    assert_eq!(
+        counterexample.mass().expect("replayed path-set mass"),
+        &ratio(1, 4)
+    );
     assert_eq!(counterexample.evidence().paths.len(), 1);
 }
 

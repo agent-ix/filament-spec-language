@@ -33,6 +33,8 @@ mod finite_horizon;
 pub mod manifest;
 pub(crate) mod plan;
 mod region;
+pub(crate) mod reset_long_run;
+mod residual;
 mod reward_interval;
 mod route;
 mod rows;
@@ -124,7 +126,9 @@ pub use build::{
     build_product_with_key_budget, build_product_with_region_route, build_product_with_work_scope,
     BudgetedProductError,
 };
+pub(crate) use digital::elapsed_region;
 pub(crate) use digital::model_constraints;
+pub(crate) use digital::symbolic_elapsed_claim;
 pub(crate) use digital::ELAPSED_REWARD;
 pub(crate) use digital::{is_window_claim, is_window_mean};
 pub(crate) use fair::bottom_components;
@@ -149,20 +153,21 @@ pub use rows::free_delays_choice;
 pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
 pub use unbounded::polling_dense_elimination;
+pub(crate) use unbounded::same_action;
 pub use unbounded::{
     avoiding_policy, decide_always, decide_expected_reward, decide_long_run_mdp,
     decide_long_run_workload, decide_reachability, decide_reachability_threshold, decide_until,
     decide_until_threshold, ComponentValue, ExtRational, GainBias, LongRunResult, UnboundedError,
     UnboundedObjective, UnboundedOutcome, UnboundedResult,
 };
-pub(crate) use witness::ProducedRandomizedWitness;
+pub(crate) use unbounded::{decide_delay_long_run_mdp, decide_long_run_mdp_with_meter};
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,
 };
+pub(crate) use witness::{choices_at, ProducedRandomizedWitness};
 pub(crate) use witness::{
-    choice_index, produce_quantile_witness, produce_randomized_witness, produce_witness_stopping,
-    WitnessWork,
+    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping, WitnessWork,
 };
 
 pub(crate) fn timed_region_route(
@@ -182,8 +187,34 @@ pub(crate) fn timed_certificate_scale(
     digital::certificate_scale(system, timed, claim, region)
 }
 
+/// Whether the claim is read by FR-196's window monitor, so that its timed
+/// document states the `bounded-window` form (FR-920).
+pub(crate) fn timed_window_form(claim: &CheckedProbabilisticClaim) -> bool {
+    digital::bounded_window_form(claim)
+}
+
+pub(crate) use residual::ConcreteRun as WindowRun;
+
+/// The window monitor's run at the initial key `member` of a window-form
+/// claim (its model clocks of fraction classes `model_classes`); `None` for
+/// any other claim or a member out of normal form.
+pub(crate) fn window_run(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    member: &serde_json::Value,
+    model_classes: &[u32],
+) -> Option<WindowRun> {
+    WindowRun::start(
+        digital::residual_formula(system, timed, claim)?,
+        member,
+        model_classes,
+    )
+}
+
 use filament_exact::{CancelCause, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::AutomatonError;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{ClauseOutcome, ScheduledIdentity};
@@ -191,7 +222,6 @@ use fsl_eval::simulation::model::{NotMarkov, UndecidedSuccessor};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{ExpansionStop, NotSimulated};
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::Span;
 pub use fsl_replay::ExactProbLimits;
 use fsl_replay::{ModelCheckLimit, ProbabilityProductKey};
@@ -357,25 +387,6 @@ fn encode_cycle_monitor(identity: &mut String, monitor: Option<MonitorState>) {
                 DeadlinePhase::Accept => "accept;",
                 DeadlinePhase::Reject => "reject;",
             });
-        }
-        Some(MonitorState::TimedFormula { root, nested }) => {
-            identity.push_str("monitor=timed-formula;");
-            for operator in [Some(root), nested].into_iter().flatten() {
-                cycle_identity_number(identity, operator.occurrence);
-                identity.push_str(match operator.kind {
-                    DeadlineKind::Eventually => "eventually;",
-                    DeadlineKind::Always => "always;",
-                    DeadlineKind::Until => "until;",
-                });
-                cycle_identity_number(identity, operator.lower);
-                cycle_identity_number(identity, operator.upper);
-                cycle_identity_number(identity, operator.elapsed);
-                identity.push_str(match operator.phase {
-                    DeadlinePhase::Pending => "pending;",
-                    DeadlinePhase::Accept => "accept;",
-                    DeadlinePhase::Reject => "reject;",
-                });
-            }
         }
     }
 }

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals checked-input clean-clone-check canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans fuzz-deep-input test-deep-format test-deep-measurements ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std
+.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans fuzz-deep-input test-deep-format test-deep-measurements ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std
 
 # Fail when a tracked file is executable/binary content or exceeds
 # the size ceiling. See the script's own header for the detection method and
@@ -93,8 +93,18 @@ checked-input:
 	cargo run --package xtask -- checked-input
 
 # NFR-017: prove the documented build works without host Cargo caches or patches.
+# Run this and the release targets below with TMPDIR outside $HOME; the gate
+# refuses Cargo config inherited from any ancestor of its clean clone.
 clean-clone-check:
 	cargo run --locked --package xtask -- clean-clone-check
+
+# NFR-018: validate a tagged commit with the clean-clone build/source steps,
+# and create release tags only after that same gate passes at HEAD.
+release-check:
+	cargo run --locked --package xtask -- release-check
+
+tag-release:
+	cargo run --locked --package xtask -- tag-release
 
 # QSL-608 (FR-272): every `/// filament:canonical` type has one definition across
 # the workspace's dependency graph. Part of `ci:`.
@@ -547,7 +557,7 @@ arch-lint: arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-
 
 # The committed performance benchmarks (`fsl-bench/`), one
 # criterion bench per axis group, each runnable by name. `make bench` runs all
-# twelve; `make bench-probe` prints the counts, refusal boundaries and one-shot
+# thirteen; `make bench-probe` prints the counts, refusal boundaries and one-shot
 # large-input timings (with peak RSS) the criterion benches do not record.
 # Compare a candidate with current main in one interleaved session; see
 # `fsl-bench/BENCHMARKING.md` for the live-run method. No stored baseline is used.
@@ -555,7 +565,7 @@ arch-lint: arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-
 # Not part of `ci:`
 # -- timing is not a pass/fail gate.
 BENCH_ARGS ?=
-BENCH_AXES := parser checker cst model evaluator evaluator_kernel text_cluster mc reach key en4 package
+BENCH_AXES := parser checker cst model evaluator evaluator_kernel text_cluster mc frame_candidates reach key en4 package
 BENCH_GENERIC_AXES := $(filter-out evaluator_kernel package,$(BENCH_AXES))
 BENCH_PACKAGE_FILTER := $(filter package/emit package/read replay/request,$(BENCH_ARGS))
 BENCH_PACKAGE_A_BENCH_TARGET ?= target/package-a-bench

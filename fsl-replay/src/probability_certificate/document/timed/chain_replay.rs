@@ -12,6 +12,7 @@
 use super::chain::{self, ChainState};
 use super::*;
 use crate::probability_certificate::ChainRefusal;
+use ix_trace_rs::implements;
 
 fn refuse(cause: ChainRefusal) -> ProbabilityDocumentError {
     ProbabilityDocumentError::Chain(cause)
@@ -55,12 +56,18 @@ fn branches_of(
             return Err(ProbabilityDocumentError::Unsupported);
         };
         let wanted = system
-            .state_key(discrete_post, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                discrete_post,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ProbabilityDocumentError::Unsupported)?;
         let reached = steps.iter().find_map(|(step, post)| {
             let same = step.transition() == transition
                 && system
-                    .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        post.discrete(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .is_ok_and(|key| key.0 == wanted.0);
             same.then_some(post)
         });
@@ -81,6 +88,7 @@ fn branches_of(
 /// value, which the chain's stated value must equal.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-922-AC-6", "FR-922-AC-7")]
+#[implements("FR-201-AC-81", "FR-202-AC-3")]
 pub(super) fn solve(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -91,6 +99,11 @@ pub(super) fn solve(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<Rational, ProbabilityDocumentError> {
+    // A clock-reading target needs TS-5 observation edges and the original
+    // recurrent continuation; a concrete delay/operation chain has neither.
+    if predicate.clock_parts().is_some() {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
     let size = chain.states.len();
     if size > limits.states {
         return Err(refuse(ChainRefusal::LimitReached));
@@ -124,7 +137,7 @@ pub(super) fn solve(
         if key_text(timed, &current)? != stated.state {
             return Err(refuse(ChainRefusal::StateDiffers));
         }
-        if mean_target(system, predicate, binding, current.discrete(), cancel)? != stated.goal {
+        if mean_target(timed, predicate, binding, &current, cancel)? != stated.goal {
             return Err(refuse(ChainRefusal::GoalDiffers));
         }
         if stated.goal {

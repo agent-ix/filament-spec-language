@@ -7,15 +7,17 @@
 //! of the declared types: `a` absent, or a `ConfigVersion` with each of the
 //! four values.
 
+mod false_claim;
+
 use std::num::NonZeroU64;
 
 use filament_exact::{Cancel, Origin, Role};
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_analyze::analyze::{
     analyze_items, contract_item, AnalyzeItem, AnalyzeRecord, Engines, Settlement,
 };
 use fsl_analyze::contract_check::{manifest, ContractRequest};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, PopulationUniverse};
-use fsl_forms::StateClauseKind;
 use fsl_foundation::RequestIndex;
 use fsl_replay::contract_check::{
     select_contract, CaseVerdict, ContractCase, ContractObligation, ContractSelection,

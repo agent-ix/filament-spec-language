@@ -13,6 +13,7 @@
 
 use crate::hyper_projected_support::{aligned, AGREE, IDLE, MID_OPERATION};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationKey;
 use filament_exact::{Cancel, Charge, ChargePoint, Identifier, Meter, Undefined};
 use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_eval::hyper::{HyperLetters, MatchReading, ParameterBinding, StepLabel, StepMatch};
@@ -24,7 +25,6 @@ use fsl_replay::{
     HyperStep, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ModelTraceRefusal,
     ReplayRefusal, StepMark, UndecidedCause,
 };
-use fsl_semantics::check::{FormulaNodeId, OperationKey};
 use ix_trace_rs::trace;
 use std::cell::RefCell;
 
@@ -529,7 +529,7 @@ impl Probe<'_> {
 impl HyperLetters for Probe<'_> {
     fn atom(
         &self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
         meter: &mut Meter,

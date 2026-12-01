@@ -9,8 +9,8 @@ use filament_exact::{
     Value, ValueType,
 };
 use filament_semantic_value::declaration::CompositeShape;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::relationship_extent::{RelationshipInstance, RelationshipPositions};
-use fsl_foundation::IdentityLimits;
 use fsl_semantics::model::state::{ModelState, StateObject};
 use ix_trace_rs::implements;
 use quire_canonical::{Node, NodeRef};
@@ -893,18 +893,18 @@ impl Restore<'_, '_, '_> {
                 )?;
                 if objects
                     .insert(
-                        reference.object().as_str().to_owned(),
-                        StateObject {
+                        std::sync::Arc::<str>::from(reference.object().as_str()),
+                        std::sync::Arc::new(StateObject {
                             type_identity: object_type,
                             fields: values,
-                        },
+                        }),
                     )
                     .is_some()
                 {
                     return Err(bad());
                 }
             }
-            populations.insert(population, objects);
+            populations.insert(population, std::sync::Arc::new(objects));
         }
         if system
             .universes

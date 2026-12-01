@@ -236,7 +236,7 @@ struct Node<S, T, R = S> {
 /// The states each worker expands between two admissions: the most work done
 /// past the state that crosses `max_states`, and the most successor sets held
 /// unadmitted, per worker.
-const EXPANSIONS_PER_WORKER: usize = 64;
+const EXPANSIONS_PER_WORKER: usize = 8;
 
 /// One chunk of work for a worker: the frontier positions to expand and the
 /// next one to claim.
@@ -259,7 +259,7 @@ type Searched<S, T, R> = Result<(Vec<Node<S, T, R>>, usize), ReachRefusal>;
 /// position by position and finished before admission takes the nodes for
 /// writing, so a chunk costs two channel hand-offs per worker, not a thread
 /// spawn.
-#[implements("FR-126-AC-26", "FR-126-AC-32")]
+#[implements("FR-126-AC-25", "FR-126-AC-26", "FR-126-AC-32")]
 fn search_with_reconstruction<S, T, F, C, R>(
     initial: impl IntoIterator<Item = Result<(StateKey, S), ReachRefusal>>,
     expand: F,

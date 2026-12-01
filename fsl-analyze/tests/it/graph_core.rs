@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::model_check::{
     retain, Product, ProductFinding, ProductKey, ProductStateId, ProductTransition,
     PropertyComponent, RetainedGraph,
@@ -16,7 +17,6 @@ use fsl_eval::simulation::{
     Expansion, ExpansionStop, Footprint, Limit, Limits, Location, OfferedReductions, Outcome,
     TransitionSystem,
 };
-use fsl_foundation::IdentityLimits;
 use ix_trace_rs::trace;
 
 type Graph = RetainedGraph<usize, String, usize, usize>;
@@ -155,7 +155,10 @@ fn edges<'a>(graph: &'a Graph, model: &Model) -> Vec<(usize, &'a str, usize)> {
         .map(|edge| {
             (
                 retained(graph, model, edge.source),
-                edge.transition.as_str(),
+                graph
+                    .transition(edge)
+                    .expect("every retained edge names an interned transition")
+                    .as_str(),
                 retained(graph, model, edge.target),
             )
         })
@@ -219,8 +222,11 @@ fn coalescing_retains_incoming_back_self_parallel_and_repeated_edges() {
         ]
     );
     assert_eq!(graph.initial().len(), 2);
+    assert_eq!(graph.transitions().len(), 6);
+    assert_eq!(graph.edges()[0].transition, graph.edges()[1].transition);
+    assert_ne!(graph.edges()[0].transition, graph.edges()[2].transition);
     for edge in graph.edges() {
-        assert!(edge.permutation.is_identity());
+        assert!(graph.permutation(edge).is_identity());
     }
     for (index, state) in graph.states().iter().enumerate() {
         assert!(state.expanded);
@@ -639,7 +645,8 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
         let target = graph
             .state_at(&product, edge.target)
             .expect("target replays");
-        let ProductTransition::Model(identity) = &edge.transition else {
+        let ProductTransition::Model(identity) = graph.transition(edge).expect("transition id")
+        else {
             panic!("no terminal state in the counters");
         };
         *actual_edges
@@ -649,7 +656,7 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
                 (target.model, target.property),
             ))
             .or_insert(0) += 1;
-        assert!(edge.permutation.is_identity());
+        assert!(graph.permutation(edge).is_identity());
     }
     // Independently authored transition relation for the supplied automaton.
     let mut expected_edges = BTreeMap::new();
@@ -743,11 +750,9 @@ fn bounded_terminal_closes_while_infinite_terminal_advances_property() {
     )
     .unwrap();
     assert_eq!(infinite.graph.edges().len(), 3);
-    assert!(infinite
-        .graph
-        .edges()
-        .iter()
-        .all(|edge| edge.transition == ProductTransition::TerminalStutter));
+    assert!(infinite.graph.edges().iter().all(|edge| {
+        infinite.graph.transition(edge) == Some(&ProductTransition::TerminalStutter)
+    }));
     let moves: BTreeSet<_> = infinite
         .graph
         .edges()
@@ -988,7 +993,8 @@ fn model_step_anchors_reach_the_property_component_even_at_the_same_model_state(
     );
     assert_eq!(graph.edges().len(), 6);
     for edge in graph.edges() {
-        let ProductTransition::Model(identity) = &edge.transition else {
+        let ProductTransition::Model(identity) = graph.transition(edge).expect("transition id")
+        else {
             panic!("a model operation, not stutter");
         };
         assert_eq!(

@@ -18,10 +18,10 @@ use crate::model_settle_support::{
 use filament_exact::{Cancel, CancelCause, Origin, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::Setting;
 use fsl_replay::{
     replay_model_trace, settle_model_check, CounterexampleKind, DisagreementCause, Execution,
@@ -134,7 +134,7 @@ fn a_counterexample_the_model_does_not_take_refuses_with_no_result() {
     let (bytes, _) = system
         .state_key(
             &system.initial_states()[0],
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("encodes");
     let recorded = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
@@ -646,7 +646,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
     let (bytes, _) = system
         .state_key(
             &system.initial_states()[0],
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("encodes");
     altered.prefix[0].post_state = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);

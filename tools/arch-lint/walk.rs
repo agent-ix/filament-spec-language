@@ -1,0 +1,1042 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The shapes of source walk that arch-lint and `xtask` share, each run on
+//! `filament-walk`'s heap stack so that no walk's native stack grows with
+//! the depth of its input (FR-356): the leaves of a `use` tree, a token
+//! stream one nesting level at a time, a directory tree, the items of a
+//! file's inline modules, and a module tree that follows `mod x;` files.
+//!
+//! syn's own recursion (its parser, the `syn::visit` default traversal and
+//! its derived `Drop`, `Clone` and `Debug`) is outside these helpers.
+
+use std::{
+    fs, io,
+    ops::ControlFlow,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+use filament_walk::{walk, Children, Walk};
+use ix_trace_rs::implements;
+use proc_macro2::{TokenStream, TokenTree};
+
+/// What one leaf of a `use` tree binds.
+#[derive(Clone, Copy)]
+pub enum UseLeafKind<'a> {
+    /// `name`, `self` included.
+    Name(&'a syn::UseName),
+    /// `name as alias`.
+    Rename(&'a syn::UseRename),
+    /// `*`.
+    Glob(&'a syn::UseGlob),
+}
+
+/// One leaf of a `use` tree with the path segments that lead to it.
+#[derive(Clone)]
+pub struct UseLeaf<'a> {
+    /// The `UseTree::Path` segments above the leaf, outermost first.
+    pub prefix: Vec<&'a syn::Ident>,
+    /// The leaf itself.
+    pub kind: UseLeafKind<'a>,
+}
+
+struct UseLeaves<'a> {
+    prefix: Vec<&'a syn::Ident>,
+    leaves: Vec<UseLeaf<'a>>,
+}
+
+impl<'a> Walk for UseLeaves<'a> {
+    type Node = &'a syn::UseTree;
+    /// Whether entering the node pushed a prefix segment.
+    type Frame = bool;
+    type Stop = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        tree: &'a syn::UseTree,
+        children: &mut Children<'_, &'a syn::UseTree>,
+    ) -> ControlFlow<Self::Stop, bool> {
+        let kind = match tree {
+            syn::UseTree::Path(path) => {
+                self.prefix.push(&path.ident);
+                children.push(&path.tree);
+                return ControlFlow::Continue(true);
+            }
+            syn::UseTree::Group(group) => {
+                children.extend(&group.items);
+                return ControlFlow::Continue(false);
+            }
+            syn::UseTree::Name(name) => UseLeafKind::Name(name),
+            syn::UseTree::Rename(rename) => UseLeafKind::Rename(rename),
+            syn::UseTree::Glob(glob) => UseLeafKind::Glob(glob),
+        };
+        self.leaves.push(UseLeaf {
+            prefix: self.prefix.clone(),
+            kind,
+        });
+        ControlFlow::Continue(false)
+    }
+
+    fn exit(&mut self, pushed: bool) -> ControlFlow<Self::Stop> {
+        if pushed {
+            self.prefix.pop();
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// Every leaf of `tree`, in source order.
+#[implements("FR-356-AC-10")]
+#[must_use]
+pub fn use_leaves(tree: &syn::UseTree) -> Vec<UseLeaf<'_>> {
+    let mut leaves = UseLeaves {
+        prefix: Vec::new(),
+        leaves: Vec::new(),
+    };
+    let ControlFlow::Continue(()) = walk(&mut leaves, tree);
+    leaves.leaves
+}
+
+/// What [`TokenLevels::visit`] asks the walk to do next.
+#[derive(Debug)]
+pub enum Next<M> {
+    /// The level is finished.
+    Done,
+    /// Walk the stream of the group at `index` in `mode`, then call
+    /// [`TokenLevels::after`] for it and resume this level at `resume`.
+    Descend {
+        /// The group's index in the level's slice.
+        index: usize,
+        /// The mode the group's stream is walked in.
+        mode: M,
+        /// Where [`TokenLevels::visit`] resumes this level.
+        resume: usize,
+    },
+}
+
+/// A walk over a token stream one nesting level at a time: the visitor sees
+/// each level's whole sibling slice, so it can look ahead, and chooses which
+/// groups to descend and in which mode.
+pub trait TokenLevels {
+    /// How a level is read (a walk with one reading uses `()`).
+    type Mode;
+    /// The value that ends the walk early.
+    type Stop;
+
+    /// Visit `trees` from `from` on, up to the next group to descend.
+    fn visit(
+        &mut self,
+        trees: &[TokenTree],
+        from: usize,
+        mode: &Self::Mode,
+    ) -> ControlFlow<Self::Stop, Next<Self::Mode>>;
+
+    /// Called once the group at `index`, descended from `visit`, is
+    /// finished, before `visit` resumes the level.
+    fn after(
+        &mut self,
+        trees: &[TokenTree],
+        index: usize,
+        mode: &Self::Mode,
+    ) -> ControlFlow<Self::Stop>;
+}
+
+enum Level<M> {
+    /// Visit `trees` from `from` in `mode`.
+    Visit {
+        trees: Rc<[TokenTree]>,
+        from: usize,
+        mode: M,
+    },
+    /// The descended group at `index` is finished: call `after`, then
+    /// visit the level again from `resume`.
+    Resume {
+        trees: Rc<[TokenTree]>,
+        index: usize,
+        resume: usize,
+        mode: M,
+    },
+}
+
+struct Levels<'v, V>(&'v mut V);
+
+impl<V: TokenLevels> Walk for Levels<'_, V> {
+    type Node = Level<V::Mode>;
+    type Frame = ();
+    type Stop = V::Stop;
+
+    fn enter(
+        &mut self,
+        node: Level<V::Mode>,
+        children: &mut Children<'_, Level<V::Mode>>,
+    ) -> ControlFlow<V::Stop> {
+        let (trees, from, mode) = match node {
+            Level::Visit { trees, from, mode } => (trees, from, mode),
+            Level::Resume {
+                trees,
+                index,
+                resume,
+                mode,
+            } => {
+                self.0.after(&trees, index, &mode)?;
+                (trees, resume, mode)
+            }
+        };
+        if let Next::Descend {
+            index,
+            mode: inner,
+            resume,
+        } = self.0.visit(&trees, from, &mode)?
+        {
+            let stream = match trees.get(index) {
+                Some(TokenTree::Group(group)) => group.stream(),
+                _ => TokenStream::new(),
+            };
+            children.push(Level::Visit {
+                trees: stream.into_iter().collect(),
+                from: 0,
+                mode: inner,
+            });
+            children.push(Level::Resume {
+                trees,
+                index,
+                resume,
+                mode,
+            });
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn exit(&mut self, (): ()) -> ControlFlow<V::Stop> {
+        ControlFlow::Continue(())
+    }
+}
+
+/// Walk `root` level by level with `visitor`, starting in `mode`.
+#[implements("FR-356-AC-10")]
+pub fn token_levels<V: TokenLevels>(
+    root: TokenStream,
+    mode: V::Mode,
+    visitor: &mut V,
+) -> ControlFlow<V::Stop> {
+    walk(
+        &mut Levels(visitor),
+        Level::Visit {
+            trees: root.into_iter().collect(),
+            from: 0,
+            mode,
+        },
+    )
+}
+
+/// The comma-separated members of a meta list's `tokens`, each a
+/// `syn::Meta`, as `Punctuated::<syn::Meta, Token![,]>::parse_terminated`
+/// reads them, or `None` where that parse fails. A member written
+/// `name(…)` keeps its parenthesised tokens unparsed, so that a nesting such
+/// as `cfg_attr(a, cfg_attr(a, …))` is read one level at a time: syn's own
+/// parser builds its token buffer recursively over every nested group.
+///
+/// The members are split at each comma outside a group. A comma between
+/// generic arguments (`a = f::<A, B>`) is not inside a group, so when a split
+/// member fails to parse and the list holds a `<`, the list is read by
+/// `parse_terminated` itself.
+#[implements("FR-356-AC-10")]
+#[must_use]
+pub fn meta_members(tokens: &TokenStream) -> Option<Vec<syn::Meta>> {
+    let mut members = Vec::new();
+    let mut run = Vec::new();
+    let mut angle = false;
+    for tree in tokens.clone() {
+        match &tree {
+            TokenTree::Punct(punct) if punct.as_char() == ',' => {
+                match meta_member(std::mem::take(&mut run)) {
+                    Some(member) => members.push(member),
+                    None => return terminated(tokens, angle),
+                }
+                continue;
+            }
+            TokenTree::Punct(punct) if punct.as_char() == '<' => angle = true,
+            _ => {}
+        }
+        run.push(tree);
+    }
+    if !run.is_empty() {
+        let Some(member) = meta_member(run) else {
+            return terminated(tokens, angle);
+        };
+        members.push(member);
+    }
+    Some(members)
+}
+
+/// [`meta_members`] when a split member did not parse: `parse_terminated`
+/// over the whole list where it holds a `<`, else the same failure.
+fn terminated(tokens: &TokenStream, angle: bool) -> Option<Vec<syn::Meta>> {
+    use syn::parse::Parser as _;
+    if !angle {
+        return None;
+    }
+    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
+        .parse2(tokens.clone())
+        .ok()
+        .map(|members| members.into_iter().collect())
+}
+
+/// One member of [`meta_members`].
+fn meta_member(run: Vec<TokenTree>) -> Option<syn::Meta> {
+    if let [TokenTree::Ident(name), TokenTree::Group(group)] = run.as_slice() {
+        if group.delimiter() == proc_macro2::Delimiter::Parenthesis {
+            return Some(syn::Meta::List(syn::MetaList {
+                path: syn::Path::from(name.clone()),
+                delimiter: syn::MacroDelimiter::Paren(syn::token::Paren(group.delim_span())),
+                tokens: group.stream(),
+            }));
+        }
+    }
+    syn::parse2(run.into_iter().collect()).ok()
+}
+
+/// The kind of a directory entry, read without following a symbolic link.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    /// A directory: [`rs_files`]'s `keep` decides whether it is walked.
+    Dir,
+    /// Anything else that is not a symbolic link.
+    File,
+    /// A symbolic link, never followed.
+    Symlink,
+}
+
+/// A directory walk that could not read `path`.
+#[derive(Debug)]
+pub struct WalkError {
+    /// The directory or entry that failed.
+    pub path: PathBuf,
+    /// Why.
+    pub source: io::Error,
+}
+
+enum DirNode {
+    /// Read and sort a directory, then walk its entries.
+    Dir(PathBuf),
+    /// Walk the entries of a read directory from `next` on.
+    Resume(Rc<[fs::DirEntry]>, usize),
+}
+
+struct DirWalk<F> {
+    keep: F,
+    files: Vec<PathBuf>,
+}
+
+impl<F: FnMut(&Path, Kind) -> bool> DirWalk<F> {
+    fn entries(
+        &mut self,
+        entries: Rc<[fs::DirEntry]>,
+        from: usize,
+        children: &mut Children<'_, DirNode>,
+    ) -> ControlFlow<WalkError> {
+        for (index, entry) in entries.iter().enumerate().skip(from) {
+            let path = entry.path();
+            let file_type = match entry.file_type() {
+                Ok(file_type) => file_type,
+                Err(source) => return ControlFlow::Break(WalkError { path, source }),
+            };
+            let kind = if file_type.is_dir() {
+                Kind::Dir
+            } else if file_type.is_symlink() {
+                Kind::Symlink
+            } else {
+                Kind::File
+            };
+            if !(self.keep)(&path, kind) {
+                continue;
+            }
+            if kind == Kind::Dir {
+                children.push(DirNode::Dir(path));
+                children.push(DirNode::Resume(entries, index + 1));
+                return ControlFlow::Continue(());
+            }
+            self.files.push(path);
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+impl<F: FnMut(&Path, Kind) -> bool> Walk for DirWalk<F> {
+    type Node = DirNode;
+    type Frame = ();
+    type Stop = WalkError;
+
+    fn enter(
+        &mut self,
+        node: DirNode,
+        children: &mut Children<'_, DirNode>,
+    ) -> ControlFlow<WalkError> {
+        match node {
+            DirNode::Dir(directory) => {
+                let read = fs::read_dir(&directory)
+                    .and_then(|entries| entries.collect::<io::Result<Vec<_>>>());
+                let mut entries = match read {
+                    Ok(entries) => entries,
+                    Err(source) => {
+                        return ControlFlow::Break(WalkError {
+                            path: directory,
+                            source,
+                        })
+                    }
+                };
+                entries.sort_by_key(fs::DirEntry::path);
+                self.entries(entries.into(), 0, children)
+            }
+            DirNode::Resume(entries, next) => self.entries(entries, next, children),
+        }
+    }
+
+    fn exit(&mut self, (): ()) -> ControlFlow<WalkError> {
+        ControlFlow::Continue(())
+    }
+}
+
+/// The files under `root` that `keep` admits, in `Path` order: a directory
+/// is walked when `keep` admits it as [`Kind::Dir`], and a file or symbolic
+/// link (never followed) is listed when `keep` admits it. Each directory is
+/// read in full and sorted before any of its entries is walked.
+///
+/// # Errors
+///
+/// The first directory, in that order, that cannot be read, or the first
+/// entry whose type cannot be read.
+#[implements("FR-356-AC-10")]
+pub fn rs_files(
+    root: &Path,
+    keep: impl FnMut(&Path, Kind) -> bool,
+) -> Result<Vec<PathBuf>, WalkError> {
+    let mut dirs = DirWalk {
+        keep,
+        files: Vec::new(),
+    };
+    match walk(&mut dirs, DirNode::Dir(root.to_path_buf())) {
+        ControlFlow::Continue(()) => Ok(dirs.files),
+        ControlFlow::Break(error) => Err(error),
+    }
+}
+
+/// Whether `path` names a `.rs` file.
+#[must_use]
+pub fn is_rs(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "rs")
+}
+
+/// A visitor of the items of a file's inline modules, in source order.
+pub trait ModuleItems<'a> {
+    /// An item that is not a module.
+    fn item(&mut self, item: &'a syn::Item);
+    /// A module item: return `true` to walk its inline content, which is
+    /// then closed by [`ModuleItems::exit_module`].
+    fn module(&mut self, module: &'a syn::ItemMod) -> bool;
+    /// The end of a module whose content [`ModuleItems::module`] walked.
+    fn exit_module(&mut self, module: &'a syn::ItemMod);
+}
+
+struct Inline<'a, 'v, V>(&'v mut V, std::marker::PhantomData<&'a syn::Item>);
+
+impl<'a, V: ModuleItems<'a>> Walk for Inline<'a, '_, V> {
+    type Node = &'a syn::Item;
+    type Frame = Option<&'a syn::ItemMod>;
+    type Stop = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        item: &'a syn::Item,
+        children: &mut Children<'_, &'a syn::Item>,
+    ) -> ControlFlow<Self::Stop, Option<&'a syn::ItemMod>> {
+        let syn::Item::Mod(module) = item else {
+            self.0.item(item);
+            return ControlFlow::Continue(None);
+        };
+        let Some((_, items)) = &module.content else {
+            self.0.module(module);
+            return ControlFlow::Continue(None);
+        };
+        if !self.0.module(module) {
+            return ControlFlow::Continue(None);
+        }
+        children.extend(items);
+        ControlFlow::Continue(Some(module))
+    }
+
+    fn exit(&mut self, module: Option<&'a syn::ItemMod>) -> ControlFlow<Self::Stop> {
+        if let Some(module) = module {
+            self.0.exit_module(module);
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// Walk `items` and the content of each inline module `visitor` admits, in
+/// source order (pre-order), without following `mod x;` files.
+#[implements("FR-356-AC-10")]
+pub fn module_items<'a, V: ModuleItems<'a>>(items: &'a [syn::Item], visitor: &mut V) {
+    let mut inline = Inline(visitor, std::marker::PhantomData);
+    for item in items {
+        let ControlFlow::Continue(()) = walk(&mut inline, item);
+    }
+}
+
+/// How [`ModuleVisitor::module`] continues at a module item.
+pub enum Entry<C> {
+    /// Not walked.
+    Skip,
+    /// Walk the module's inline content in `C`.
+    Inline(C),
+    /// Walk the items of the module's file, already read, in `C`.
+    File(C, Vec<syn::Item>),
+}
+
+/// A visitor of a module tree whose modules may live in their own files.
+/// Each module, the root included, has a context of type `Ctx` that is
+/// open while its items are walked and closed after its last one.
+pub trait ModuleVisitor {
+    /// What the visitor keeps for one open module.
+    type Ctx;
+    /// The value that ends the walk early, such as the first error.
+    type Stop;
+
+    /// A module item of the module `parent`. `inline` says whether it has
+    /// inline content; [`Entry::Inline`] is only honoured when it has.
+    fn module(
+        &mut self,
+        module: &syn::ItemMod,
+        inline: bool,
+        parent: &mut Self::Ctx,
+    ) -> ControlFlow<Self::Stop, Entry<Self::Ctx>>;
+
+    /// An item that is not a module, of the module `ctx`.
+    fn item(&mut self, item: syn::Item, ctx: &mut Self::Ctx) -> ControlFlow<Self::Stop>;
+
+    /// Close the module `ctx` after its last item. `parent` is the module
+    /// that declared it, or `None` for the root.
+    fn exit_module(
+        &mut self,
+        ctx: Self::Ctx,
+        parent: Option<&mut Self::Ctx>,
+    ) -> ControlFlow<Self::Stop>;
+}
+
+enum ModuleNode<C> {
+    Scope(C, Vec<syn::Item>),
+    Item(Box<syn::Item>),
+}
+
+struct Modules<'v, V: ModuleVisitor> {
+    visitor: &'v mut V,
+    open: Vec<V::Ctx>,
+}
+
+impl<V: ModuleVisitor> Walk for Modules<'_, V> {
+    type Node = ModuleNode<V::Ctx>;
+    /// Whether the node opened a module.
+    type Frame = bool;
+    type Stop = V::Stop;
+
+    fn enter(
+        &mut self,
+        node: ModuleNode<V::Ctx>,
+        children: &mut Children<'_, ModuleNode<V::Ctx>>,
+    ) -> ControlFlow<V::Stop, bool> {
+        let item = match node {
+            ModuleNode::Scope(ctx, items) => {
+                self.open.push(ctx);
+                children.extend(
+                    items
+                        .into_iter()
+                        .map(|item| ModuleNode::Item(Box::new(item))),
+                );
+                return ControlFlow::Continue(true);
+            }
+            ModuleNode::Item(item) => *item,
+        };
+        let Some(parent) = self.open.last_mut() else {
+            return ControlFlow::Continue(false);
+        };
+        let syn::Item::Mod(mut module) = item else {
+            self.visitor.item(item, parent)?;
+            return ControlFlow::Continue(false);
+        };
+        // Moved out so the declaration drops without its content.
+        let content = module.content.take().map(|(_, items)| items);
+        match self.visitor.module(&module, content.is_some(), parent)? {
+            Entry::Skip => {}
+            Entry::Inline(ctx) => {
+                children.push(ModuleNode::Scope(ctx, content.unwrap_or_default()));
+            }
+            Entry::File(ctx, items) => children.push(ModuleNode::Scope(ctx, items)),
+        }
+        ControlFlow::Continue(false)
+    }
+
+    fn exit(&mut self, opened: bool) -> ControlFlow<V::Stop> {
+        if !opened {
+            return ControlFlow::Continue(());
+        }
+        let Some(ctx) = self.open.pop() else {
+            return ControlFlow::Continue(());
+        };
+        self.visitor.exit_module(ctx, self.open.last_mut())
+    }
+}
+
+/// Walk the module tree whose root module `root` holds `items`: every item
+/// in declaration order, each module's content (inline, or a file
+/// [`ModuleVisitor::module`] read) before the item after it, and each
+/// module closed after its last item, the root last.
+#[implements("FR-356-AC-10")]
+pub fn walk_modules<V: ModuleVisitor>(
+    root: V::Ctx,
+    items: Vec<syn::Item>,
+    visitor: &mut V,
+) -> ControlFlow<V::Stop> {
+    walk(
+        &mut Modules {
+            visitor,
+            open: Vec::new(),
+        },
+        ModuleNode::Scope(root, items),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use std::str::FromStr;
+
+    const DEEP: usize = 100_000;
+
+    /// Run `test` on a thread with a `stack`-byte stack.
+    fn on_stack<T: Send + 'static>(stack: usize, test: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(stack)
+            .spawn(test)
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes")
+    }
+
+    fn ident(name: &str) -> syn::Ident {
+        syn::Ident::new(name, proc_macro2::Span::call_site())
+    }
+
+    /// `a::a::…::{b, c as d, *}` with a `DEEP`-segment prefix, built
+    /// directly (from the inside out) rather than parsed.
+    fn deep_use_tree() -> syn::UseTree {
+        let mut tree: syn::UseTree = syn::parse_quote!({ b, c as d, * });
+        for _ in 0..DEEP {
+            tree = syn::UseTree::Path(syn::UsePath {
+                ident: ident("a"),
+                colon2_token: syn::Token![::](proc_macro2::Span::call_site()),
+                tree: Box::new(tree),
+            });
+        }
+        tree
+    }
+
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn use_leaves_walks_a_100000_segment_prefix_on_a_small_stack() {
+        let found = on_stack(512 * 1024, || {
+            // Leaked: syn's own `Drop` is recursive.
+            let tree: &'static syn::UseTree = Box::leak(Box::new(deep_use_tree()));
+            use_leaves(tree)
+                .into_iter()
+                .map(|leaf| {
+                    assert_eq!(leaf.prefix.len(), DEEP);
+                    assert!(leaf.prefix.iter().all(|segment| *segment == "a"));
+                    match leaf.kind {
+                        UseLeafKind::Name(name) => format!("name {}", name.ident),
+                        UseLeafKind::Rename(rename) => {
+                            format!("rename {} {}", rename.ident, rename.rename)
+                        }
+                        UseLeafKind::Glob(_) => "glob".to_owned(),
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(found, ["name b", "rename c d", "glob"]);
+    }
+
+    /// Counts brackets and records string literals inside `include!(…)`.
+    #[derive(Default)]
+    struct Brackets {
+        opens: usize,
+        closes: usize,
+        idents: Vec<String>,
+    }
+
+    impl TokenLevels for Brackets {
+        type Mode = ();
+        type Stop = std::convert::Infallible;
+
+        fn visit(
+            &mut self,
+            trees: &[TokenTree],
+            from: usize,
+            (): &(),
+        ) -> ControlFlow<Self::Stop, Next<()>> {
+            for (index, tree) in trees.iter().enumerate().skip(from) {
+                match tree {
+                    TokenTree::Group(_) => {
+                        self.opens += 1;
+                        return ControlFlow::Continue(Next::Descend {
+                            index,
+                            mode: (),
+                            resume: index + 1,
+                        });
+                    }
+                    TokenTree::Ident(ident) => self.idents.push(ident.to_string()),
+                    _ => {}
+                }
+            }
+            ControlFlow::Continue(Next::Done)
+        }
+
+        fn after(&mut self, _: &[TokenTree], _: usize, (): &()) -> ControlFlow<Self::Stop> {
+            self.closes += 1;
+            ControlFlow::Continue(())
+        }
+    }
+
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn token_levels_walks_100000_nested_groups_on_a_small_stack() {
+        let found = on_stack(512 * 1024, || {
+            let source = format!("{}include!(\"x.rs\"){}", "(".repeat(DEEP), ")".repeat(DEEP));
+            let stream = TokenStream::from_str(&source).expect("lex the nested groups");
+            let mut brackets = Brackets::default();
+            let ControlFlow::Continue(()) = token_levels(stream, (), &mut brackets);
+            (brackets.opens, brackets.closes, brackets.idents)
+        });
+        // The nested parentheses plus `include!`'s own `( … )`.
+        assert_eq!(found, (DEEP + 1, DEEP + 1, vec!["include".to_owned()]));
+    }
+
+    /// The host's `PATH_MAX`, terminating NUL included: 1,024 bytes on
+    /// macOS, iOS and the BSDs, 4,096 bytes elsewhere.
+    const PATH_MAX: usize = if cfg!(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    )) {
+        1_024
+    } else {
+        4_096
+    };
+
+    /// Bytes kept free below `PATH_MAX`, for a symbolic link the host
+    /// resolves inside the base (macOS `/var` to `/private/var`).
+    const PATH_MARGIN: usize = 64;
+
+    /// The fewest levels a directory-chain test accepts. Fewer would not
+    /// tell an iterative walk from a recursive one, so the test fails
+    /// instead of shrinking the chain.
+    const MIN_DIRECTORY_LEVELS: usize = 300;
+
+    /// Stack bytes allowed per directory level. A recursive walk's frame
+    /// holds at least a `PathBuf`, a `ReadDir` handle and its return state,
+    /// over 100 bytes, so it overflows a stack of 42 bytes per level.
+    const STACK_BYTES_PER_LEVEL: usize = 42;
+
+    /// The deepest `a/…/a/leaf.rs` chain whose path, below a base of
+    /// `base_len` bytes, stays `PATH_MARGIN` bytes under `path_max`: two
+    /// bytes per `/a` level.
+    fn directory_levels(path_max: usize, base_len: usize) -> usize {
+        path_max.saturating_sub(1 + base_len + PATH_MARGIN + "/leaf.rs".len()) / 2
+    }
+
+    /// The thread stack for a `levels`-deep chain: `STACK_BYTES_PER_LEVEL`
+    /// per level, rounded up to 16 KiB, at most 64 KiB.
+    fn directory_stack(levels: usize) -> usize {
+        const STEP: usize = 16 * 1024;
+        (levels * STACK_BYTES_PER_LEVEL)
+            .div_ceil(STEP)
+            .saturating_mul(STEP)
+            .min(64 * 1024)
+    }
+
+    /// The level count for a chain below `base`, failing the test when the
+    /// host leaves fewer than `MIN_DIRECTORY_LEVELS`.
+    fn directory_levels_below(base: &Path) -> usize {
+        let levels = directory_levels(PATH_MAX, base.as_os_str().len());
+        assert!(
+            levels >= MIN_DIRECTORY_LEVELS,
+            "the temporary directory {} ({} bytes) leaves {levels} directory levels under the \
+             {PATH_MAX}-byte PATH_MAX, fewer than the {MIN_DIRECTORY_LEVELS} this test needs; \
+             set TMPDIR to a shorter directory",
+            base.display(),
+            base.as_os_str().len(),
+        );
+        levels
+    }
+
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn directory_levels_fit_the_host_path_max_and_temp_directory() {
+        // macOS: a 90-byte `/var/folders/…` temporary directory.
+        assert_eq!(directory_levels(1_024, 90), 430);
+        assert_eq!(directory_stack(430), 32 * 1024);
+        // macOS with a 949-byte temporary directory: too few levels.
+        assert!(directory_levels(1_024, 949) < MIN_DIRECTORY_LEVELS);
+        // Linux: a 100-byte temporary directory.
+        assert_eq!(directory_levels(4_096, 100), 1_961);
+        assert_eq!(directory_stack(1_961), 64 * 1024);
+        // A base longer than `PATH_MAX` leaves no levels rather than wrapping.
+        assert_eq!(directory_levels(1_024, 4_096), 0);
+        assert_eq!(directory_stack(MIN_DIRECTORY_LEVELS), 16 * 1024);
+    }
+
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn rs_files_walks_a_directory_chain_on_a_small_stack() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let root = temp.path().to_path_buf();
+        let levels = directory_levels_below(&root);
+        let mut leaf = root.clone();
+        for _ in 0..levels {
+            leaf.push("a");
+        }
+        fs::create_dir_all(&leaf).expect("create the directory chain");
+        fs::write(leaf.join("leaf.rs"), "").expect("write the leaf file");
+        let walked = root.clone();
+        let found = on_stack(directory_stack(levels), move || {
+            rs_files(&walked, |path, kind| kind == Kind::Dir || is_rs(path))
+                .expect("walk the chain")
+        });
+        assert_eq!(found, [leaf.join("leaf.rs")]);
+    }
+
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn rs_files_lists_in_path_order_and_names_an_unreadable_root() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let root = temp.path();
+        for directory in ["a", "a-b"] {
+            fs::create_dir(root.join(directory)).expect("create a directory");
+            fs::write(root.join(directory).join("x.rs"), "").expect("write a file");
+        }
+        fs::write(root.join("a.rs"), "").expect("write a file");
+        fs::write(root.join("notes.md"), "").expect("write a file");
+        let found =
+            rs_files(root, |path, kind| kind == Kind::Dir || is_rs(path)).expect("walk the tree");
+        assert_eq!(
+            found,
+            [
+                root.join("a/x.rs"),
+                root.join("a-b/x.rs"),
+                root.join("a.rs")
+            ]
+        );
+        let missing = root.join("missing");
+        let error = rs_files(&missing, |_, _| true).expect_err("a missing root");
+        assert_eq!(error.path, missing);
+        assert_eq!(error.source.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// `mod a { mod a { … fn t() {} … } }`, `DEEP` modules deep, built
+    /// directly from the inside out.
+    fn deep_inline_modules() -> Vec<syn::Item> {
+        let mut items: Vec<syn::Item> = vec![syn::parse_quote!(
+            fn t() {}
+        )];
+        for _ in 0..DEEP {
+            let mut module: syn::ItemMod = syn::parse_quote!(
+                mod a {}
+            );
+            module.content = Some((syn::token::Brace::default(), items));
+            items = vec![syn::Item::Mod(module)];
+        }
+        items
+    }
+
+    #[derive(Default)]
+    struct Depths {
+        depth: usize,
+        items: Vec<(usize, String)>,
+    }
+
+    impl<'a> ModuleItems<'a> for Depths {
+        fn item(&mut self, item: &'a syn::Item) {
+            if let syn::Item::Fn(function) = item {
+                self.items
+                    .push((self.depth, function.sig.ident.to_string()));
+            }
+        }
+
+        fn module(&mut self, _: &'a syn::ItemMod) -> bool {
+            self.depth += 1;
+            true
+        }
+
+        fn exit_module(&mut self, _: &'a syn::ItemMod) {
+            self.depth -= 1;
+        }
+    }
+
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn module_items_walks_100000_nested_inline_modules_on_a_small_stack() {
+        let found = on_stack(512 * 1024, || {
+            // Leaked: syn's own `Drop` is recursive.
+            let items: &'static [syn::Item] = Box::leak(deep_inline_modules().into_boxed_slice());
+            let mut depths = Depths::default();
+            module_items(items, &mut depths);
+            (depths.items, depths.depth)
+        });
+        assert_eq!(found, (vec![(DEEP, "t".to_owned())], 0));
+    }
+
+    /// Opens a module per inline module and records, per closed module, its
+    /// depth and how many functions it and its descendants hold.
+    struct Count {
+        closed: Vec<(usize, usize)>,
+    }
+
+    impl ModuleVisitor for Count {
+        /// The module's depth and its functions so far.
+        type Ctx = (usize, usize);
+        type Stop = std::convert::Infallible;
+
+        fn module(
+            &mut self,
+            _: &syn::ItemMod,
+            inline: bool,
+            parent: &mut (usize, usize),
+        ) -> ControlFlow<Self::Stop, Entry<(usize, usize)>> {
+            ControlFlow::Continue(if inline {
+                Entry::Inline((parent.0 + 1, 0))
+            } else {
+                Entry::Skip
+            })
+        }
+
+        fn item(&mut self, item: syn::Item, ctx: &mut (usize, usize)) -> ControlFlow<Self::Stop> {
+            if matches!(item, syn::Item::Fn(_)) {
+                ctx.1 += 1;
+            }
+            ControlFlow::Continue(())
+        }
+
+        fn exit_module(
+            &mut self,
+            ctx: (usize, usize),
+            parent: Option<&mut (usize, usize)>,
+        ) -> ControlFlow<Self::Stop> {
+            if ctx.0 == DEEP || ctx.0 == 0 {
+                self.closed.push(ctx);
+            }
+            if let Some(parent) = parent {
+                parent.1 += ctx.1;
+            }
+            ControlFlow::Continue(())
+        }
+    }
+
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn walk_modules_walks_100000_nested_inline_modules_on_a_small_stack() {
+        let found = on_stack(512 * 1024, || {
+            let mut count = Count { closed: Vec::new() };
+            let ControlFlow::Continue(()) = walk_modules((0, 0), deep_inline_modules(), &mut count);
+            count.closed
+        });
+        // The innermost module closes first, the root last, with the one
+        // function counted up through every level.
+        assert_eq!(found, [(DEEP, 1), (0, 1)]);
+    }
+
+    /// A tree with `real/x.rs`, a link `linked` to `real` and a link
+    /// `link.rs` to `real/x.rs`.
+    #[cfg(unix)]
+    fn linked_tree() -> tempfile::TempDir {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let root = temp.path();
+        fs::create_dir(root.join("real")).expect("create a directory");
+        fs::write(root.join("real/x.rs"), "").expect("write a file");
+        std::os::unix::fs::symlink(root.join("real"), root.join("linked"))
+            .expect("link the directory");
+        std::os::unix::fs::symlink(root.join("real/x.rs"), root.join("link.rs"))
+            .expect("link the file");
+        temp
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn rs_files_lists_a_link_without_following_a_linked_directory() {
+        let temp = linked_tree();
+        let root = temp.path();
+        let mut kinds = Vec::new();
+        let found = rs_files(root, |path, kind| {
+            kinds.push((
+                path.strip_prefix(root).expect("below root").to_path_buf(),
+                kind,
+            ));
+            kind == Kind::Dir || is_rs(path)
+        })
+        .expect("walk the tree");
+        assert_eq!(found, [root.join("link.rs"), root.join("real/x.rs")]);
+        assert_eq!(
+            kinds,
+            [
+                (PathBuf::from("link.rs"), Kind::Symlink),
+                (PathBuf::from("linked"), Kind::Symlink),
+                (PathBuf::from("real"), Kind::Dir),
+                (PathBuf::from("real/x.rs"), Kind::File),
+            ]
+        );
+    }
+
+    /// Every member `meta_members` reads, printed, or `None` where it fails;
+    /// the same for syn's `parse_terminated`.
+    fn both(source: &str) -> (Option<Vec<String>>, Option<Vec<String>>) {
+        use quote::ToTokens as _;
+        use syn::parse::Parser as _;
+        let tokens = TokenStream::from_str(source).expect("the list lexes");
+        let print = |members: Vec<syn::Meta>| {
+            members
+                .iter()
+                .map(|member| member.to_token_stream().to_string())
+                .collect::<Vec<_>>()
+        };
+        let split = meta_members(&tokens).map(print);
+        let syn = syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
+            .parse2(tokens)
+            .ok()
+            .map(|members| print(members.into_iter().collect()));
+        (split, syn)
+    }
+
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn meta_members_reads_what_parse_terminated_reads() {
+        for source in [
+            "a = f::<A, B>",
+            "a = f::<A, B>, serde(with = \"m\")",
+            "a, cfg_attr(b, c(d, e)), f = 1",
+            "a, b,",
+            "",
+            "a, , b",
+            "a = 1 2",
+            "a = x < y, b",
+        ] {
+            let (split, syn) = both(source);
+            assert_eq!(split, syn, "{source}");
+        }
+        assert_eq!(
+            both("a = f::<A, B>").0.map(|members| members.len()),
+            Some(1)
+        );
+        assert_eq!(both("a, , b").0, None);
+    }
+}

@@ -3,9 +3,11 @@
 
 use alloc::{string::String, vec::Vec};
 use filament_exact::Cancel;
+use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{
     diagnostic::{StageFailure, Staged},
-    source::provenance::{OccurrenceKey, SourceRegion},
+    source::provenance::SourceRegion,
 };
 
 use crate::{check_cancel, EntryBudget, InspectCause, InspectLimits, View};
@@ -230,6 +232,8 @@ pub struct StateGraphView<'a, S, T, F> {
     pub states: Vec<RetainedNodeView<'a, S, F>>,
     /// Retained edges in producer order, including duplicates.
     pub transitions: Vec<&'a fsl_analyze::model_check::RetainedEdge<T>>,
+    /// Distinct transition identities indexed by each edge's transition id.
+    pub transition_identities: &'a [T],
     /// The producer's exact completion status.
     pub outcome: &'a fsl_eval::simulation::Outcome,
     /// Whether the producer stopped before exhausting the graph.
@@ -290,6 +294,7 @@ pub fn inspect_state_graph<'a, S, T, F, R>(
     Ok(Staged::new(View::StateGraph(StateGraphView {
         states,
         transitions,
+        transition_identities: exploration.graph.transitions(),
         outcome: &exploration.outcome,
         partial,
     })))
@@ -302,6 +307,8 @@ pub struct ModelCheckStateGraphView<'a> {
     pub states: Vec<&'a fsl_analyze::model_check::GraphNode>,
     /// Retained transitions in the producer's order.
     pub transitions: Vec<&'a fsl_analyze::model_check::GraphEdge>,
+    /// Distinct transition identities indexed by each edge's transition id.
+    pub transition_identities: &'a [ModelTransition],
     /// Open nodes and their reasons, preserving the producer's partial frontier.
     pub open: &'a alloc::collections::BTreeMap<
         fsl_analyze::model_check::NodeIndex,
@@ -341,6 +348,7 @@ pub fn inspect_model_check_graph<'a>(
         ModelCheckStateGraphView {
             states,
             transitions,
+            transition_identities: run.graph.transitions(),
             open: &run.graph.open,
             end: &run.graph.end,
             partial,

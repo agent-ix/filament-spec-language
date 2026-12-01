@@ -978,7 +978,7 @@ pub fn checked_dispatch_operation(
     source: fsl_foundation::source::provenance::RawSourceRef,
     package_name: String,
     meter: &mut NormalizationMeter,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<PackageDeclarations, DispatchBridgeRefusal> {
     let mut declarations =
         checked_dispatch_core(view, root, clauses, source, package_name, meter, identity)?;
@@ -996,7 +996,7 @@ pub(crate) fn checked_dispatch_core(
     source: fsl_foundation::source::provenance::RawSourceRef,
     package_name: String,
     meter: &mut NormalizationMeter,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<PackageDeclarations, DispatchBridgeRefusal> {
     let mut steps = FamilySteps::new(&root.key, meter.limits().family_steps);
     let domain_package = view.domain_package();
@@ -1329,7 +1329,7 @@ pub fn checked_dispatch_selected_operation(
     root: &DispatchRoot,
     clauses: &OperationClauses,
     source: fsl_foundation::source::provenance::RawSourceRef,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<PackageDeclarations, DispatchBridgeRefusal> {
     let crate::model::intake::SelectedModelsParts {
         entries,
@@ -1368,7 +1368,7 @@ pub fn checked_dispatch_selected_operation(
     Ok(declarations)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use std::collections::BTreeMap;
 
@@ -1379,10 +1379,10 @@ mod tests {
         DispatchBridgeRefusal, OperationClauses,
     };
     use crate::model::dispatch::FamilySteps;
-    use crate::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
-    };
+    use crate::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
+    use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::EffectiveId;
 
     fn object_type(identity: &str, supertypes: &[&str]) -> DomainPackageRecord {

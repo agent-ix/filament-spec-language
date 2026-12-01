@@ -1301,7 +1301,10 @@ fn replay_steps(
     steps: &[ModelStep],
 ) -> Result<Vec<Position>, ReplayRefusal> {
     let (bytes, _) = system
-        .state_key(&start, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &start,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| fault("state-graph-state-key"))?;
     let key = StateKey::from_canonical_bytes(bytes);
     let mut positions = vec![(start, key)];
@@ -1325,7 +1328,10 @@ fn replay_steps(
             }
             enabled = true;
             let (bytes, _) = system
-                .state_key(&next, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| fault("state-graph-state-key"))?;
             let key = StateKey::from_canonical_bytes(bytes);
             reached.push(key.clone());
@@ -1401,7 +1407,10 @@ fn explore_closure(
     evaluated: &mut Vec<(PredicateRole, bool)>,
 ) -> Result<(u64, Option<StateKey>, Option<ReachedLimit>), ReplayRefusal> {
     let (bytes, _) = system
-        .state_key(initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| fault("state-graph-state-key"))?;
     let key = StateKey::from_canonical_bytes(bytes);
     let mut seen = BTreeMap::from([(key.clone(), initial.clone())]);
@@ -1437,7 +1446,10 @@ fn explore_closure(
                 ));
             }
             let (bytes, _) = system
-                .state_key(&next, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| fault("state-graph-state-key"))?;
             let key = StateKey::from_canonical_bytes(bytes);
             let transition_key = system
@@ -1516,7 +1528,9 @@ impl Loci<'_> {
                 .iter()
                 .find(|clause| {
                     clause.body().location() == locus
-                        && (!constraint || clause.kind() == fsl_forms::StateClauseKind::Constraint)
+                        && (!constraint
+                            || clause.kind()
+                                == filament_semantic_value::temporal::StateClauseKind::Constraint)
                 })
                 .map(|clause| clause.name().to_owned()),
             Self::Package(input) => input.state_clauses().iter().find_map(|entry| {

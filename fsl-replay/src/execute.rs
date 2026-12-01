@@ -29,6 +29,7 @@ use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedRun, SuppliedStop, UnsupportedHelperStop,
 };
@@ -36,7 +37,6 @@ use fsl_eval::temporal::{evaluate_observed, TemporalPosition, TemporalRefusal, T
 use fsl_eval::value::{
     input_refusal_code, supplied_stop_cause, supplied_stop_code, CheckedPackageEvaluation,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{Capability, CheckedInterval};
@@ -72,7 +72,7 @@ use crate::witness::{
 use argument::Stopped;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::Category;
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::Setting;
 use fsl_package::ObligationIdentity;
 use fsl_semantics::model::observation::{
@@ -1023,7 +1023,9 @@ pub enum DependencySelectionsCause {
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 /// # let small = QualifiedName::new(vec![Identifier::new("small").unwrap()]).unwrap();
+/// # let parser = fsl_cst::ParserContext::new();
 /// # let site = call_site(
+/// #     &parser,
 /// #     SourceIdentity::new("a", "u"),
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 /// #     [],
@@ -1079,7 +1081,9 @@ pub enum DependencySelectionsCause {
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 /// # let small = QualifiedName::new(vec![Identifier::new("small").unwrap()]).unwrap();
+/// # let parser = fsl_cst::ParserContext::new();
 /// # let site = call_site(
+/// #     &parser,
 /// #     SourceIdentity::new("a", "u"),
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 /// #     [],
@@ -1257,12 +1261,13 @@ fn replay_observed_temporal(
         }
         None => TemporalTrace::Finite { len },
     };
+    let evaluator_profile = clause.evaluator_view().profile();
     if matches!(trace, TemporalTrace::Lasso { .. })
-        && clause.profile() != fsl_semantics::check::TemporalProfile::InfiniteTrace
+        && evaluator_profile != filament_checked::model::temporal::TemporalProfile::InfiniteTrace
     {
         return Err(ReplayRefusal::ObservedTemporalRefusal(
             fsl_eval::temporal::TemporalRefusal::LassoUnderBoundedProfile {
-                profile: clause.profile(),
+                profile: evaluator_profile,
             },
         ));
     }
@@ -1337,7 +1342,9 @@ fn replay_observed_temporal(
             outcome,
             // FR-331-AC-9: an observed packet names an undefined atom only.
             evaluation.undefined.and_then(|first| match first.locus {
-                fsl_eval::temporal::ObservedLocus::Atom(atom) => Some(atom),
+                fsl_eval::temporal::ObservedLocus::Atom(atom) => Some(
+                    fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                ),
                 fsl_eval::temporal::ObservedLocus::Activation
                 | fsl_eval::temporal::ObservedLocus::Capture(_) => None,
             }),
@@ -1844,7 +1851,7 @@ fn replay_hybrid(
 
 fn hybrid_counterexample_wire(
     compiled: &Recompiled,
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     claim: usize,
     model: &fsl_semantics::check::CheckedHybridModel,
     counterexample: &HybridCounterexample,
@@ -2712,9 +2719,12 @@ fn external_package_bound(refusal: ReplayRefusal) -> ReplayRefusal {
 fn replay_input_limit(
     refusal: &CompileRefusal,
 ) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+    let mut refusal = refusal;
+    while let CompileRefusal::Dependency { refusal: inner, .. } = refusal {
+        refusal = inner.as_ref();
+    }
     match refusal {
         CompileRefusal::Limit(limit) if limit.setting() == Setting::ReplayInputBytes => Some(limit),
-        CompileRefusal::Dependency { refusal, .. } => replay_input_limit(refusal),
         _ => None,
     }
 }
@@ -3556,7 +3566,7 @@ mod external_package_bound_tests {
         let nested = ReplayRefusal::Recompile {
             refusal: Box::new(CompileRefusal::Dependency {
                 path: vec![LibraryName::new("test/z").expect("a library name")],
-                refusal: Box::new(CompileRefusal::Limit(crossing())),
+                refusal: crate::spine::NestedRefusal::new(CompileRefusal::Limit(crossing())),
             }),
             pointer: None,
         };
@@ -3587,5 +3597,38 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_parameter_has_no_witness_form() {
         assert!(witness_type(0, &ValueType::ClockReference).is_err());
+    }
+}
+
+#[cfg(test)]
+mod deep_dependency_tests {
+    use super::replay_input_limit;
+    use crate::spine::CompileRefusal;
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::setting::Setting;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: `replay_input_limit` sees through a 100,000-deep
+    /// dependency chain on a 512 KiB stack, and dropping the chain is
+    /// iterative too (FR-356-AC-8).
+    #[trace("FR-356-AC-5", "FR-356-AC-8")]
+    #[test]
+    fn replay_input_limit_walks_a_deep_dependency_chain_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut refusal =
+                    CompileRefusal::Limit(LimitExceeded::new(Setting::ReplayInputBytes, 1, 2));
+                for _ in 0..100_000 {
+                    refusal = CompileRefusal::Dependency {
+                        path: Vec::new(),
+                        refusal: crate::spine::NestedRefusal::new(refusal),
+                    };
+                }
+                assert!(replay_input_limit(&refusal).is_some());
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
     }
 }

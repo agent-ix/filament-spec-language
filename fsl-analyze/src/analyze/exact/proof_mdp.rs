@@ -18,7 +18,7 @@ use fsl_package::ObligationIdentity;
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityCertificate, ExactProbabilityValue,
     ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityKeyAdmission,
-    ProbabilityObjective,
+    ProbabilityObjective, ProbabilityProductKey,
 };
 use fsl_semantics::check::{
     Bound, CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget,
@@ -28,7 +28,7 @@ use ix_trace_rs::implements;
 use super::model_graph::{poll, Graph};
 use super::proof_document::{
     arithmetic, claim_bound, claim_optimization, graph, infinite_trace, key, rank_limit, rational,
-    state_classes, state_event, targets, untimed, violated_values, Ask, Cx, MAX_RANK,
+    state_classes, state_event, untimed, violated_values, Ask, Cx, MAX_RANK,
 };
 use super::reward_admission::{self, Profile};
 
@@ -49,7 +49,13 @@ struct Mode {
 /// `Unsupported` outside the profile or where no progress order exists;
 /// `MalformedMember("values")` for rows that do not cover the stopped graph
 /// or do not meet its equations; and as the graph build.
-#[implements("FR-201-AC-39", "FR-201-AC-42", "FR-1041-AC-3")]
+#[implements(
+    "FR-201-AC-39",
+    "FR-201-AC-42",
+    "FR-1041-AC-3",
+    "FR-203-AC-38",
+    "FR-203-AC-39"
+)]
 pub(super) fn construct(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -62,7 +68,7 @@ pub(super) fn construct(
         reward: matches!(claim.form, ProbForm::ExpectedReward { .. }),
         fair,
     };
-    let found = subject(system, claim, cx, mode)?;
+    let found = subject(system, claim, cx, mode, None)?;
     let converted;
     let certificate = if found.event {
         converted = ExactProbabilityCertificate {
@@ -72,7 +78,7 @@ pub(super) fn construct(
     } else {
         certificate
     };
-    let values = rows(&found.graph, certificate, mode, cx)?;
+    let values = rows(&found.graph, certificate, mode, false, cx)?;
     let sums = sums(
         &found.graph,
         &values,
@@ -102,28 +108,137 @@ pub(super) fn construct(
         mode,
         cx,
     )?;
+    let (targets, values, ranking) = members(&found.graph, values, ranks, cx)?;
     Ok(ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: item.clone(),
-        targets: targets(&found.graph),
+        targets,
         event: state_event(claim),
         failures: Vec::new(),
         reward: found.reward,
         optimization: found.optimization,
         timed: None,
-        values: values
-            .into_iter()
-            .map(|(label, value)| ExactProbabilityValue {
-                state: key(&label),
-                value,
-            })
-            .collect(),
-        ranking: ranks
-            .into_iter()
-            .map(|(label, rank)| (key(&label), rank))
-            .collect(),
+        values,
+        ranking,
         policy: None,
     })
+}
+
+type Members = (
+    Vec<ProbabilityProductKey>,
+    Vec<ExactProbabilityValue>,
+    Vec<(ProbabilityProductKey, u64)>,
+);
+
+/// The targets, value rows and ranking of a cyclic MDP document: one unit
+/// for each graph state, value row and rank taken up, and each retained
+/// entry's key bytes and inline size charged before it is made. A value's
+/// rational was charged when the row was admitted.
+#[implements("FR-203-AC-38", "FR-203-AC-39")]
+fn members(
+    graph: &Graph,
+    values: Values,
+    ranks: BTreeMap<Vec<u8>, u64>,
+    cx: &mut Cx<'_>,
+) -> Result<Members, ProbabilityDocumentError> {
+    let targets = super::proof_document::charged_targets(graph, cx)?;
+    let mut rows = Vec::new();
+    for (label, value) in values {
+        cx.tick()?;
+        cx.charge(std::mem::size_of::<ExactProbabilityValue>().saturating_add(label.len()))?;
+        rows.push(ExactProbabilityValue {
+            state: key(&label),
+            value,
+        });
+    }
+    let ranking = super::proof_document::charged_ranking(ranks, cx)?;
+    Ok((targets, rows, ranking))
+}
+
+/// A lower document whose named states alone are expanded. Unnamed
+/// successors contribute zero, and fairness is retained as source data.
+///
+/// # Errors
+/// The subject's admission refusal, a named key outside the rebuilt graph,
+/// or a missing progress witness required by the ordinary MDP profile.
+#[implements(
+    "FSpec-FR-411-AC-8",
+    "FSpec-FR-412-AC-5",
+    "FR-203-AC-38",
+    "FR-203-AC-39"
+)]
+pub(super) fn partial_lower(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    item: &ObligationIdentity,
+    certificate: &ExactProbabilityCertificate,
+    cx: &mut Cx<'_>,
+) -> Result<fsl_replay::ProbabilityProofDocument, ProbabilityDocumentError> {
+    let mode = Mode {
+        reward: matches!(claim.form, ProbForm::ExpectedReward { .. }),
+        fair: !claim.fairness.is_empty(),
+    };
+    let mut named = BTreeSet::new();
+    for row in &certificate.values {
+        cx.tick()?;
+        cx.charge(std::mem::size_of::<Vec<u8>>().saturating_add(row.state.as_bytes().len()))?;
+        named.insert(row.state.as_bytes().to_vec());
+    }
+    let found = subject(system, claim, cx, mode, Some(&named))?;
+    if named
+        .iter()
+        .any(|key| !found.graph.states.contains_key(key))
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+    let values = rows(&found.graph, certificate, mode, true, cx)?;
+    let ranks = if mode.reward || mode.fair && found.optimization == ProbabilityObjective::Minimum {
+        BTreeMap::new()
+    } else {
+        let sums = sums(&found.graph, &values, None, cx)?;
+        ranks(
+            &found.graph,
+            &values,
+            &sums,
+            found.optimization,
+            None,
+            mode,
+            cx,
+        )?
+    };
+    let fairness = if mode.fair {
+        super::proof_document::records(system, claim, cx)?
+    } else {
+        Vec::new()
+    };
+    let retained = super::proof_document::charged_members(
+        &found.graph,
+        &[],
+        &certificate.values,
+        ranks.into_iter().filter(|(key, _)| named.contains(key)),
+        cx,
+    )?;
+    Ok(fsl_replay::assemble_probability_proof_document(
+        ProbabilityCertificateDocument {
+            cyclic_dtmc: false,
+            identity: item.clone(),
+            targets: retained.targets,
+            event: None,
+            failures: Vec::new(),
+            reward: found.reward,
+            optimization: found.optimization,
+            timed: None,
+            values: retained.values,
+            ranking: retained.ranking,
+            policy: None,
+        },
+        if mode.fair {
+            fsl_replay::ProofProfile::FairMdp
+        } else {
+            fsl_replay::ProofProfile::CyclicMdp
+        },
+        fairness,
+    ))
 }
 
 struct Found {
@@ -135,11 +250,13 @@ struct Found {
     models: BTreeMap<Vec<u8>, ModelSimState>,
 }
 
+#[implements("FSpec-FR-412-AC-5")]
 fn subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     cx: &mut Cx<'_>,
     mode: Mode,
+    expand: Option<&BTreeSet<Vec<u8>>>,
 ) -> Result<Found, ProbabilityDocumentError> {
     poll(cx.cancel)?;
     let binding = super::claim_subject::claim_binding(system, claim)?;
@@ -161,7 +278,7 @@ fn subject(
             cancel,
             identity,
             &mut cx.scope(),
-            None,
+            expand,
         )?;
         let objective = found
             .objective
@@ -214,9 +331,9 @@ fn subject(
             binding: reference,
             workload: None,
             stop_at_target: false,
-            full: false,
+            full: expand.is_some(),
             capture: false,
-            expand: None,
+            expand,
         },
         cx,
     )?;
@@ -253,7 +370,7 @@ fn subject(
             // states); a fair maximum stores none.
             capture: mode.fair
                 && claim_optimization(&claim.scheduler, bound) == ProbabilityObjective::Minimum,
-            expand: None,
+            expand,
         },
         cx,
     )?;
@@ -267,12 +384,14 @@ fn subject(
     })
 }
 
-/// The offered rows, which must be in range and name exactly the stopped
-/// graph's states, ascending.
+/// The offered rows, in range and ascending. A partial lower completes every
+/// unnamed successor with zero; other documents name the whole stopped graph.
+#[implements("FSpec-FR-412-AC-5")]
 fn rows(
     graph: &Graph,
     certificate: &ExactProbabilityCertificate,
     mode: Mode,
+    partial: bool,
     cx: &mut Cx<'_>,
 ) -> Result<Values, ProbabilityDocumentError> {
     let mut values = BTreeMap::new();
@@ -295,7 +414,21 @@ fn rows(
         previous = Some(label);
         values.insert(label.to_vec(), row.value.clone());
     }
-    if values.len() != graph.states.len() {
+    if partial {
+        for key in graph.states.keys() {
+            cx.tick()?;
+            // Entry owns its key even when the offered row already exists.
+            cx.charge(std::mem::size_of::<Vec<u8>>().saturating_add(key.len()))?;
+            if let std::collections::btree_map::Entry::Vacant(row) = values.entry(key.clone()) {
+                let zero = rational(0);
+                cx.charge(
+                    std::mem::size_of::<Rational>()
+                        .saturating_add(super::candidate::rational_bytes(&zero)),
+                )?;
+                row.insert(zero);
+            }
+        }
+    } else if values.len() != graph.states.len() {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
     Ok(values)
@@ -509,7 +642,7 @@ struct FairState {
 /// constraint enabled somewhere in it, has an action taken inside it; a
 /// strong constraint left untaken splits the component without its enabled
 /// states, and a weak one rejects it.
-#[implements("FR-1041-AC-3", "FR-200-AC-5")]
+#[implements("FR-1041-AC-3", "FR-200-AC-5", "FR-203-AC-38", "FR-203-AC-39")]
 fn fair_zero_states(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -641,21 +774,37 @@ fn fair_zero_states(
             }
         }
     }
-    let actions: Vec<Vec<Vec<usize>>> = nodes
-        .iter()
-        .map(|node| node.actions.iter().map(|(_, next)| next.clone()).collect())
-        .collect();
-    let universe: BTreeSet<usize> = labels
-        .iter()
+    let universe: BTreeSet<usize> = graph
+        .states
+        .values()
         .enumerate()
-        .filter(|(_, label)| {
-            graph
-                .states
-                .get(**label)
-                .is_some_and(|node| node.terminal != Some(true))
-        })
+        .filter(|(_, node)| node.terminal != Some(true))
         .map(|(at, _)| at)
         .collect();
+    fair_zero_components(&nodes, &obligations, universe, &labels, cx)
+}
+
+/// A fairness constraint instance: the operation, the kind and, for a
+/// per-identity constraint, the scheduled identity.
+type Obligation = (String, FairnessKind, Option<ScheduledIdentity>);
+
+/// The states of the maximal fair end components over `nodes` within
+/// `universe`. One unit for each state read into the action graph, each
+/// candidate component and each (obligation, candidate state) pair checked;
+/// each zero state's key copy is charged before it is kept.
+#[implements("FR-203-AC-38", "FR-203-AC-39", "FR-1041-AC-3", "FR-200-AC-5")]
+fn fair_zero_components(
+    nodes: &[FairState],
+    obligations: &[Obligation],
+    universe: BTreeSet<usize>,
+    labels: &[&Vec<u8>],
+    cx: &mut Cx<'_>,
+) -> Result<BTreeSet<Vec<u8>>, ProbabilityDocumentError> {
+    let mut actions: Vec<Vec<Vec<usize>>> = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        cx.tick()?;
+        actions.push(node.actions.iter().map(|(_, next)| next.clone()).collect());
+    }
     let mut pending: VecDeque<_> =
         super::proof_document::maximal_end_components(&actions, universe, &mut |_| true, cx)?
             .into();
@@ -664,15 +813,16 @@ fn fair_zero_states(
         cx.tick()?;
         let mut rejected = false;
         let mut split = None;
-        for (operation, kind, identity) in &obligations {
+        for (operation, kind, identity) in obligations {
             let names = |action: &ScheduledIdentity| {
                 &action.operation == operation
                     && (identity.is_none() || identity.as_ref() == Some(action))
             };
-            let enabled: Vec<bool> = candidate
-                .iter()
-                .map(|state| nodes[*state].enabled.iter().any(names))
-                .collect();
+            let mut enabled = Vec::new();
+            for state in &candidate {
+                cx.tick()?;
+                enabled.push(nodes[*state].enabled.iter().any(names));
+            }
             let taken = candidate.iter().any(|state| {
                 nodes[*state].actions.iter().any(|(action, next)| {
                     action.as_ref().is_some_and(names) && next.iter().all(|n| candidate.contains(n))
@@ -709,8 +859,77 @@ fn fair_zero_states(
         }
         match split {
             Some(children) => pending.extend(children),
-            None => zero.extend(candidate.into_iter().map(|at| labels[at].clone())),
+            None => {
+                for at in candidate {
+                    cx.charge(
+                        labels[at]
+                            .len()
+                            .saturating_add(std::mem::size_of::<Vec<u8>>()),
+                    )?;
+                    zero.insert(labels[at].clone());
+                }
+            }
         }
     }
     Ok(zero)
+}
+
+#[cfg(test)]
+mod charge_tests {
+    use super::*;
+    use crate::analyze::exact::charge_tests::{graph, keys, labelled, storage_limit, work_limit};
+    use ix_trace_rs::trace;
+
+    /// Assembly over targets `a` and non-target `bb`.
+    fn assemble(cx: &mut Cx<'_>) -> Result<(), ProbabilityDocumentError> {
+        let found = graph(&[("a", Some(true), &[]), ("bb", None, &["a"])]);
+        let values = labelled([("a", rational(1)), ("bb", rational(1))]);
+        let ranks = labelled([("a", 0_u64), ("bb", 1)]);
+        let (targets, rows, ranking) = members(&found, values, ranks, cx)?;
+        assert_eq!((targets.len(), rows.len(), ranking.len()), (1, 2, 2));
+        Ok(())
+    }
+
+    /// Two graph states, two value rows and two ranks; one target entry of
+    /// one key byte, and rows and ranks of one and two key bytes.
+    #[trace("FR-203-AC-38", "FR-203-AC-39")]
+    #[test]
+    fn assembly_charges_each_state_row_and_rank() {
+        work_limit(2 + 2 + 2, &assemble);
+        let target = std::mem::size_of::<ProbabilityProductKey>() + 1;
+        let rows = 2 * std::mem::size_of::<ExactProbabilityValue>() + 1 + 2;
+        let ranks = 2 * std::mem::size_of::<(ProbabilityProductKey, u64)>() + 1 + 2;
+        storage_limit(target + rows + ranks, &assemble);
+    }
+
+    /// States `a` and `b`, each with one action to the other, under two weak
+    /// obligations no action takes and no state enables.
+    fn cycle(cx: &mut Cx<'_>) -> Result<(), ProbabilityDocumentError> {
+        let nodes = [1_usize, 0].map(|next| FairState {
+            actions: vec![(None, vec![next])],
+            enabled: Vec::new(),
+        });
+        let obligations = ["x", "y"].map(|name| (name.to_owned(), FairnessKind::Weak, None));
+        let (a, b) = (b"a".to_vec(), b"b".to_vec());
+        let zero =
+            fair_zero_components(&nodes, &obligations, BTreeSet::from([0, 1]), &[&a, &b], cx)?;
+        assert_eq!(zero, keys(&["a", "b"]));
+        Ok(())
+    }
+
+    /// Two states read into the action graph; the shared component analysis
+    /// takes 2 (refinement) + 2 (adjacency) + 4 (Tarjan steps over the
+    /// two-cycle); one candidate; two obligations over two states.
+    #[trace("FR-203-AC-38")]
+    #[test]
+    fn fair_zero_states_charge_reads_candidates_and_obligation_pairs() {
+        work_limit(2 + (2 + 2 + 4) + 1 + 2 * 2, &cycle);
+    }
+
+    /// Two zero-state key copies of one byte each.
+    #[trace("FR-203-AC-39")]
+    #[test]
+    fn fair_zero_states_charge_each_retained_key() {
+        storage_limit(2 * (1 + std::mem::size_of::<Vec<u8>>()), &cycle);
+    }
 }

@@ -4,15 +4,17 @@
 //! `unsupported`, `HybridProviderAbsent`, and one routed to a backend no
 //! engine serves `unsupported`, `tool-unavailable`.
 
+mod false_claim;
+
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
     analyze, AnalyzeLimits, AnalyzeRequest, ClaimItem, DeadlineSupply, Engines, HybridItem,
     ItemForm, ItemOptions, NegotiatedItem, SourceProvision, SubjectBinding,
 };
 use fsl_analyze::provider::{self, HybridAnswer, HybridVerdict, UnsupportedConstruct};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_replay::{

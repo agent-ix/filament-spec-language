@@ -205,11 +205,28 @@ checks.
 
 | ID | Rule |
 | --- | --- |
-| LR-1 | **Bottom components.** Under a workload, EN-5 decomposes the DTMC into bottom strongly connected components (BSCCs). Over every scheduler, it decomposes the MDP into MECs. A behaviour ends in one such component with probability 1 (ADR-024 PM-7), and the long-run fraction is constant within it (PF-6). |
+| LR-1 | **Directional quantity and components.** FSpec FR-407 defines lower bounds by expected pathwise liminf and upper bounds by expected pathwise limsup; over every admitted history-dependent randomized scheduler the extrema are infimum and supremum, respectively. No history is discarded for nonconvergence. Under a workload EN-5 decomposes the finite chain into BSCCs; over every scheduler it decomposes the finite admitted product into MECs. An optimizing stationary chain has a constant limiting ratio in each bottom component. This does not assert that every history-dependent scheduler has a convergent ratio. |
 | LR-2 | **Value per component.** In a BSCC `C`, the long-run fraction is `π_C(R · [P]) / π_C(R)`, `π_C` the unique stationary distribution of `C`, found by an exact linear solve; unweighted, `R = 1`. The weighted form is kept over every scheduler (RU-5): time-weighted availability over a timed subject weights by delay (ADR-026 SS-1). In a MEC `C`, the optimal fraction over schedulers that stay in `C` is a ratio of mean payoffs; EN-5 finds it by Dinkelbach's parametric method, each round solving a mean-payoff problem for the reward `R · ([P] − ρ)` by exact policy iteration, and stopping at the `ρ` where the optimal gain is 0. |
 | LR-3 | **Combination.** The claim's value is the expected component value reached: under a workload, `Σ_C Pr(reach C) · ρ_C`; over every scheduler, the minimum or maximum over schedulers of that sum, an expected terminal reward on the MDP with `ρ_C` at each component (de Alfaro). Both are §7 problems. |
 | LR-4 | **Zero weight.** A bottom component in which every weight under `R` is 0 has no weighted ratio, because its stationary weight is 0. It takes its unweighted fraction, the stationary mass of the states where `P` holds, and is certified by the unweighted gain–bias pair; the checker derives that the component has zero weight from the checked rewards and verifies the unweighted equations (FR-199, FR-201). No item settles `unsupported` for it. |
 | LR-5 | **Relation to EN-4.** ADR-024 ST-7 measures the same quantity by regeneration with `Asymptotic` coverage. With exact evidence the item settles `proved` or `refuted`, and `coverage` does not apply. |
+
+For a free-delay timed long-run fraction, the finite numerical method above
+requires a proved duration-preserving projection; digital edge count or an
+arbitrary region representative is not elapsed time. The staged reset-position
+construction is defined by
+[FR-204](../functional/FR-204-check-probabilistic-timed-automata-through-digital-clocks.md)
+and [FR-196](../functional/FR-196-build-the-probabilistic-product.md), with its
+bound and causal history-realization proof in
+[ADR-038](ADR-038-one-timed-run-layer-and-route-admission.md). Its transported
+gain remains the dimensionless ratio; the centered gain of the actual elapsed
+reward is zero, as
+[FR-920](../functional/FR-920-emit-a-timed-product-probability-certificate.md)
+states. Its checker is independent, and its transient quotient is ranked
+separately from its recurrent ratio components. SCH-3's stationary policy is
+the finite closure-product policy here; the feasible dense realization may
+be history dependent when its selected endpoint is open. This construction does not
+prove the unrestricted dense stochastic ratio reduction or narrow SCH-1.
 
 ### 9. Verdicts
 
@@ -1010,7 +1027,9 @@ Each amended text carries an "Amended by ADR-028" note.
   correct number FSL cannot check without the tool. FSL needs its own witness
   replay and certificate checker in either case, and that checker is about
   half of a native engine. The Modest Toolset's PTA engine is closed source,
-  so it cannot be a product dependency.
+  so it cannot be a product dependency. PRISM or Storm are used as test
+  oracles only (FR-1051 "Agreement evidence from external tools"), never in a
+  verdict path.
 - **Plain value iteration with a convergence threshold.** Rejected. It
   stops with no bound on its error and can stop far from the value
   (Haddad and Monmege); interval iteration gives both bounds at every sweep.

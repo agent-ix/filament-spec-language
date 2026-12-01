@@ -6,11 +6,12 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::{build_unit, BuiltinType, Expression, TypeForm};
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::{
-    ApplicationTerm, AssemblyRefusal, BodyTerm, CheckedGraph, LawRole, LeafTerm, MemberTerm,
-    OperationMode, Operator, PackageDeclarations, SemanticCheckRefusal, SemanticNode,
+    ApplicationTerm, AssemblyRefusal, BodyTerm, LawRole, LeafTerm, MemberTerm, OperationMode,
+    Operator, PackageDeclarations, SemanticCheckRefusal, SemanticNode,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::value::{DefinitionRole, Member};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const UNITS: &str =
@@ -210,6 +211,51 @@ fn text_and_string_conversions_build_their_typed_operations() {
         };
         assert!(target.admitted().is_some(), "reference to source parameter");
     }
+}
+
+/// FR-046-AC-5: a carried Rational denominator above two and a variable-scale
+/// carried Decimal sum pass through the same prefix proofs as their scalar
+/// families.
+#[trace("FR-046-AC-5")]
+#[test]
+fn carried_sum_rational_and_variable_scale_decimal_checks() {
+    let graph = check(&format!(
+        "{UNITS}\
+         type RatCarrier = Quantity<ms, Rational[-1, 1; 3, 3]>;\n\
+         type DecCarrier = Quantity<ms, Decimal[-2, 2; 1, 3; exact]>;\n\
+         function rational_sum using v(xs: Sequence<RatCarrier>[1, 1]): RatCarrier pure {{ sum<RatCarrier>(q in xs: q) }}\n\
+         function decimal_sum using v(xs: Sequence<DecCarrier>[1, 1]): DecCarrier pure {{ sum<DecCarrier>(q in xs: q) }}\n"
+    ))
+    .unwrap_or_else(|refusals| panic!("carried sums check: {refusals:?}"));
+    let sums: Vec<_> = applications(&graph)
+        .into_iter()
+        .filter(|application| {
+            application.operation.identity() == "filament.op.collection.sum.carried_quantity"
+        })
+        .collect();
+    assert_eq!(
+        sums.len(),
+        2,
+        "both sums lower through the carried operation"
+    );
+}
+
+#[trace("FR-046-AC-5")]
+#[test]
+fn carried_sum_prefixes_outside_their_authored_carriers_refuse() {
+    let refusals = check(&format!(
+        "{UNITS}\
+         type RatCarrier = Quantity<ms, Rational[1, 1; 3, 3]>;\n\
+         type DecCarrier = Quantity<ms, Decimal[-2, 2; 1, 3; exact]>;\n\
+         function rational_sum using v(xs: Sequence<RatCarrier>[2, 2]): RatCarrier pure {{ sum<RatCarrier>(q in xs: q) }}\n\
+         function decimal_sum using v(xs: Sequence<DecCarrier>[2, 2]): DecCarrier pure {{ sum<DecCarrier>(q in xs: q) }}\n"
+    ))
+    .expect_err("the two-element prefixes leave their authored carrier domains");
+    assert_eq!(refusals.len(), 2, "both carried sums require a proof");
+    assert!(refusals.iter().all(|refusal| {
+        refusal.cause.code() == Code::UndefinedExpression
+            && refusal.cause.cause() == Some("unproved-range")
+    }));
 }
 
 #[trace("TC-1196", "FR-093-AC-35")]

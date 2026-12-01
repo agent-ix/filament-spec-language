@@ -37,6 +37,7 @@ use crate::hyper_world::{
 };
 
 mod certificate_boundary_cases;
+mod false_claim;
 
 /// The counterexample of `world`'s run.
 fn refuted(world: &World) -> HyperCounterexample {
@@ -71,7 +72,10 @@ fn take(world: &World, state: &ModelSimState, input: i64) -> (ModelStep, ModelSi
         })
         .expect("step(i) is enabled");
     let post_state = system
-        .state_key(&next, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &next,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("a key")
         .0
         .into();
@@ -151,7 +155,7 @@ fn a_counterexample_that_breaks_a_replay_rule_is_refused() {
     step.post_state = system
         .state_key(
             &system.initial()[1],
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("a key")
         .0
@@ -844,7 +848,10 @@ fn a_witness_replay_follows_the_post_state_a_nondeterministic_step_took() {
         .filter(|(transition, _)| *transition == first.transition)
         .map(|(_, state)| {
             system
-                .state_key(&state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("a key")
                 .1
         })
@@ -956,7 +963,7 @@ struct UndefinedWhereBIsHigh<'w>(crate::hyper_world::Seams<'w>);
 impl fsl_eval::hyper::HyperLetters for UndefinedWhereBIsHigh<'_> {
     fn atom(
         &self,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[fsl_eval::hyper::ParameterBinding],
         states: &[&ModelSimState],
         meter: &mut Meter,
@@ -983,9 +990,10 @@ fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduc
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let (a_step, _) = take(&world, &system.initial()[0], 0);
     let (b_step, _) = take(&world, &system.initial()[1], 1);
+    let evaluator_clause = world.clause.evaluator_view();
     let atom = fsl_eval::automaton::translate_negation(
-        world.clause.body(),
-        world.clause.profile(),
+        evaluator_clause.formula(),
+        evaluator_clause.profile(),
         u64::MAX,
         None,
     )
@@ -1005,7 +1013,9 @@ fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduc
             ("a".to_owned(), "V".to_owned()),
             ("b".to_owned(), "V".to_owned()),
         ],
-        locus: HyperLocus::Atom(atom),
+        locus: HyperLocus::Atom(fsl_semantics::check::FormulaNodeId::from_arena_index(
+            atom.index(),
+        )),
         transition: None,
         cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
     });
@@ -1308,7 +1318,10 @@ fn a_projected_prefix_that_is_bad_early_reproduces_at_the_position_that_fixes_it
                 .find(|(transition, _)| transition.operation().contains("/Vault/mix\""))
                 .expect("mix is enabled");
             let post_state = system
-                .state_key(&next, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("a key")
                 .0
                 .into();
@@ -1395,7 +1408,7 @@ struct NoBody;
 impl fsl_eval::hyper::HyperLetters for NoBody {
     fn atom(
         &self,
-        _: fsl_semantics::check::FormulaNodeId,
+        _: filament_checked::model::temporal::FormulaNodeId,
         _: &[ParameterBinding],
         _: &[&ModelSimState],
         _: &mut Meter,
@@ -1419,6 +1432,7 @@ fn checked_witness(world: &World, bound: &str, witness: &MatchWitness) -> MatchW
         check_match_witness(
             &HyperReplay {
                 clause: &world.clause,
+                evaluator_clause: world.clause.evaluator_view(),
                 systems: seams.per_trace(),
                 instance: &instance,
                 letters: &NoBody,
@@ -1593,6 +1607,7 @@ fn an_instance_no_initial_state_admits_is_refused_before_replay() {
     let result = replay_hyper_trace_tuple(
         &HyperReplay {
             clause: &world.clause,
+            evaluator_clause: world.clause.evaluator_view(),
             systems: seams.per_trace(),
             instance: &instance,
             letters: &seams,

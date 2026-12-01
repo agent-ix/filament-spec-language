@@ -262,17 +262,18 @@ pub(crate) fn check(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use crate::model::accounting::{
         ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind,
     };
     use crate::model::domain_package::{
-        DomainPackage, DomainPackageRef, FieldMemberRecord, Multiplicity, NativeValueType,
-        ObjectTypeRecord, ValueTypeRef,
+        DomainPackage, FieldMemberRecord, Multiplicity, NativeValueType, ObjectTypeRecord,
+        ValueTypeRef,
     };
     use crate::model::intake::{SelectedModels, SelectedModelsParts};
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::Presence;
     use ix_trace_rs::trace;
 

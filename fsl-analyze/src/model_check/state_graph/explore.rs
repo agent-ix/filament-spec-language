@@ -5,7 +5,8 @@
 //! Initial states are taken in ascending state-key order, equal keys
 //! coalescing into one node, and successors in transition-identity bytes,
 //! then post-state key bytes, order (FR-101). A node is labelled when it is
-//! taken from the frontier, then expanded. Every edge is retained. A node is
+//! taken from the frontier, then expanded. Edges are retained only when an
+//! item needs graph analysis. A node is
 //! open when the run did not learn all of its outgoing edges:
 //!
 //! - `MaxDepth`: it is at the horizon and has a successor, which the run does
@@ -33,6 +34,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_exact::Cancel;
+use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{SafetyState, SafetyTranslation};
@@ -54,7 +56,7 @@ use fsl_replay::{
 use super::super::ample::Por;
 use super::{
     cancelled, expansion_stop, stopped, Budgets, ExploredStateGraph, GraphEdge, GraphNode,
-    GraphStats, Halt, InstanceView, NodeIndex, PredicateLabel,
+    GraphStats, Halt, InstanceView, NodeIndex, ParentLink, PredicateLabel,
 };
 use crate::model_check::check::{fault, widen, EN1_STATE_OVERHEAD_BYTES};
 use crate::model_check::initial::{admit_initial, Refused};
@@ -80,6 +82,7 @@ pub(super) struct Initial {
 impl Initial {
     /// Admit before sampling or checking symmetry closure. Keep the concrete
     /// starts only when one of those steps needs them.
+    #[implements("FR-101-AC-9")]
     pub(super) fn admit(
         system: &ModelSystem<'_>,
         symmetry: &SymmetryGroup,
@@ -93,16 +96,21 @@ impl Initial {
             system.initial_for_check_with_symmetry(max_states, symmetry),
             max_states,
             |_, start| {
-                let (state, _) = system
-                    .canonicalise(&start, symmetry)
-                    .map_err(Keying::Stop)?;
+                if retain_starts {
+                    starts.push(start.clone());
+                }
+                let state = if symmetry.is_trivial() {
+                    start
+                } else {
+                    system
+                        .canonicalise(&start, symmetry)
+                        .map_err(Keying::Stop)?
+                        .0
+                };
                 let key = system
                     .canonical_state_key(&state)
                     .map_err(|refused| Keying::Refused(refused.into()))?;
                 keys.push(key.clone());
-                if retain_starts {
-                    starts.push(start);
-                }
                 Ok((key, state))
             },
         );
@@ -138,6 +146,7 @@ pub(super) fn empty(end: RunEnd) -> ExploredStateGraph {
     ExploredStateGraph {
         nodes: Vec::new(),
         edges: Vec::new(),
+        transitions: Vec::new(),
         open: BTreeMap::new(),
         end,
         stats: GraphStats::default(),
@@ -185,14 +194,55 @@ pub(super) struct Exploration<'r, 'a, 'v> {
 /// The run's working state.
 struct Walk {
     graph: ExploredStateGraph,
-    /// Payloads exist only until their node is expanded. The graph keeps
-    /// canonical keys and parent edges for later counterexample replay.
-    states: Vec<Option<ModelSimState>>,
+    /// Packed payloads exist only until their node is expanded. The graph
+    /// keeps canonical keys and parent metadata for later counterexample replay.
+    states: Vec<Option<RetainedModelState>>,
+    /// Path-only deadlock checks keep one count per source instead of an edge
+    /// adjacency list.
+    path_only: bool,
+    /// Every admitted transition, including those omitted from a path-only
+    /// graph.
+    transitions: usize,
+    /// Transition identities shared by retained edges and parent links.
+    transition_ids: BTreeMap<Vec<u8>, Vec<usize>>,
     queue: VecDeque<usize>,
     deadlock: Option<DeadlockEvent>,
     horizon_cut: bool,
     reduced: bool,
     partial_order_reduced: bool,
+}
+
+enum RetainedModelState {
+    Packed(fsl_eval::simulation::PackedPayload),
+    Original(ModelSimState),
+}
+
+impl RetainedModelState {
+    #[implements("FR-101-AC-21")]
+    fn retain(system: &ModelSystem<'_>, state: ModelSimState) -> Self {
+        fsl_eval::simulation::TransitionSystem::packed_state(system, &state)
+            .map(Self::Packed)
+            .unwrap_or(Self::Original(state))
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore(self, system: &ModelSystem<'_>) -> Result<ModelSimState, ExpansionStop> {
+        match self {
+            Self::Packed(payload) => {
+                fsl_eval::simulation::TransitionSystem::restore_packed_state(system, &payload)
+                    .unwrap_or_else(|| {
+                        Err(ExpansionStop {
+                            cause: CatalogCode::new(
+                                "runtime_invariant",
+                                "established-invariant-broken",
+                            ),
+                            limit: None,
+                        })
+                    })
+            }
+            Self::Original(state) => Ok(state),
+        }
+    }
 }
 
 impl Walk {
@@ -259,10 +309,10 @@ impl Walk {
 
     fn insert(
         &mut self,
-        state: ModelSimState,
+        state: RetainedModelState,
         key: fsl_eval::simulation::StateKey,
         depth: usize,
-        parent: Option<usize>,
+        parent: Option<ParentLink>,
         root: usize,
     ) -> usize {
         let node = self.graph.nodes.len();
@@ -287,6 +337,9 @@ impl Exploration<'_, '_, '_> {
         let mut walk = Walk {
             graph: empty(RunEnd::Completed),
             states: Vec::new(),
+            path_only: self.deadlock_freedom && self.views.iter().all(Vec::is_empty),
+            transitions: 0,
+            transition_ids: BTreeMap::new(),
             queue: VecDeque::new(),
             deadlock: None,
             horizon_cut: false,
@@ -298,17 +351,24 @@ impl Exploration<'_, '_, '_> {
             keys,
             starts: _,
         } = initial;
-        let mut known = BTreeMap::<StateKey, usize>::new();
+        let mut known = super::super::state_key_index::StateKeyIndex::new();
         for (key, index, state) in nodes {
-            let node = walk.insert(state, key.clone(), 0, None, index);
-            known.insert(key, node);
+            let node = walk.insert(
+                RetainedModelState::retain(self.system, state),
+                key.clone(),
+                0,
+                None,
+                index,
+            );
+            known.insert(key.as_bytes(), node, |at| {
+                walk.graph.nodes[at].key.as_bytes()
+            });
         }
         let of_initial = keys
             .iter()
             .map(|key| {
                 known
-                    .get(key)
-                    .copied()
+                    .get(key.as_bytes(), |at| walk.graph.nodes[at].key.as_bytes())
                     .map(NodeIndex)
                     .ok_or_else(|| fault("every-initial-state-has-a-node"))
             })
@@ -329,6 +389,7 @@ impl Exploration<'_, '_, '_> {
 
     /// Label and expand node `at`.
     #[implements(
+        "FR-101-AC-1",
         "FR-126-AC-32",
         "FR-167-AC-7",
         "FR-168-AC-11",
@@ -340,7 +401,7 @@ impl Exploration<'_, '_, '_> {
         &self,
         walk: &mut Walk,
         at: usize,
-        known: &mut BTreeMap<StateKey, usize>,
+        known: &mut super::super::state_key_index::StateKeyIndex,
     ) -> Result<Result<(), Halt>, ModelCheckRefusal> {
         if let Some(halt) = cancelled(self.cancel) {
             return Ok(Err(halt));
@@ -348,6 +409,10 @@ impl Exploration<'_, '_, '_> {
         let state = walk.states[at]
             .take()
             .ok_or_else(|| fault("a-state-is-expanded-at-most-once"))?;
+        let state = match state.restore(self.system) {
+            Ok(state) => state,
+            Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+        };
         let mut keys = Vec::new();
         let mut predicates = Vec::new();
         for view in self.views.iter().flatten() {
@@ -471,16 +536,18 @@ impl Exploration<'_, '_, '_> {
             self.workers,
             |(transition, state)| {
                 let result: Result<Result<_, ExpansionStop>, ModelCheckRefusal> = (|| {
-                    let order = self.system.transition_key(transition)?;
-                    let (state, permutation) = match self.system.canonicalise(state, self.symmetry)
-                    {
-                        Ok(canonical) => canonical,
-                        Err(stop) => return Ok(Err(stop)),
+                    let order = self.system.shared_transition_key(transition)?;
+                    let (state, permutation) = if self.symmetry.is_trivial() {
+                        (state, fsl_eval::simulation::Permutation::identity())
+                    } else {
+                        match self.system.canonicalise(state, self.symmetry) {
+                            Ok(canonical) => canonical,
+                            Err(stop) => return Ok(Err(stop)),
+                        }
                     };
                     let key = self.system.canonical_state_key(&state)?;
                     Ok(Ok((order, key, (*transition).clone(), state, permutation)))
-                })(
-                );
+                })();
                 result
             },
         );
@@ -490,7 +557,6 @@ impl Exploration<'_, '_, '_> {
                 Ok(successor) => successors.push(successor),
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
-        }
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         let root = walk.graph.root[at];
         let selected = if let Some(por) = self.por {
@@ -502,8 +568,11 @@ impl Exploration<'_, '_, '_> {
             let fresh = |transition: &ModelTransition| {
                 successors
                     .iter()
-                    .find(|(_, _, candidate, _, _)| *candidate == *transition)
-                    .is_some_and(|(_, key, _, _, _)| !known.contains_key(key))
+                    .find(|(_, _, candidate, _, _)| candidate == transition)
+                    .is_some_and(|(_, key, _, _, _)| {
+                        !known
+                            .contains_key(key.as_bytes(), |at| walk.graph.nodes[at].key.as_bytes())
+                    })
             };
             match por.ample(&state, &enabled, &fresh) {
                 Ok(selected) => Some(selected),
@@ -519,22 +588,32 @@ impl Exploration<'_, '_, '_> {
             walk.reduced = true;
             walk.partial_order_reduced = true;
         }
-        for (_, key, transition, state, permutation) in successors {
+        for (order, key, transition, state, permutation) in successors {
             if selected
                 .as_ref()
                 .is_some_and(|chosen| !chosen.contains(&transition))
             {
                 continue;
             }
-            if walk.graph.edges.len() >= self.limits.limits.max_transitions {
+            if walk.transitions >= self.limits.limits.max_transitions {
                 return Ok(Err(stopped(
                     ModelCheckLimit::MaxTransitions,
                     widen(self.limits.limits.max_transitions),
                 )));
             }
-            let edge = walk.graph.edges.len();
-            let target = match known.get(&key) {
-                Some(node) => *node,
+            let edge = walk.transitions;
+            let existing_target = known
+                .get(key.as_bytes(), |at| walk.graph.nodes[at].key.as_bytes());
+            // Path-only deadlock runs need a transition only for a state's
+            // first-discovery parent link. Do not retain distinct identities
+            // for back, self, or other non-tree edges.
+            let transition_id = if !walk.path_only || existing_target.is_none() {
+                Some(intern_transition(&mut *walk, &transition, &order))
+            } else {
+                None
+            };
+            let target = match existing_target {
+                Some(node) => node,
                 None => {
                     if walk.graph.nodes.len() >= self.limits.limits.max_states {
                         return Ok(Err(stopped(
@@ -545,24 +624,37 @@ impl Exploration<'_, '_, '_> {
                     if let Some(halt) = self.retain_successor(key.as_bytes().len()) {
                         return Ok(Err(halt));
                     }
+                    let parent = if walk.path_only {
+                        ParentLink::Path {
+                            source: NodeIndex(at),
+                            transition: transition_id.expect("new path node has a transition"),
+                        }
+                    } else {
+                        ParentLink::Edge(edge)
+                    };
                     let node = walk.insert(
-                        state,
+                        RetainedModelState::retain(self.system, state),
                         key.clone(),
                         depth.saturating_add(1),
-                        Some(edge),
+                        Some(parent),
                         root,
                     );
-                    known.insert(key, node);
+                    known.insert(key.as_bytes(), node, |at| {
+                        walk.graph.nodes[at].key.as_bytes()
+                    });
                     node
                 }
             };
-            walk.graph.edges.push(GraphEdge {
-                source: NodeIndex(at),
-                transition,
-                target: NodeIndex(target),
-                permutation,
-            });
-            walk.graph.outgoing[at].push(edge);
+            walk.transitions += 1;
+            if !walk.path_only {
+                walk.graph.edges.push(GraphEdge {
+                    source: NodeIndex(at),
+                    transition: transition_id.expect("retained edge has a transition"),
+                    target: NodeIndex(target),
+                    permutation: (!self.symmetry.is_trivial()).then_some(permutation),
+                });
+                walk.graph.outgoing[at].push(edge);
+            }
         }
         Ok(Ok(()))
     }
@@ -602,7 +694,7 @@ impl Exploration<'_, '_, '_> {
             #[cfg(feature = "test-support")]
             generated_model_initial_states: self.system.generated_initial_count(),
             nodes: widen(walk.graph.nodes.len()),
-            edges: widen(walk.graph.edges.len()),
+            edges: widen(walk.transitions),
             depth: walk
                 .graph
                 .nodes
@@ -704,26 +796,27 @@ impl Exploration<'_, '_, '_> {
     }
 }
 
-fn retained_successor_bytes(key_len: usize) -> u64 {
-    widen(key_len).saturating_add(EN1_STATE_OVERHEAD_BYTES)
+fn intern_transition(walk: &mut Walk, transition: &ModelTransition, key: &[u8]) -> usize {
+    if let Some(candidates) = walk.transition_ids.get(key) {
+        if let Some(id) = candidates
+            .iter()
+            .copied()
+            .find(|id| walk.graph.transitions[*id] == *transition)
+        {
+            return id;
+        }
+    }
+    let id = walk.graph.transitions.len();
+    walk.graph.transitions.push(transition.clone());
+    walk.transition_ids
+        .entry(key.to_vec())
+        .or_default()
+        .push(id);
+    id
 }
 
-#[cfg(test)]
-mod tests {
-    use ix_trace_rs::trace;
-
-    use super::retained_successor_bytes;
-    use crate::model_check::check::EN1_STATE_OVERHEAD_BYTES;
-
-    #[test]
-    #[trace("FR-255-AC-44")]
-    fn retained_successor_charge_counts_shared_key_bytes_once() {
-        let key_len = 1024;
-        assert_eq!(
-            retained_successor_bytes(key_len),
-            EN1_STATE_OVERHEAD_BYTES + key_len as u64
-        );
-    }
+fn retained_successor_bytes(key_len: usize) -> u64 {
+    widen(key_len).saturating_add(EN1_STATE_OVERHEAD_BYTES)
 }
 
 /// The deadlock-freedom item's event at node `at`, if `at` decides it: an
@@ -780,19 +873,41 @@ fn deadlock_certificate(
 
 impl ExploredStateGraph {
     /// The canonical breadth-first path's steps to `node`.
+    #[implements(
+        "FR-167-AC-3",
+        "FR-168-AC-1",
+        "FR-168-AC-2",
+        "FR-168-AC-5",
+        "FR-168-AC-11",
+        "FR-168-AC-12",
+        "FR-168-AC-13"
+    )]
     pub(super) fn path_to(&self, node: NodeIndex) -> Vec<ModelStep> {
         let mut steps = Vec::new();
         let mut cursor = node.0;
-        while let Some(edge) = self.parent.get(cursor).copied().flatten() {
-            let Some(edge) = self.edges.get(edge) else {
-                break;
+        while let Some(parent) = self.parent.get(cursor).and_then(Option::as_ref) {
+            let (source, transition) = match parent {
+                ParentLink::Edge(edge) => {
+                    let Some(edge) = self.edges.get(*edge) else {
+                        break;
+                    };
+                    (
+                        edge.source,
+                        self.transition(edge)
+                            .expect("retained edge has an interned transition")
+                            .clone(),
+                    )
+                }
+                ParentLink::Path { source, transition } => {
+                    (*source, self.transitions[*transition].clone())
+                }
             };
             steps.push(ModelStep {
-                transition: edge.transition.clone(),
+                transition,
                 post_state: self.nodes[cursor].key.clone(),
                 delay: None,
             });
-            cursor = edge.source.0;
+            cursor = source.0;
         }
         steps.reverse();
         steps
@@ -812,5 +927,23 @@ impl ExploredStateGraph {
     /// The initial-state index of `node`'s breadth-first tree root.
     pub(super) fn root_of(&self, node: NodeIndex) -> usize {
         self.root.get(node.0).copied().unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::retained_successor_bytes;
+    use crate::model_check::check::EN1_STATE_OVERHEAD_BYTES;
+
+    #[test]
+    #[trace("FR-255-AC-44")]
+    fn retained_successor_charge_counts_shared_key_bytes_once() {
+        let key_len = 1024;
+        assert_eq!(
+            retained_successor_bytes(key_len),
+            EN1_STATE_OVERHEAD_BYTES + key_len as u64
+        );
     }
 }

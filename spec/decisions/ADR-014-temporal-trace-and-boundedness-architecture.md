@@ -192,7 +192,7 @@ Three concepts, three types:
 - **Mode** is a property of a backend advertisement: `fsl_route::Mode{Bounded,
   Unbounded}`, which exists.
 
-**Domain key.** F `bound::DomainKey` names one unbounded domain by its
+**Domain key.** SV `bound::DomainKey` names one unbounded domain by its
 subject, an enum with one variant per kind of subject, so a key of one kind
 never equals a key of another:
 `Node{node: WireNodeId, path: Vec<u32>}` is a domain inside a node's type --
@@ -482,8 +482,9 @@ wants a bounded claim declares a `bounded_domain` such as `Int[0, 9]`.
 
 - the kernel field shapes `CollectionType.bound: Option<CardinalityBound>` and
   `ValueType::Population(Option<u64>)` (N-3);
-- F `bound`: `DomainKey`, `FiniteBound{Cardinality, IntegerRange, Depth}`,
-  `ProofBound` and `IntervalKey`;
+- SV `bound`: `DomainKey` (FR-400);
+- F `bound`: `FiniteBound{Cardinality, IntegerRange, Depth}`, `ProofBound`
+  and `IntervalKey`;
 - in `fsl-semantics::family`: `ClaimExtent`, the `Requirements` type and the
   `FamilyContract::requirements()` method (this moves FR-062-AC-4
   to S-6);

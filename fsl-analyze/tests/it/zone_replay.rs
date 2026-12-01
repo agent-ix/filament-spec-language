@@ -60,10 +60,11 @@ fn replay_with_hints(
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let node = &world.package.graph().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("letters");
+    let evaluator_clause = node.clause().evaluator_view();
     fsl_replay::replay_timed_counterexample(
         &timed,
         payload,
-        (!derived).then(|| node.clause()),
+        (!derived).then_some(&evaluator_clause),
         &letters,
         system.meter_limits(),
         exploration,
@@ -581,8 +582,15 @@ pub(crate) fn lock_resetting(resets: bool) -> World {
     )
 }
 
-/// FR-237-AC-6: over `Lock`, the counterexample `go` after delay 0 to
-/// `always holds(c.phase = A)` settles `inconclusive`: the replayed state
+/// FR-237-AC-6 (and FR-1051-AC-16, route R-52): over `Lock`, the claim
+/// `always holds(c.phase = A)` is true when `ping` resets nothing. Hand
+/// derivation: `go` is the only step out of phase `A` and leads to phase `B`,
+/// where the invariant `x <= 1` holds and no step resets `x` (`ping` changes
+/// nothing), so from `B` time can pass for 1 ms at most; a run that enters
+/// `B` is not time-divergent and is no behaviour of the model, while every
+/// time-divergent run stays in `A` forever. So the claim holds, and the
+/// counterexample `go` after delay 0 is forged for a true claim: it settles
+/// `inconclusive` with the disagreement `Verdicts`: the replayed state
 /// `(B, x = 0)` has no time-divergent continuation, since `x <= 1` holds
 /// in B and `ping` resets nothing. Where `ping` resets `x` the same
 /// counterexample reproduces; with an exploration limit of one state the
@@ -620,7 +628,13 @@ fn a_violation_on_time_locked_behaviour_does_not_reproduce() {
                 "{stopped:?}"
             );
         } else {
-            assert!(parity(&settlement), "{settlement:?}");
+            let ModelTraceSettlement::Inconclusive(cause) = &settlement else {
+                panic!("the forged violation is not reproduced: {settlement:?}");
+            };
+            assert!(
+                matches!(cause, DisagreementCause::Verdicts { .. }),
+                "{cause:?}"
+            );
         }
     }
 }

@@ -3,9 +3,9 @@
 //! subject the same way from source and from package bytes. Each evidence
 //! here is written by hand over a two-state timed model.
 
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{PopulationUniverse, DEFAULT_MAX_CLOCKS};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     GraphEvidence, GraphEvidenceEnvelope, GraphReplaySettlement, ModelPath, ModelTraceSubject,
     ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource, SubjectIdentity,

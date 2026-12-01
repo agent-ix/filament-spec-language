@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-013 O-07 and O-12: source provenance. The occurrence key
-//! (`node id`, `role`, `ordinal`), the source region (`RawSourceRef`, byte
+//! (`node id`, `role`, `ordinal`) is SV's
+//! `filament_semantic_value::provenance::OccurrenceKey` (FR-400). This
+//! module holds the source region (`RawSourceRef`, byte
 //! start, byte end) and the package source map that keys the one by the
 //! other -- exactly FR-322's `source_map` (`SourceMapEntry`: `node_id`,
 //! `role`, `ordinal`, `regions`).
 //!
 //! The map is keyed by the admitted structural node identity. A kernel
 //! [`filament_exact::Location`] resolves through the map by the same node and
-//! occurrence, with no digest conversion ([`OccurrenceKey::from`]).
+//! occurrence, with no digest conversion ([`occurrence_key`]).
 //!
 //! Admission of the wire's own map (every occurrence mapped, every region
 //! under a locked, current source, no overlap within one occurrence and
@@ -21,10 +23,12 @@ use alloc::collections::BTreeMap;
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 use hashbrown::HashMap;
+use ix_trace_rs::implements;
 
-use filament_exact::{Location, NodeKey, Origin, Role};
+use filament_exact::{Location, NodeKey, Origin};
+use filament_semantic_value::provenance::OccurrenceKey;
 
-use super::node_table::{scoped, standalone, DebugTable, DebugWith, NodeKeyDebug};
+use super::node_table::{scoped, DebugTable, DebugWith, NodeKeyDebug};
 
 /// Why a provenance value could not be formed. Each condition a caller must
 /// tell apart is its own variant.
@@ -122,6 +126,47 @@ pub struct SourceRegion {
     end: u64,
 }
 
+/// A source region whose document labels remain borrowed from admitted input.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SourceRegionRef<'a> {
+    source: &'a RawSourceRef,
+    start: u64,
+    end: u64,
+}
+
+impl<'a> SourceRegionRef<'a> {
+    /// Borrow the region, refusing reversed offsets without copying labels.
+    #[implements("FR-107-AC-23")]
+    pub fn new(source: &'a RawSourceRef, start: u64, end: u64) -> Option<Self> {
+        (end >= start).then_some(Self { source, start, end })
+    }
+
+    /// The admitted document's original labels.
+    pub fn source(self) -> &'a RawSourceRef {
+        self.source
+    }
+
+    /// The inclusive start byte.
+    pub fn start(self) -> u64 {
+        self.start
+    }
+
+    /// The exclusive end byte.
+    pub fn end(self) -> u64 {
+        self.end
+    }
+
+    /// Copy the labels for existing callers that request an owned region.
+    #[implements("FR-001-AC-9")]
+    pub fn to_owned_region(self) -> SourceRegion {
+        SourceRegion {
+            source: self.source.clone(),
+            start: self.start,
+            end: self.end,
+        }
+    }
+}
+
 impl SourceRegion {
     /// The region `[start, end)` of `source`. Refuses `end < start`.
     pub fn new(source: RawSourceRef, start: u64, end: u64) -> Result<Self, InvalidProvenance> {
@@ -183,82 +228,20 @@ impl Ord for SourceRegion {
     }
 }
 
-/// ADR-013 O-07: an occurrence key, (node id, role, ordinal), exactly
-/// FR-322's `source_map` key. The node half is the admitted node id; the role
-/// and ordinal half is the kernel [`Origin`]. Equality and ordering are
-/// lexical over (node id, role, ordinal).
-///
-/// filament:canonical
-#[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct OccurrenceKey {
-    node: NodeKey,
-    origin: Origin,
-}
-
 /// The node is written through [`NodeKeyDebug`]: as its position in the
 /// enclosing [`scoped`] table, or as its complete identity on its own.
 impl DebugWith for OccurrenceKey {
     fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
         f.debug_struct("OccurrenceKey")
-            .field("node", &NodeKeyDebug(&self.node, table))
-            .field("origin", &self.origin)
+            .field("node", &NodeKeyDebug(self.node(), table))
+            .field("origin", self.origin())
             .finish()
     }
 }
 
-impl fmt::Debug for OccurrenceKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        standalone(f, self)
-    }
-}
-
-impl OccurrenceKey {
-    /// Name an occurrence by structural node id, role and ordinal.
-    pub fn new(node: NodeKey, origin: Origin) -> Self {
-        Self { node, origin }
-    }
-
-    /// The `generated` occurrence of `node` at ordinal 0: the one
-    /// occurrence of a node the producer writes with no source construct of
-    /// its own, such as a `model_root` node (FSpec FR-322-AC-132).
-    pub fn generated(node: NodeKey) -> Self {
-        Self::new(node, Origin::new(Role::new("generated"), 0))
-    }
-
-    /// The `declaration` occurrence of `node` at ordinal 0, such as a
-    /// protocol clause node's (FSpec FR-368 "Claim and anchor").
-    pub fn declaration(node: NodeKey) -> Self {
-        Self::new(node, Origin::new(Role::new("declaration"), 0))
-    }
-
-    /// The occurrence's structural node id.
-    pub fn node(&self) -> &NodeKey {
-        &self.node
-    }
-
-    /// The occurrence's role and ordinal.
-    pub fn origin(&self) -> &Origin {
-        &self.origin
-    }
-}
-
 /// A checked location's admitted structural node and occurrence.
-impl From<&Location> for OccurrenceKey {
-    fn from(location: &Location) -> Self {
-        Self::new(location.node().clone(), location.occurrence().clone())
-    }
-}
-
-impl fmt::Display for OccurrenceKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "({}, {}, {})",
-            self.node,
-            self.origin.role(),
-            self.origin.ordinal()
-        )
-    }
+pub fn occurrence_key(location: &Location) -> OccurrenceKey {
+    OccurrenceKey::new(location.node().clone(), location.occurrence().clone())
 }
 
 /// Why a location did not resolve through a [`PackageSourceMap`]
@@ -305,9 +288,9 @@ impl DebugWith for PackageSourceMap {
                 for (_, occurrences) in nodes {
                     for (key, regions) in occurrences.values() {
                         let at = (
-                            NodeKeyDebug(&key.node, self.1),
-                            key.origin.role(),
-                            key.origin.ordinal(),
+                            NodeKeyDebug(key.node(), self.1),
+                            key.origin().role(),
+                            key.origin().ordinal(),
                         );
                         map.entry(&at, regions);
                     }
@@ -326,9 +309,59 @@ impl fmt::Debug for PackageSourceMap {
         scoped(f, self)
     }
 }
-/// One node's mapped occurrences, in (role, ordinal) order, each with its
-/// full key and its regions.
-type NodeOccurrences = BTreeMap<Origin, (OccurrenceKey, Box<[SourceRegion]>)>;
+/// One mapped occurrence: its full key and its regions.
+type Mapped = (OccurrenceKey, Box<[SourceRegion]>);
+
+/// One node's mapped occurrences, in (role, ordinal) order. Most nodes have
+/// one, which is held inline: an ordered tree allocates room for eleven.
+#[derive(Clone, Eq, PartialEq)]
+enum NodeOccurrences {
+    One(Mapped),
+    Many(BTreeMap<Origin, Mapped>),
+}
+
+impl NodeOccurrences {
+    /// Add `mapped`, or give it back when its origin is already mapped.
+    #[implements("FR-095-AC-3", "NFR-141-AC-29")]
+    fn insert(&mut self, mapped: Mapped) -> Result<(), Mapped> {
+        match self {
+            Self::One(first) if first.0.origin() == mapped.0.origin() => Err(mapped),
+            Self::One(_) => {
+                let first = match std::mem::replace(self, Self::Many(BTreeMap::new())) {
+                    Self::One(first) => first,
+                    Self::Many(_) => return Err(mapped),
+                };
+                *self = Self::Many(BTreeMap::from(
+                    [first, mapped].map(|mapped| (mapped.0.origin().clone(), mapped)),
+                ));
+                Ok(())
+            }
+            Self::Many(tree) => match tree.entry(mapped.0.origin().clone()) {
+                Entry::Occupied(_) => Err(mapped),
+                Entry::Vacant(vacant) => {
+                    vacant.insert(mapped);
+                    Ok(())
+                }
+            },
+        }
+    }
+
+    fn get(&self, origin: &Origin) -> Option<&Mapped> {
+        match self {
+            Self::One(mapped) => (mapped.0.origin() == origin).then_some(mapped),
+            Self::Many(tree) => tree.get(origin),
+        }
+    }
+
+    /// Every mapped occurrence, in (role, ordinal) order.
+    fn values(&self) -> impl Iterator<Item = &Mapped> {
+        let (one, many) = match self {
+            Self::One(mapped) => (Some(mapped), None),
+            Self::Many(tree) => (None, Some(tree.values())),
+        };
+        one.into_iter().chain(many.into_iter().flatten())
+    }
+}
 
 impl PackageSourceMap {
     /// The map of `entries`, each an occurrence key and its regions in
@@ -341,14 +374,15 @@ impl PackageSourceMap {
             if regions.is_empty() {
                 return Err(InvalidProvenance::NoRegion(key));
             }
-            match map
-                .entry(key.node.clone())
-                .or_default()
-                .entry(key.origin.clone())
-            {
-                Entry::Occupied(_) => return Err(InvalidProvenance::DuplicateOccurrence(key)),
-                Entry::Vacant(vacant) => {
-                    vacant.insert((key, regions.into_boxed_slice()));
+            let node = key.node().clone();
+            let mapped = (key, regions.into_boxed_slice());
+            match map.entry(node) {
+                hashbrown::hash_map::Entry::Occupied(mut occupied) => occupied
+                    .get_mut()
+                    .insert(mapped)
+                    .map_err(|(key, _)| InvalidProvenance::DuplicateOccurrence(key))?,
+                hashbrown::hash_map::Entry::Vacant(vacant) => {
+                    vacant.insert(NodeOccurrences::One(mapped));
                 }
             }
         }
@@ -359,8 +393,8 @@ impl PackageSourceMap {
     /// `None` when the package maps no such occurrence.
     pub fn regions(&self, key: &OccurrenceKey) -> Option<&[SourceRegion]> {
         self.entries
-            .get(&key.node)?
-            .get(&key.origin)
+            .get(key.node())?
+            .get(key.origin())
             .map(|(_, regions)| &**regions)
     }
 
@@ -373,7 +407,7 @@ impl PackageSourceMap {
         self.entries
             .get(node)
             .into_iter()
-            .flat_map(BTreeMap::values)
+            .flat_map(NodeOccurrences::values)
             .map(|(key, regions)| (key, &**regions))
     }
 
@@ -381,12 +415,12 @@ impl PackageSourceMap {
     /// tag whose node the package does not map, and one whose node it maps
     /// at no such role and ordinal.
     pub fn resolve(&self, location: &Location) -> Result<&[SourceRegion], UnresolvedOccurrence> {
-        let key = OccurrenceKey::from(location);
+        let key = occurrence_key(location);
         if let Some(regions) = self.regions(&key) {
             return Ok(regions);
         }
-        if self.occurrences(&key.node).next().is_none() {
-            Err(UnresolvedOccurrence::UnknownNode(key.node))
+        if self.occurrences(key.node()).next().is_none() {
+            Err(UnresolvedOccurrence::UnknownNode(key.node().clone()))
         } else {
             Err(UnresolvedOccurrence::UnknownOccurrence(key))
         }
@@ -397,7 +431,7 @@ impl PackageSourceMap {
 mod tests {
     use alloc::string::ToString;
     use alloc::{vec, vec::Vec};
-    use filament_exact::PathSegment;
+    use filament_exact::{PathSegment, Role};
     use ix_trace_rs::trace;
 
     use super::*;
@@ -569,6 +603,15 @@ mod tests {
                 (key(1, "type", 0), vec![region("a", 2, 3)]),
             ]),
             Err(InvalidProvenance::DuplicateOccurrence(key(1, "type", 0)))
+        );
+        // A node that already holds two occurrences refuses a repeat too.
+        assert_eq!(
+            PackageSourceMap::from_entries([
+                (key(1, "type", 0), vec![region("a", 0, 1)]),
+                (key(1, "type", 1), vec![region("a", 1, 2)]),
+                (key(1, "type", 1), vec![region("a", 2, 3)]),
+            ]),
+            Err(InvalidProvenance::DuplicateOccurrence(key(1, "type", 1)))
         );
     }
 

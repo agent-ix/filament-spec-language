@@ -49,6 +49,7 @@ nix = { version = "0.31.3", default-features = false, features = ["resource"] }
 # Off by default: the workload counters of `src/counters.rs`.
 [features]
 counters = ["fsl-replay/bench-counters"]
+engine-probe = ["fsl-analyze/engine-probe"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
 
 [dev-dependencies]
@@ -58,6 +59,7 @@ fsl-cst = { path = "../fsl-cst", features = ["test-support"] }
 # Default features off: no rayon, no plotters. `cargo_bench_support` is the
 # one feature `cargo bench` needs.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+regex = "1.13.1"
 
 [[bench]]
 name = "parser"
@@ -89,6 +91,10 @@ harness = false
 
 [[bench]]
 name = "mc"
+harness = false
+
+[[bench]]
+name = "frame_candidates"
 harness = false
 
 [[bench]]

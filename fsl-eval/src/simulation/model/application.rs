@@ -6,6 +6,8 @@
 //! [`ModelSystem`]'s own expansion calls; there is no second contract
 //! evaluator.
 
+use ix_trace_rs::implements;
+
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, Integer, NodeKey, ObjectReference, Value};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -219,6 +221,16 @@ impl<'a> ModelSystem<'a> {
         contracts::invariant_alone(&walk_of(self, state, None)?, name)
     }
 
+    /// The same native invariant evaluations without claiming an observation anchor.
+    #[implements("FR-752-AC-22")]
+    pub(super) fn invariant_values(
+        &self,
+        state: &ModelSimState,
+        selected: Option<&str>,
+    ) -> Result<Vec<(ObjectReference, contracts::Verdict)>, ExpansionStop> {
+        contracts::invariant_values(&walk_of(self, state, None)?, selected)
+    }
+
     /// The application `operation` names at `row`, by its declaring type
     /// and name in the row's effective view.
     pub(super) fn application_at(
@@ -228,12 +240,12 @@ impl<'a> ModelSystem<'a> {
     ) -> Option<&Application> {
         if !self
             .types
-            .conforms(row.type_id(), operation.receiver.clone())
+            .conforms(row.type_id().clone(), operation.receiver.clone())
         {
             return None;
         }
         self.applications
-            .get(&row.type_id())?
+            .get(row.type_id())?
             .iter()
             .find(|application| {
                 application.declaring == operation.declaring && application.name == operation.name
@@ -498,7 +510,7 @@ fn departure(base: &ModelState, state: &ModelState) -> Option<Departure> {
         if population != other || before.len() != after.len() {
             return None;
         }
-        for ((key, before), (other, after)) in before.iter().zip(after) {
+        for ((key, before), (other, after)) in before.iter().zip(after.iter()) {
             if key != other || before.type_identity != after.type_identity {
                 return None;
             }
@@ -510,7 +522,7 @@ fn departure(base: &ModelState, state: &ModelState) -> Option<Departure> {
                     (Some(left), Some(right)) if identical(left, right) => {}
                     _ => departed.push((
                         population.clone(),
-                        key.clone(),
+                        key.to_string(),
                         field.clone(),
                         Held::of(held)?,
                     )),
@@ -652,6 +664,7 @@ impl<'a> ModelSystem<'a> {
                 state: observed.state(),
                 observation: Observation::clone(observation),
                 rows: rows_of(self, observed.state().state())?,
+                selected_cache: RefCell::new(BTreeMap::new()),
                 enforcement: None,
                 // Protocol attempts have no timed-profile selector authority.
                 // check_protocol_bounds runs the model's requires-bound
@@ -958,9 +971,9 @@ mod tests {
         let [row] = <[_; 1]>::try_from(rows_of(&system, state.state()).expect("rows"))
             .unwrap_or_else(|_| panic!("one cell"));
         let operation = OperationRef {
-            declaring: row.type_id(),
+            declaring: row.type_id().clone(),
             name: "set",
-            receiver: row.type_id(),
+            receiver: row.type_id().clone(),
         };
         let select = |_| true;
 

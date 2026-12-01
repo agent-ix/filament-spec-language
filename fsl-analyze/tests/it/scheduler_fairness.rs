@@ -13,9 +13,12 @@ use filament_semantic_value::checking::CheckMode;
 use fsl_package::EmitLimits;
 use std::collections::BTreeSet;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
@@ -27,8 +30,6 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::MemoryModelName;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
 use fsl_replay::{
@@ -37,11 +38,11 @@ use fsl_replay::{
     ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolCertificateRequest,
     ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
+use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::check::{
     CheckCause, CheckedProtocolTarget, PackageDeclarations, ProtocolAnchorCause,
     SemanticCheckRefusal, TemporalCause,
 };
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input};
 use fsl_semantics::model::observation::DocumentRef;
@@ -197,11 +198,8 @@ impl Chatter {
 
     /// The clause's fairness set over the subject (FR-212).
     fn fairness(&self) -> Vec<ProtocolFairness> {
-        let targets: Vec<_> = self
-            .clause()
-            .protocol_fairness()
-            .map(|(constraint, _)| constraint.clone())
-            .collect();
+        let evaluator_clause = self.clause().evaluator_view();
+        let targets: Vec<_> = evaluator_clause.protocol_fairness().to_vec();
         sc_system(&self.subject())
             .fairness_set_with_targets(self.clause().fairness(), &targets)
             .expect("the fairness set builds")

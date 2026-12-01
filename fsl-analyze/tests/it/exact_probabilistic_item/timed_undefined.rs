@@ -202,7 +202,10 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
             .probabilistic_counterexample
             .as_ref()
             .unwrap_or_else(|| panic!("{name} has no replayed undefined path"));
-        assert_eq!(witness.mass(), &ratio(1, 2));
+        assert_eq!(
+            witness.mass().expect("replayed path-set mass"),
+            &ratio(1, 2)
+        );
         let undefined = witness.undefined().expect("the undefined read is replayed");
         let product_key: Value =
             serde_json::from_slice(undefined.product_state.as_bytes()).unwrap();
@@ -350,7 +353,10 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         undefined.evaluation.site.time.as_ref().unwrap().clocks,
         Vec::<Rational>::new()
     );
-    assert_eq!(witness.mass(), &ratio(1, 2));
+    assert_eq!(
+        witness.mass().expect("replayed path-set mass"),
+        &ratio(1, 2)
+    );
     assert_eq!(
         witness.wire.as_ref().unwrap()["evidence"]["undefined"]["cause"],
         "absent-key"
@@ -378,8 +384,10 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         Ok(fsl_replay::ProbabilityWitnessReplay::Parity)
     ));
 
-    let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    limits.max_witness_paths = 0;
+    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits {
+        max_witness_paths: 0,
+        ..Default::default()
+    };
     assert!(matches!(
         subject.replay_undefined(&undefined.path.item, undefined, &limits, &Cancel::new(),),
         Err(fsl_replay::ProbabilityWitnessError::Limit {
@@ -521,7 +529,10 @@ fn timed_undefined_replays_every_hop_of_a_tied_race() {
         undefined.evaluation.site.time.as_ref().unwrap().stamp,
         ratio(1, 1)
     );
-    assert_eq!(witness.mass(), &ratio(1, 8));
+    assert_eq!(
+        witness.mass().expect("replayed path-set mass"),
+        &ratio(1, 8)
+    );
     let intermediate: Value = serde_json::from_slice(steps[0].post_key.as_bytes()).unwrap();
     let final_key: Value = serde_json::from_slice(undefined.product_state.as_bytes()).unwrap();
     assert_eq!(
@@ -663,7 +674,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
                 proof_bounds: Vec::new(),
             },
             claim,
-            limits: limits.clone(),
+            limits,
         },
         &Cancel::new(),
     )
@@ -709,7 +720,10 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         .probabilistic_counterexample
         .as_ref()
         .expect("the first undefined hop replays");
-    assert_eq!(witness.mass(), &ratio(1, 2));
+    assert_eq!(
+        witness.mass().expect("replayed path-set mass"),
+        &ratio(1, 2)
+    );
     let undefined = witness
         .undefined()
         .expect("the undefined read is reproduced");
@@ -808,7 +822,10 @@ fn timed_region_undefined_replays_its_exact_clock_key() {
         .probabilistic_counterexample
         .as_ref()
         .expect("the region undefined path is replayed");
-    assert_eq!(witness.mass(), &ratio(1, 2));
+    assert_eq!(
+        witness.mass().expect("replayed path-set mass"),
+        &ratio(1, 2)
+    );
     let undefined = witness.undefined().expect("the region cause is reproduced");
     assert_eq!(undefined.path.paths[0].steps.len(), 1);
     assert_eq!(undefined.path.paths[0].steps[0].elapsed, ratio(1, 2));
@@ -890,48 +907,42 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         &body,
     );
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let mut witnesses = Vec::new();
-    for name in ["Work"] {
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(name)
-            .expect("the infinite timed claim checks");
-        let records = analyze_items(
-            &engines,
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                fsl_analyze::exact_probabilistic::ProductRequest {
-                    subject: fsl_eval::model_subject::ModelSubject {
-                        simulation: world.request(),
-                        proof_bounds: Vec::new(),
-                    },
-                    claim,
-                    limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+    let name = "Work";
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim(name)
+        .expect("the infinite timed claim checks");
+    let records = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            fsl_analyze::exact_probabilistic::ProductRequest {
+                subject: fsl_eval::model_subject::ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
                 },
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        );
-        let record = &records[0];
-        assert_eq!(
-            record.terminal().unwrap().value(),
-            &TerminalValue::Refuted,
-            "{name} record: {record:#?}"
-        );
-        witnesses.push(
-            record
-                .probabilistic_counterexample
-                .as_ref()
-                .unwrap()
-                .undefined()
-                .expect("the deletion read is undefined")
-                .clone(),
-        );
-    }
-
-    let mut workload = witnesses.remove(0);
+                claim,
+                limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            },
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    let record = &records[0];
+    assert_eq!(
+        record.terminal().unwrap().value(),
+        &TerminalValue::Refuted,
+        "{name} record: {record:#?}"
+    );
+    let mut workload = record
+        .probabilistic_counterexample
+        .as_ref()
+        .unwrap()
+        .undefined()
+        .expect("the deletion read is undefined")
+        .clone();
     let pre_read: Value = serde_json::from_slice(workload.product_state.as_bytes()).unwrap();
     assert_eq!(pre_read[4][1][0], "digital");
     assert_eq!(
@@ -949,7 +960,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         .into_iter()
         .find(|step| step.identity.as_ref().unwrap().operation.contains("/keep"))
         .expect("the zero-delay keep step returns to the complete state");
-    let identity_limits = fsl_foundation::IdentityLimits::default();
+    let identity_limits = filament_semantic_value::identity_limits::IdentityLimits::default();
     assert_eq!(
         system
             .state_key(&returning.post, identity_limits)
@@ -984,7 +995,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
     let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replay(&workload) else {
         panic!("a workload admits the repeated timed product key");
     };
-    assert_eq!(token.mass(), &ratio(1, 8));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 8));
 
     let every = world
         .package

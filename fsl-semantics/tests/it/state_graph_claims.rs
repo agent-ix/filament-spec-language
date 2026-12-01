@@ -7,15 +7,17 @@
 //! is a bound integer, so one fixture gives every form a state predicate.
 
 use filament_checked::node::NodeKind;
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    Capability, CheckCause, CheckedGraph, CheckedNode, CheckedStateGraphClaim,
-    SemanticCheckRefusal, StateGraphCause, StateGraphForm,
+    Capability, CheckCause, CheckedNode, CheckedStateGraphClaim, SemanticCheckRefusal,
+    StateGraphCause, StateGraphForm,
 };
 use fsl_semantics::family::ClaimExtent;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
 

@@ -88,6 +88,28 @@ impl AccountingLimits {
         }
     }
 
+    /// The `limit` spelling an incomplete outcome writes for `counter`: the
+    /// counter name, or the setting name of the evaluation-session limit.
+    #[must_use]
+    pub fn limit_field(counter: Counter) -> &'static str {
+        match counter {
+            Counter::LiveOccurrences => Self::setting_name(counter),
+            _ => counter.as_str(),
+        }
+    }
+
+    /// The three members every incomplete outcome of an exhausted meter or
+    /// session charge writes: its `limit` spelling, the configured bound and
+    /// the setting that raises it. The one constructor of those members.
+    #[must_use]
+    pub fn reached(record: &filament_exact::Incomplete) -> (&'static str, u64, &'static str) {
+        (
+            Self::limit_field(record.limit_kind),
+            record.limit,
+            Self::setting_name(record.limit_kind),
+        )
+    }
+
     /// Every counter with its setting and current bound, in the accounting
     /// table's order.
     #[must_use]
@@ -766,7 +788,7 @@ mod tests {
             (Setting::S1Tokens, 100_000),
             (Setting::EmitOutputBytes, 16_777_216),
             (Setting::ZoneCheckMaxSymbolicStates, 1_048_576),
-            (Setting::ZoneCheckMaxCheckWork, 100_000_000),
+            (Setting::ZoneCheckMaxCheckWork, 100_000),
             (Setting::AnalysisRetainedBytes, 4_294_967_296),
         ] {
             assert_eq!(bound_of(&limits, setting), bound, "{setting}");
@@ -831,7 +853,8 @@ mod tests {
                     .with_work_budget(34)
                     .with_rational_bits(37),
                 assembly: fsl_semantics::check::AssemblyLimits {
-                    identity: fsl_foundation::IdentityLimits::default().with_input_bytes(27),
+                    identity: filament_semantic_value::identity_limits::IdentityLimits::default()
+                        .with_input_bytes(27),
                     ..fsl_semantics::check::AssemblyLimits::default()
                 },
                 imports: fsl_package::V2ReadLimits::fixture()

@@ -7,6 +7,7 @@ use filament_contract_codegen::smt::temporal::{
 };
 use filament_contract_codegen::smt::ProcessLimits;
 use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::document::{
     settle_run_with_temporal_smt_outcomes, AnalyzeRun, ResolvedClaim, ResolvedItem, SettledRun,
     SubjectSelection, TemporalSmtOutcomeRefusal,
@@ -15,7 +16,6 @@ use fsl_analyze::analyze::{
     AnalyzeLimits, ClaimItem, DeadlineSupply, Engines, ItemForm, ItemOptions, SourceProvision,
     SubjectBinding, TemporalItem,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     CertificateCheckLimits, Certification, ModelCheckItem, Operation, OutcomeDocument, OutcomeItem,

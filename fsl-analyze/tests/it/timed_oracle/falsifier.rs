@@ -24,7 +24,7 @@ use fsl_eval::temporal::{
     evaluate_timed_at, AtomReading, LetterStop, MeasureReading, TemporalLetters, TemporalOutcome,
     TemporalPosition, TimedTrace,
 };
-use fsl_semantics::check::{FormulaNodeId, TemporalClauseNode};
+use fsl_semantics::check::TemporalClauseNode;
 
 use crate::timed_world::World;
 
@@ -331,7 +331,7 @@ struct Letters<'b, L> {
 impl<L: ModelLetters> TemporalLetters for Letters<'_, L> {
     fn atom(
         &mut self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
@@ -362,7 +362,7 @@ pub(super) fn holds(
     let model = system.clause_letters(node).expect("the clause has letters");
     let instance = instance(system, node);
     let outcome = evaluate_timed_at(
-        node.clause(),
+        &node.clause().evaluator_view(),
         &behaviour.trace(),
         TemporalPosition::new(0),
         &mut Letters {
@@ -391,10 +391,10 @@ pub(super) fn truths(
     let node = node(world, name);
     let model = system.clause_letters(node).expect("the clause has letters");
     let instance = instance(system, node);
-    let root = node
-        .clause()
+    let evaluator_clause = node.clause().evaluator_view();
+    let root = evaluator_clause
         .formula()
-        .node_id(node.clause().formula().root().index())
+        .node_id(evaluator_clause.formula().root().index())
         .expect("the root has an identity");
     behaviour
         .states

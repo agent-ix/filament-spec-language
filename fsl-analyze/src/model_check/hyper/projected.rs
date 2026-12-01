@@ -86,7 +86,11 @@ impl<'a> Run<'_, 'a> {
             widen(
                 edges
                     .iter()
-                    .filter(|edge| !Self::is_skip_move(run, &edge.transition))
+                    .filter(|edge| {
+                        run.graph
+                            .transition(edge)
+                            .is_some_and(|transition| !Self::is_skip_move(run, transition))
+                    })
                     .count(),
             )
         } else {
@@ -123,7 +127,11 @@ impl<'a> Run<'_, 'a> {
         // Projected position 0 is the initial state; each later one is the
         // state a visible move entered (PA-2).
         for edge in &path {
-            if !Self::is_skip_move(run, &edge.transition) {
+            let transition = run
+                .graph
+                .transition(edge)
+                .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
+            if !Self::is_skip_move(run, transition) {
                 retained.push(run.state_at(edge.target)?);
             }
         }
@@ -135,8 +143,9 @@ impl<'a> Run<'_, 'a> {
             sequence,
         };
         let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
-        let outcome = evaluate_projected_prefix(self.request.clause, len, &mut letters, &mut meter)
-            .map_err(|_| fault("the-evaluator-reads-the-projected-prefix"))?;
+        let outcome =
+            evaluate_projected_prefix(self.request.evaluator_clause, len, &mut letters, &mut meter)
+                .map_err(|_| fault("the-evaluator-reads-the-projected-prefix"))?;
         match outcome {
             TemporalOutcome::Violated { .. } => Ok(Ok(())),
             TemporalOutcome::Incomplete(incomplete) => Ok(Err(exhausted(

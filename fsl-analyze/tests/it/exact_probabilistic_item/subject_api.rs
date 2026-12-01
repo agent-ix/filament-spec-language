@@ -12,7 +12,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-#[trace("FR-1051-AC-24", "FR-203-AC-32")]
+#[trace("FR-1051-AC-24", "FR-203-AC-32", "FR-940-AC-58")]
 #[test]
 fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
     let claims = "probabilistic True using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,0] holds(c.v = 0) ] }\n\
@@ -22,6 +22,8 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         .body
         .push_str("\npre Never using v on M::Coin::drop { false }\n");
     let world = World::new(&model);
+    let twin = World::new(&model);
+    let foreign = twin.package.graph().probabilistic_model().claims();
     let refuted = settle(&world, "False", ModelCheckLimits::default());
     assert_eq!(
         refuted.terminal().expect("the false claim settles").value(),
@@ -34,16 +36,53 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         .evidence();
     let limits = world.request("False", ModelCheckLimits::default()).limits;
     world.on_both_routes(|route, subject, claims| {
-        if crate::probability_subject_api::package_route_lacks(route, claims, "False") {
-            return;
-        }
-        let item = crate::probability_subject_api::route_item(claims, "False");
+        let foreign_item = crate::probability_subject_api::route_item(world.claim("False"));
+        let mut foreign_witness = witness.clone();
+        foreign_witness.item = foreign_item.clone();
+        let on_each_limits =
+            fsl_replay::ProbabilityDocumentLimits::for_exact(&limits, prob_world::UNLIMITED);
+        assert_eq!(
+            subject
+                .replay_on_each_witness(
+                    foreign,
+                    &foreign_item,
+                    &foreign_witness,
+                    on_each_limits,
+                    8,
+                    &Cancel::new(),
+                )
+                .map(|_| ()),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the on-each replay refuses another list"
+        );
+        assert_eq!(
+            subject
+                .replay_on_each_witness_with_work_scope(
+                    foreign,
+                    &foreign_item,
+                    &foreign_witness,
+                    on_each_limits,
+                    8,
+                    &Cancel::new(),
+                    None,
+                )
+                .map(|_| ()),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the work-scoped on-each replay refuses another list"
+        );
+        assert!(
+            claims.iter().any(|claim| claim.name == "False"),
+            "{route}: the horizon-zero claim is projected"
+        );
+        let item = crate::probability_subject_api::route_item(world.claim("False"));
         let mut routed = witness.clone();
         routed.item = item.clone();
         let witness = &routed;
         let item = &item;
         let mass = |replay: Result<ProbabilityWitnessReplay, _>| match replay {
-            Ok(ProbabilityWitnessReplay::Reproduced(token)) => token.mass().clone(),
+            Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
+                token.mass().expect("replayed path-set mass").clone()
+            }
             other => panic!("{route}: the horizon-zero refutation reproduces: {other:?}"),
         };
         assert_eq!(
@@ -113,7 +152,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
     });
 }
 
-#[trace("FR-1051-AC-24", "FR-203-AC-33")]
+#[trace("FR-1051-AC-24", "FR-203-AC-33", "FR-940-AC-58")]
 #[test]
 fn an_undefined_path_replays_through_the_subject_on_both_routes() {
     let claims = "probabilistic Open using ev on M over (c: M::Coin) under Even on origin \
@@ -124,11 +163,12 @@ fn an_undefined_path_replays_through_the_subject_on_both_routes() {
     let witness = super::undefined_evidence(&world, "Open");
     let limits = world.request("Open", ModelCheckLimits::default()).limits;
     world.on_both_routes(|route, subject, claims| {
-        if crate::probability_subject_api::package_route_lacks(route, claims, "Open") {
-            return;
-        }
+        assert!(
+            claims.iter().any(|claim| claim.name == "Open"),
+            "{route}: the bounded claim is projected"
+        );
         let mut routed = witness.clone();
-        routed.path.item = crate::probability_subject_api::route_item(claims, "Open");
+        routed.path.item = crate::probability_subject_api::route_item(world.claim("Open"));
         let witness = routed;
         for replay in [
             subject.replay_undefined(&witness.path.item, &witness, &limits, &Cancel::new()),
@@ -154,7 +194,7 @@ fn an_undefined_path_replays_through_the_subject_on_both_routes() {
             ),
             "{route}: a forged read position is a parity mismatch"
         );
-        let other = crate::probability_subject_api::route_item(claims, "Decided");
+        let other = crate::probability_subject_api::route_item(world.claim("Decided"));
         assert!(
             matches!(
                 subject.replay_undefined(&other, &witness, &limits, &Cancel::new()),
@@ -197,7 +237,11 @@ fn an_exact_eventuality_refutation_replays_through_the_subject_on_both_routes() 
         };
         // The exact probability is 391/400 (the claim's own fixture), under
         // 99/100.
-        assert_eq!(token.mass(), found.mass(), "{route}");
+        assert_eq!(
+            token.mass().expect("replayed path-set mass"),
+            found.mass().expect("replayed path-set mass"),
+            "{route}"
+        );
         let mut other = witness.clone();
         other.item = fsl_package::ObligationIdentity::new(
             witness.item.node().clone(),

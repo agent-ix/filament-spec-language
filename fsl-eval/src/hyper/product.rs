@@ -35,11 +35,11 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::IdentityLimits;
-use fsl_semantics::check::{CheckedFormula, FormulaNodeId, TemporalProfile};
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Sink, Writer};
 
@@ -116,7 +116,7 @@ pub struct HyperState {
 /// automaton.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HyperReconstruction {
-    components: Vec<Vec<u8>>,
+    components: Vec<ModelComponentReconstruction>,
     property: PropertyReconstruction,
     unknown_successors: bool,
 }
@@ -129,12 +129,54 @@ enum PropertyReconstruction {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct WitnessMemberReconstruction {
-    components: Vec<Vec<u8>>,
+    components: Vec<ModelComponentReconstruction>,
     automaton: StateId,
     partner: Rc<Partner>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum ModelComponentReconstruction {
+    Packed(crate::simulation::PackedPayload),
+    CanonicalKey(Vec<u8>),
+}
+
+#[implements("FR-101-AC-21")]
+fn capture_component(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+) -> Result<ModelComponentReconstruction, quire_canonical::Error> {
+    if let Some(payload) = system.packed_state(state) {
+        return Ok(ModelComponentReconstruction::Packed(payload));
+    }
+    quire_canonical::to_vec(
+        &system.key(state),
+        quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+    )
+    .map(ModelComponentReconstruction::CanonicalKey)
+}
+
+#[implements("FR-101-AC-21")]
+fn restore_component(
+    system: &ModelSystem<'_>,
+    reconstruction: &ModelComponentReconstruction,
+) -> Result<ModelSimState, ModelRestoreError> {
+    match reconstruction {
+        ModelComponentReconstruction::Packed(payload) => system
+            .restore_packed_state(payload)
+            .ok_or(ModelRestoreError::Malformed(
+                "retained model payload is not recognized by its system",
+            ))?
+            .map_err(|_| {
+                ModelRestoreError::Malformed("retained model payload could not be restored")
+            }),
+        ModelComponentReconstruction::CanonicalKey(key) => {
+            system.restore_state_key_for_reconstruction(key, IdentityLimits::default())
+        }
+    }
+}
+
 impl HyperReconstruction {
+    #[implements("FR-101-AC-21")]
     pub(super) fn capture(
         systems: &[&ModelSystem<'_>],
         state: &HyperState,
@@ -142,12 +184,7 @@ impl HyperReconstruction {
         let components = systems
             .iter()
             .zip(&state.components)
-            .map(|(system, component)| {
-                quire_canonical::to_vec(
-                    &system.key(component),
-                    quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
-                )
-            })
+            .map(|(system, component)| capture_component(system, component))
             .collect::<Result<Vec<_>, _>>()?;
         let property = match &state.property {
             Property::Witnesses(witnesses) => {
@@ -159,14 +196,7 @@ impl HyperReconstruction {
                         let components = existential
                             .clone()
                             .zip(member.states())
-                            .map(|(system, component)| {
-                                quire_canonical::to_vec(
-                                    &system.key(component),
-                                    quire_canonical::Limits::new(
-                                        IdentityLimits::default().input_bytes,
-                                    ),
-                                )
-                            })
+                            .map(|(system, component)| capture_component(system, component))
                             .collect::<Result<Vec<_>, _>>()?;
                         Ok(WitnessMemberReconstruction {
                             components,
@@ -188,6 +218,7 @@ impl HyperReconstruction {
 
     /// The state [`Self::capture`] read, keyed as it was admitted: its
     /// certificate member key (FR-163) is the same before and after.
+    #[implements("FR-101-AC-21")]
     pub(super) fn restore(
         &self,
         systems: &[&ModelSystem<'_>],
@@ -196,9 +227,7 @@ impl HyperReconstruction {
         let components = systems
             .iter()
             .zip(&self.components)
-            .map(|(system, key)| {
-                system.restore_state_key_for_reconstruction(key, IdentityLimits::default())
-            })
+            .map(|(system, reconstruction)| restore_component(system, reconstruction))
             .collect::<Result<Vec<_>, _>>()?;
         let property = match &self.property {
             PropertyReconstruction::State(property) => property.clone(),
@@ -210,11 +239,8 @@ impl HyperReconstruction {
                         let states = existential
                             .clone()
                             .zip(&record.components)
-                            .map(|(system, key)| {
-                                system.restore_state_key_for_reconstruction(
-                                    key,
-                                    IdentityLimits::default(),
-                                )
+                            .map(|(system, reconstruction)| {
+                                restore_component(system, reconstruction)
                             })
                             .collect::<Result<Vec<_>, _>>()?;
                         Ok(WitnessMember::restored(
@@ -753,7 +779,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
         let generators: Vec<Vec<usize>> = inputs
             .copy_swap
             .iter()
-            .flat_map(|swap| swap.group.generators.iter().map(|g| g.atoms.clone()))
+            .flat_map(|swap| swap.group.generators().iter().map(|g| g.atoms().to_vec()))
             .collect();
         let symmetry = inputs.copy_swap.as_ref().map(|_| AtomSymmetry {
             generators: &generators,

@@ -275,7 +275,7 @@ fn subject(
     storage: &mut u64,
 ) -> Result<Subject, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;
@@ -283,7 +283,7 @@ fn subject(
         || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
             != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -292,7 +292,7 @@ fn subject(
     let binding = claim_binding(system, claim)?;
     let reference = binding.as_ref().map(|bound| &bound.reference);
     let workload = claim_workload(system, claim)?;
-    let identity = fsl_foundation::IdentityLimits::default();
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let control = super::super::reward::RewardControl::new(cancel);
     let mut event = None;
     let mut failures = Vec::new();
@@ -900,6 +900,7 @@ fn classified_union(
 
 /// Admit any subsystem certificate a probabilistic counterexample may carry:
 /// long-run, this role's value bounds, or FR-1043's mean evidence.
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 pub(in crate::probability_certificate) fn admit_subsystem(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -907,9 +908,20 @@ pub(in crate::probability_certificate) fn admit_subsystem(
 ) -> Result<(), ProbabilityDocumentError> {
     match profile_dispatch(bytes, limits, cancel)? {
         ProfileDispatch::LongRun => return super::long_run::admit(bytes, limits, cancel),
-        // A time-window fraction's subsystem is its timed-product document.
+        ProfileDispatch::ResetLongRun => {
+            return super::reset_long_run::read_reset_long_run_probability_certificate(
+                bytes, limits, cancel,
+            )
+            .map(|_| ());
+        }
+        // A time-window fraction's subsystem is its timed-product document,
+        // exact or a bound of it.
         ProfileDispatch::Timed => {
-            return super::read_probability_certificate(bytes, limits, cancel).map(|_| ());
+            let wrapped = super::value_bounds::unwrap(bytes, limits, cancel)?;
+            let exact = wrapped
+                .as_ref()
+                .map_or(bytes, |wrapped| wrapped.exact.as_slice());
+            return super::read_probability_certificate(exact, limits, cancel).map(|_| ());
         }
         _ => {}
     }
@@ -935,7 +947,7 @@ pub(super) fn scheduled_choices(
         &mut BTreeMap<ProbabilityProductKey, Vec<fsl_eval::simulation::model::ScheduledIdentity>>,
     >,
 ) -> Result<Option<BTreeMap<ProbabilityProductKey, usize>>, ProbabilityDocumentError> {
-    let identity = fsl_foundation::IdentityLimits::default();
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let mut wanted = BTreeMap::new();
     for (key, action) in rows {
         super::super::reward::visit(cancel, meter)?;
@@ -1063,7 +1075,7 @@ pub(super) fn randomized_scheduled_choices(
         reference,
         rows,
     } = evidence;
-    let identity = fsl_foundation::IdentityLimits::default();
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let mut wanted = BTreeMap::new();
     for (key, distribution) in rows {
         super::super::reward::visit(cancel, meter)?;
@@ -1200,7 +1212,7 @@ pub(super) fn enabled_schedules(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<BTreeMap<ProbabilityProductKey, Vec<crate::Schedule>>, ProbabilityDocumentError> {
-    let identity = fsl_foundation::IdentityLimits::default();
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let key_of = |state: &ModelSimState,
                   meter: &mut filament_exact::Meter,
                   storage: &mut u64|

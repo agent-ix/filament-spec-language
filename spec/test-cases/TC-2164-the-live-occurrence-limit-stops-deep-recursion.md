@@ -22,5 +22,5 @@ Tag the tests `#[trace("TC-2164", "NFR-130-AC-3")]`.
 
 ## Expected Results
 
-- Default: exit 22, outcome `{"kind": "incomplete", "limit": "evaluation.live_occurrences"}`.
+- Default: exit 22, outcome `{"kind": "incomplete", "limit": "evaluation.live_occurrences", "value": "1048576", "setting": "evaluation.live_occurrences"}`.
 - Raised: exit 0, the completed value `0`.

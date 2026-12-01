@@ -10,14 +10,14 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use filament_checked::model::probabilistic::DelayDistribution;
 use fsl_eval::simulation::model::{
     en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RouteChoice,
     RouteConditions,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedTemporalFormula, ClaimActivation,
-    DelayDistribution, Event, FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal,
-    Weighting,
+    Event, FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal, Weighting,
 };
 
 use super::region::CheckerRegion;
@@ -34,6 +34,7 @@ use crate::ClockPlace;
 /// `Unsupported` for a continuous delay, and the time-lock search's limit,
 /// cancellation or reading failure.
 #[implements("FR-921-AC-5", "FSpec-FR-421-AC-8")]
+#[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10", "FR-877-AC-15")]
 pub(super) fn certificate_route(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -42,14 +43,28 @@ pub(super) fn certificate_route(
     cancel: &Cancel,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
     let (form, takes_event_maximum) = claimed_form(claim);
+    let evaluator_claim = system
+        .input()
+        .probabilistic
+        .claims()
+        .iter()
+        .find(|candidate| candidate.name() == claim.name)
+        .ok_or(ProbabilityDocumentError::Unsupported)?;
     let conditions = RouteConditions {
         closed: !super::region_route(timed, claim),
         delays: delays_of(system, claim)?,
         fairness: !claim.fairness.is_empty(),
         form,
+        elapsed_quantile: matches!(
+            claim.form,
+            ProbForm::Quantile {
+                measure: BoundedMeasure::Elapsed { .. },
+                ..
+            }
+        ),
         read_from: position_of(system, timed, claim, cancel)?,
         takes_event_maximum,
-        workload_mean_time: workload_mean_time(claim),
+        workload_mean_time: workload_mean_time(evaluator_claim),
         workload: matches!(
             claim.scheduler,
             fsl_semantics::check::ProbScheduler::Workload(_)
@@ -60,11 +75,16 @@ pub(super) fn certificate_route(
     })? {
         RouteChoice::Digital => Ok(TimedProbabilityRoute::Digital),
         RouteChoice::Region => Ok(TimedProbabilityRoute::Region),
+        RouteChoice::NotBuilt(_) if super::elapsed::symbolic_eligible(system, timed, claim) => {
+            Ok(TimedProbabilityRoute::Region)
+        }
         RouteChoice::NotBuilt(_) => Err(ProbabilityDocumentError::ObjectiveMismatch),
     }
 }
 
-fn delays_of(
+/// Classify this subject's actual declared delay families independently.
+#[implements("FR-921-AC-5")]
+pub(super) fn delays_of(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<DelayClass, ProbabilityDocumentError> {
@@ -73,7 +93,12 @@ fn delays_of(
         .probabilistic
         .delays()
         .iter()
-        .filter(|delay| delay.operation().model() == claim.subject.alias.as_str())
+        .filter(|delay| {
+            let operation = delay.operation();
+            claim
+                .subject
+                .owns(operation.model(), &operation.key().package)
+        })
         .collect();
     if declared
         .iter()
@@ -84,7 +109,7 @@ fn delays_of(
     let (mut given, mut free) = (false, false);
     for (declaring, name, _) in system.operations() {
         let has_delay = declared.iter().any(|delay| {
-            delay.operation().declaring() == declaring && delay.operation().name() == name
+            delay.operation().declaring() == &declaring && delay.operation().name() == name
         });
         given |= has_delay;
         free |= !has_delay;
@@ -155,7 +180,9 @@ fn claimed_form(claim: &CheckedProbabilisticClaim) -> (ClaimForm, bool) {
             return match single_event(formula) {
                 Some((form, SingleEvent::Always)) => (form, !upper(bound)),
                 Some((form, SingleEvent::Eventual)) => (form, upper(bound)),
-                None if dual_nested(formula) => (ClaimForm::NestedWindow, false),
+                None if nested_window(formula) || window_combination(formula) => {
+                    (ClaimForm::NestedWindow, false)
+                }
                 None if steps_only(formula) => (ClaimForm::DiscreteStepMeasure, false),
                 None => (ClaimForm::OtherFormula, false),
             };
@@ -285,31 +312,84 @@ fn steps_only(formula: &CheckedTemporalFormula) -> bool {
     counted
 }
 
-/// QSL-3324: `eventually[I] always[J] P` or `always[I] eventually[J] P`,
-/// both intervals timed. The grid walk reads such a monitor inside delays,
-/// so the table gives it no certificate route over a strict subject.
+/// A timed `eventually` or `always` with an upper end whose operand is
+/// another such operator, nested to any depth over one `holds` atom: the
+/// nested windows FR-196's window monitor reads (QSL-3324).
 #[implements("FR-921-AC-5")]
-fn dual_nested(formula: &CheckedTemporalFormula) -> bool {
+fn nested_window(formula: &CheckedTemporalFormula) -> bool {
     let checked = formula.formula();
-    let operator_at = |index: usize| {
-        let Some(FormulaNode::Unary {
-            operator,
-            interval: Some(CheckedInterval::Timed(_)),
-            operand,
-        }) = checked.nodes().get(index)
-        else {
-            return None;
-        };
-        Some((operator, operand.index()))
-    };
-    let Some((root, operand)) = operator_at(checked.root().index()) else {
+    let mut at = checked.root().index();
+    let mut depth = 0_usize;
+    loop {
+        match checked.nodes().get(at) {
+            Some(FormulaNode::Unary {
+                operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+                interval: Some(CheckedInterval::Timed(interval)),
+                operand,
+            }) if interval.upper().is_some() => {
+                depth += 1;
+                at = operand.index();
+            }
+            Some(FormulaNode::Holds { .. }) => return depth >= 2,
+            _ => return false,
+        }
+    }
+}
+
+/// Whether the formula is an `and` or `or` whose every leaf is a state
+/// predicate or a bounded timed window (an `eventually`/`always` chain or an
+/// `until` over state predicates), with at least one window: the Boolean
+/// combinations FR-196's window monitor reads (FR-204-AC-21). The checker's
+/// own reading of the shape.
+#[implements("FR-204-AC-21", "FR-921-AC-5")]
+fn window_combination(formula: &CheckedTemporalFormula) -> bool {
+    let checked = formula.formula();
+    let nodes = checked.nodes();
+    let root = checked.root().index();
+    if !matches!(
+        nodes.get(root),
+        Some(FormulaNode::And(..) | FormulaNode::Or(..))
+    ) {
         return false;
+    }
+    let mut pending = vec![root];
+    let mut windows = 0_usize;
+    while let Some(at) = pending.pop() {
+        match nodes.get(at) {
+            Some(FormulaNode::And(left, right) | FormulaNode::Or(left, right)) => {
+                pending.push(left.index());
+                pending.push(right.index());
+            }
+            Some(FormulaNode::Holds { .. } | FormulaNode::Constant(_)) => {}
+            Some(_) if bounded_window(nodes, at) => windows += 1,
+            _ => return false,
+        }
+    }
+    windows > 0
+}
+
+/// Whether the node at `at` is a timed `eventually` or `always` chain with
+/// upper ends ending in a state predicate, or a timed `until` with an upper
+/// end over two state predicates.
+fn bounded_window(nodes: &[FormulaNode], at: usize) -> bool {
+    let upper = |interval: &Option<CheckedInterval>| matches!(interval, Some(CheckedInterval::Timed(window)) if window.upper().is_some());
+    let holds = |id: &fsl_semantics::check::FormulaNodeId| {
+        matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
     };
-    matches!(
-        (root, operator_at(operand).map(|(inner, _)| inner)),
-        (UnaryTemporal::Eventually, Some(UnaryTemporal::Always))
-            | (UnaryTemporal::Always, Some(UnaryTemporal::Eventually))
-    )
+    match nodes.get(at) {
+        Some(FormulaNode::Unary {
+            operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+            interval,
+            operand,
+        }) if upper(interval) => holds(operand) || bounded_window(nodes, operand.index()),
+        Some(FormulaNode::Binary {
+            operator: BinaryTemporal::Until,
+            interval,
+            left,
+            right,
+        }) => upper(interval) && holds(left) && holds(right),
+        _ => false,
+    }
 }
 
 /// The integer grid of one model's region partition: constants are
@@ -490,12 +570,25 @@ struct RegionEdge {
 /// the greatest set from whose states a tick back into the set is reachable.
 /// The regions are the checker's own [`CheckerRegion`].
 #[implements("FR-921-AC-5")]
+#[implements("FR-1042-AC-11", "FR-921-AC-5")]
 fn time_lock_reachable(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
+    poll(cancel)?;
+    // This is a fact of the checked declarations, independent of the
+    // producer's product and of the goal or offered numerical rows.
+    if timed.timed_model().is_some_and(|model| {
+        matches!(
+            timed.source().source,
+            fsl_semantics::check::TimeSourceKind::Dense
+        ) && model.invariants().is_empty()
+            && model.urgency().is_empty()
+    }) {
+        return Ok(false);
+    }
     let grid = Grid::of(timed)?;
     let zero = Rational::from_integer(Integer::from(0_i64));
     let mut index = BTreeMap::<(Vec<u8>, String), usize>::new();
@@ -506,7 +599,10 @@ fn time_lock_reachable(
                      states: &mut Vec<(ModelSimState, CheckerRegion)>|
      -> Result<usize, ProbabilityDocumentError> {
         let key = system
-            .state_key(discrete, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                discrete,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(ProbabilityDocumentError::KeyEncoding)?
             .0;
         let node = (key.to_vec(), format!("{:?}", region.places()));
@@ -636,7 +732,7 @@ pub fn timed_certificate_route(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
-    let timed = TimedSystem::new(system, &claim.subject.alias)
+    let timed = TimedSystem::for_subject(system, &claim.subject)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     certificate_route(system, &timed, claim, limits, cancel)
 }
