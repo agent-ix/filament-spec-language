@@ -4,6 +4,7 @@
 use filament_contract_model::CheckedNodeId;
 use fsl_eval::simulation::protocol::StepKind;
 use fsl_package::protocol_view::{Port, PortRef};
+use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -244,6 +245,7 @@ fn ordinal(value: usize) -> Result<String, CounterexampleWireError> {
         .map_err(|_| CounterexampleWireError::Unspelled("protocol play ordinal"))
 }
 
+#[implements("FR-286-AC-41")]
 fn play(play: &Play) -> Result<PlayWire, CounterexampleWireError> {
     let steps = play
         .steps

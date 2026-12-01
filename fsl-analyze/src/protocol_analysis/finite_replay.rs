@@ -554,6 +554,7 @@ fn read_claim<M: MemoryModel>(
 /// expressions the system evaluates when it expands the state are read first
 /// (FR-941 "Undefined steps"): the first undefined one refutes the item
 /// there, before a later stale step is reached.
+#[implements("FR-286-AC-41")]
 fn replay_steps<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &SuppliedTrace,
