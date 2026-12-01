@@ -496,6 +496,7 @@ pub fn settle_package_call(
 #[implements("FR-940-AC-53")]
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-57")]
+#[implements("FR-620-AC-5", "FR-620-AC-10")]
 fn settle_package_run_inner(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -3491,6 +3492,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// whose identity `name` is, as the source route's `resolve_derived`
     /// resolves it: at the selection's `model_root` anchor with the
     /// `generated` occurrence 0.
+    #[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
     fn deadlock(
         &self,
         index: RequestIndex,
@@ -3564,6 +3566,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
 
     /// FR-124: whether the model `identity` declares `terminal any`, which
     /// opts its subject out of the deadlock-freedom item.
+    #[implements("FR-124-AC-12")]
     fn opts_out(&self, identity: &str) -> Result<bool, PackageRunError> {
         Ok(self
             .package
@@ -4520,6 +4523,7 @@ fn admitted_composition(view: &dyn AnalysisView) -> Option<CheckedNodeId> {
 /// subject reads exactly one model that does not opt out. Each item carries
 /// the published default of every setting.
 #[implements("FR-620-AC-5", "FR-620-AC-10", "FR-1044-AC-10")]
+#[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
 fn default_selections(
     view: &dyn AnalysisView,
     binding: &SubjectBinding<'_>,
@@ -4629,6 +4633,7 @@ fn default_selections(
 
 /// The selected model identities whose populations the subject's universes
 /// cover. As on the source route, a subject covering none reads them all.
+#[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
 fn model_read_identities(view: &dyn AnalysisView, binding: &SubjectBinding<'_>) -> Vec<String> {
     let all: Vec<String> = view
         .model_selections()
