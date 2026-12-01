@@ -109,9 +109,12 @@ unsound, and the checker rejects a certificate that states it.
   delays, fairness, an unweighted time fraction, a delay weight, a later
   position) takes that cause's outcome, `incomplete` or declined. A nested
   timed window (a timed `eventually` or `always` whose operand is another,
-  nested to any depth over one state predicate) has its own cause, built as a
-  single window not opening at zero is: over free delays and under every
-  scheduler, closed or strict. On the walk every bounded-window formula other
+  nested to any depth over one state predicate) has its own cause, built over
+  free or given delays under every scheduler, closed or strict. A single
+  window not opening at zero is additionally built over given delays under a
+  workload, with the same actual-position semantics (FR-204-AC-47). A given
+  race advances once by its least drawn delay and orders minimum ties by the
+  scheduler or workload; delay passage is no predicate position. On the walk every bounded-window formula other
   than a plain deadline event is read by FR-196's window monitor: a delay of
   one grid tick advances each obligation clock and reads no predicate. The
   walk represents a window state's region only while its live clocks, model
