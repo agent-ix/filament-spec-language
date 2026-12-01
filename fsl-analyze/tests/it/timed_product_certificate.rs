@@ -28,6 +28,7 @@ use crate::timed_world::{self, World};
 
 mod bounded_monitor_profile;
 mod elapsed_region;
+mod general_source_oracles;
 mod region_idle;
 mod region_successor;
 mod region_walks;
