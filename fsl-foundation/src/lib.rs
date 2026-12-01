@@ -25,6 +25,7 @@ pub mod bound;
 #[cfg(target_has_atomic = "64")]
 pub mod budget;
 pub mod canonical_json;
+pub mod consequent;
 pub mod diagnostic;
 pub mod identity_limits;
 pub mod intake_limits;

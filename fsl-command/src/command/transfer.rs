@@ -66,7 +66,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         require_certified,
         ..
     } = request;
-    let certification = super::analyze::read_certification(require_certified)?;
+    let certification_override = super::analyze::read_certification_override(require_certified)?;
     let Some(member) = refinement_transfer else {
         return Err(invalid("refinement_transfer", "missing transfer member"));
     };
@@ -117,6 +117,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
     let sources = [source];
     check_sources(
         &compile,
+        None,
         &mut intake,
         &sources,
         false,
@@ -129,7 +130,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
                 checked: &checked,
                 packages: &packages,
                 settle,
-                certification,
+                certification_override,
                 limits,
                 observation_bytes: &observation_bytes,
             }
@@ -144,7 +145,7 @@ struct Transfer<'a> {
     checked: &'a CheckedUnit,
     packages: &'a PackageInput,
     settle: &'a Settle<'a>,
-    certification: CertificationPolicy,
+    certification_override: Option<CertificationPolicy>,
     limits: CallerLimits,
     observation_bytes: &'a BTreeMap<String, Vec<u8>>,
 }
@@ -171,6 +172,7 @@ struct Premise {
 }
 
 impl Transfer<'_> {
+    #[implements("FR-1052-AC-17")]
     #[ix_trace_rs::string_edge]
     fn run(&self) -> Result<RunResult> {
         let package = self.checked.package();
@@ -362,9 +364,15 @@ impl Transfer<'_> {
                     (facts.abstract_claim_identity.clone(), claim),
                 ],
             );
-            let result =
-                fsl_replay::planner::settle_transfer(&settlement, budget, self.certification)
-                    .map_err(|_| RunCause::AnalyzeFault)?;
+            let result = fsl_replay::planner::settle_transfer(
+                &settlement,
+                budget,
+                super::analyze::certification_for_profile(
+                    self.certification_override,
+                    graph.assurance_profile_selected(),
+                ),
+            )
+            .map_err(|_| RunCause::AnalyzeFault)?;
             values.push(result.value);
             transfers.push(wire::refinement_transfer_result::Transfer {
                 clause: node.clause().name().to_owned(),
@@ -738,7 +746,10 @@ impl Transfer<'_> {
                 items,
                 engines: self.settle.engines,
                 limits,
-                certification: self.certification,
+                certification: super::analyze::certification_for_profile(
+                    self.certification_override,
+                    package.graph().assurance_profile_selected(),
+                ),
             },
             self.settle.negotiate,
             self.settle.cancel,

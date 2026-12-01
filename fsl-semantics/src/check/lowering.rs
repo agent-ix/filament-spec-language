@@ -1153,6 +1153,9 @@ pub(crate) struct Lowering<'a> {
     /// timed models, which a `presence_read` names (FSpec FR-322
     /// "Presence").
     timed_places: Vec<timed_clause::TimedPlace>,
+    /// The key the package writer gives each clock place, by the key the
+    /// checker named it with: a claim's constraints are keyed over it.
+    place_final: BTreeMap<NodeKey, NodeKey>,
     /// The `clock_constraint` nodes the claims' `clock_predicate`s name.
     claim_constraints: Vec<timed_clause::ClaimConstraint>,
     /// Each placeholder, and the draft it became once built.
@@ -1278,22 +1281,9 @@ fn declaration_key(
     owner_model: Option<&NodeKey>,
     ordinal: u64,
 ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    use filament_exact::PathSegment;
-    let len = names
-        .len()
-        .saturating_add(usize::from(owner_model.is_some()));
-    let mut path = Vec::new();
-    path.try_reserve_exact(len)
-        .map_err(|_| filament_exact::InvalidNodeKey::Allocation {
-            requested: len.saturating_mul(std::mem::size_of::<PathSegment>()),
-        })?;
-    path.extend(
-        names
-            .iter()
-            .map(|name| PathSegment::Text(name.as_str().to_owned())),
-    );
-    path.extend(owner_model.cloned().map(PathSegment::Node));
-    super::structural_node_key(package_name, path, ordinal)
+    let path =
+        super::node_path::owner_clause_path(names.iter().map(Identifier::as_str), owner_model)?;
+    super::node_path::node_key(package_name, path, ordinal)
 }
 
 /// The declared structural key of a step-relation node, which is built
@@ -2348,6 +2338,7 @@ impl<'a> Lowering<'a> {
             functions_open: false,
             deferred_mixed_settlement: false,
             timed_places: Vec::new(),
+            place_final: BTreeMap::new(),
             claim_constraints: Vec::new(),
             placeholders: BTreeMap::new(),
             placeholder_count: 0,
@@ -2817,7 +2808,16 @@ impl<'a> Lowering<'a> {
             Some(Owner::Model(owner)) => owner.identity().to_owned(),
             _ => self.package_name.clone(),
         };
-        let operands = derived_operands(content);
+        let mut operands = derived_operands(content);
+        if (content.node_tag, content.semantic_form) == (NodeTag::TimedModel, "clock_constraint") {
+            for operand in &mut operands {
+                if let filament_exact::PathSegment::Node(key) = operand {
+                    if let Some(settled) = self.place_final.get(key) {
+                        *key = settled.clone();
+                    }
+                }
+            }
+        }
         let key = self.mint_key(location, |ordinal| match &content.declaration {
             Some(names) => declaration_key(&package, names, content.owner_model.as_ref(), ordinal),
             None => super::derived_node_key(
@@ -8147,6 +8147,19 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             return vec![PathSegment::Node(target.clone())];
         }
     }
+    match (content.node_tag, content.semantic_form) {
+        (NodeTag::Expression, "clock_predicate") => {
+            if let Some(operands) = clock_predicate_body_operands(&content.body) {
+                return operands;
+            }
+        }
+        (NodeTag::TimedModel, "clock_constraint") => {
+            if let Some(operands) = timed_body_operands(&content.body) {
+                return operands;
+            }
+        }
+        _ => {}
+    }
     if content.node_tag == NodeTag::State {
         match (content.semantic_form, &content.body) {
             // A clause's name is no part of its identity, so neither is its
@@ -8320,6 +8333,130 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
         NodeTag::ScalarType if is_bounded_quantity(content) => bounded_quantity_operands(aggregate),
         _ => Vec::new(),
     }
+}
+
+/// The key operands of a `clock_predicate` body (FSpec FR-322 "Clock-reading
+/// predicate expression"): the parts as the body lists them, through the
+/// layout the package writer keys the node with. `None` for a body that is
+/// not the closed form, which keys as any other expression.
+#[implements("FR-254-AC-14")]
+fn clock_predicate_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
+    let BodyTerm::Aggregate(aggregate) = body else {
+        return None;
+    };
+    let [MemberTerm::Binding(Binding {
+        name,
+        value: BindingValue::Tuple(tuple),
+        ..
+    })] = aggregate.members.as_slice()
+    else {
+        return None;
+    };
+    if name != "parts" {
+        return None;
+    }
+    let mut parts: Vec<(&NodeKey, Vec<&NodeKey>)> = Vec::with_capacity(tuple.members.len());
+    for member in &tuple.members {
+        let TupleMember::Group(group) = member else {
+            return None;
+        };
+        let (
+            GroupMember::Binding(Binding {
+                name,
+                value:
+                    LeafTerm::Reference {
+                        target: NodeRef::Admitted(predicate),
+                    },
+                ..
+            }),
+            constraints,
+        ) = group.members.split_first()?
+        else {
+            return None;
+        };
+        if name != "predicate" {
+            return None;
+        }
+        let constraints = constraints
+            .iter()
+            .map(|member| match member {
+                GroupMember::Leaf(LeafTerm::Reference {
+                    target: NodeRef::Admitted(key),
+                }) => Some(key),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        parts.push((predicate, constraints));
+    }
+    Some(super::clock_predicate_operands(parts))
+}
+
+/// The key operands of a closed timed body, as the package writer keys a
+/// timed node: each binding's name, then the node a reference names, or the
+/// type node and text of a literal, in body order. A `clock_constraint` and
+/// the `clock_place` it names are their content, so a claim that names them
+/// holds the key the writer gives them.
+#[implements("FR-254-AC-14")]
+fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
+    use filament_exact::PathSegment;
+
+    fn leaf(term: &LeafTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+        match term {
+            LeafTerm::Reference {
+                target: NodeRef::Admitted(key),
+            } => super::push_timed_reference(out, key),
+            LeafTerm::Literal {
+                ty: NodeRef::Admitted(ty),
+                value,
+            } => super::push_timed_literal(out, ty, &literal_operand_text(value)),
+            _ => return None,
+        }
+        Some(())
+    }
+    fn group(term: &GroupTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+        for member in &term.members {
+            match member {
+                GroupMember::Leaf(term) => leaf(term, out)?,
+                GroupMember::Binding(binding) => {
+                    super::push_timed_binding(out, &binding.name);
+                    leaf(&binding.value, out)?;
+                }
+            }
+        }
+        Some(())
+    }
+    fn aggregate(term: &AggregateTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+        for member in &term.members {
+            match member {
+                MemberTerm::Leaf(term) => leaf(term, out)?,
+                MemberTerm::Group(term) => group(term, out)?,
+                MemberTerm::Binding(binding) => {
+                    super::push_timed_binding(out, &binding.name);
+                    match &binding.value {
+                        BindingValue::Leaf(term) => leaf(term, out)?,
+                        BindingValue::Group(term) => group(term, out)?,
+                        BindingValue::Aggregate(term) => aggregate(term, out)?,
+                        BindingValue::Tuple(tuple) => {
+                            for member in &tuple.members {
+                                match member {
+                                    TupleMember::Leaf(term) => leaf(term, out)?,
+                                    TupleMember::Group(term) => group(term, out)?,
+                                }
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+    let BodyTerm::Aggregate(term) = body else {
+        return None;
+    };
+    let mut operands = Vec::new();
+    aggregate(term, &mut operands)?;
+    Some(operands)
 }
 
 /// Whether `content` is an integer or decimal range, whose path retains both

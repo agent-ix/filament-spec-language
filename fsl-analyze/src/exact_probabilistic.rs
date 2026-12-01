@@ -114,6 +114,20 @@ pub(crate) fn observe_path_search() {
     });
 }
 
+/// The route conditions EN-5 reads from `claim` over `timed` for ADR-038's
+/// admission table: the one reading the route choice uses, exposed so a test
+/// can tie a decline reason to its own claim. A visibility change only; no
+/// behaviour differs from the route choice's own call.
+#[cfg(feature = "test-support")]
+pub fn route_conditions(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    cancel: &filament_exact::Cancel,
+) -> Option<fsl_eval::simulation::model::RouteConditions> {
+    route::conditions(system, timed, claim, cancel)
+}
+
 pub use build::build_product;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use build::BudgetedProductError;

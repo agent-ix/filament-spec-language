@@ -262,6 +262,148 @@ fn model<S: AsRef<str>>(modifies: &[S], may_delete: bool) -> Result<String, Stri
     Ok(document.to_string())
 }
 
+/// The domain model for G14's declared typing fields. It extends the local
+/// ConfigVersion package instead of treating the proposal's model description
+/// as a compiler input.
+fn typing_model() -> Result<String, String> {
+    let mut document: Value = serde_json::from_str(
+        &include_str!("../../../examples/config-version/model.semantic-ir.json")
+            .replace("example/config-version", PACKAGE),
+    )
+    .map_err(|error| format!("the ConfigVersion example is not JSON: {error}"))?;
+    let types = document["types"]
+        .as_array_mut()
+        .ok_or("the ConfigVersion example has no type array")?;
+    let version_number = types
+        .iter()
+        .find(|declared| declared["displayName"] == format!("ix://{PACKAGE}/VersionNumber"))
+        .cloned()
+        .ok_or("the ConfigVersion example has no VersionNumber type")?;
+    let config_version = types
+        .iter_mut()
+        .find(|declared| declared["displayName"] == CONFIG_VERSION)
+        .ok_or("the ConfigVersion example has no ConfigVersion object")?;
+    let fields = config_version["fields"]
+        .as_array_mut()
+        .ok_or("ConfigVersion has no field array")?;
+    let version_field = fields
+        .iter()
+        .find(|field| field["name"] == "versionNumber")
+        .cloned()
+        .ok_or("ConfigVersion has no versionNumber field")?;
+
+    let make_field = |name: &str, type_ref: &str, presence: &str, multiplicity: Value| {
+        let identity = format!("{CONFIG_VERSION}/{name}");
+        let mut field = version_field.clone();
+        field["identity"] = json!(identity);
+        field["name"] = json!(name);
+        field["typeRef"] = json!(type_ref);
+        field["presence"] = json!(presence);
+        field["nullable"] = json!(false);
+        field["multiplicity"] = multiplicity;
+        field["origin"]["generated"]["generatorIdentity"] = json!(identity);
+        field["origin"]["generated"]["inputIdentities"] = json!([identity]);
+        field
+    };
+    let scalar = json!({"lower": 1, "upper": 1, "ordered": false, "unique": true});
+    let sequence = json!({"lower": 0, "upper": 8, "ordered": true, "unique": false});
+    fields.extend([
+        make_field(
+            "distance",
+            "ix://filament/unit/m",
+            "required",
+            scalar.clone(),
+        ),
+        make_field(
+            "duration",
+            "ix://filament/unit/s",
+            "required",
+            scalar.clone(),
+        ),
+        make_field(
+            "signed",
+            "ix://filament/native/Integer",
+            "required",
+            scalar.clone(),
+        ),
+        make_field(
+            "den",
+            "ix://filament/native/Integer",
+            "required",
+            scalar.clone(),
+        ),
+        make_field(
+            "wide",
+            &format!("ix://{PACKAGE}/Wide"),
+            "required",
+            scalar.clone(),
+        ),
+        make_field("count", "ix://filament/native/Integer", "required", scalar),
+        make_field(
+            "items",
+            "ix://filament/native/Integer",
+            "required",
+            sequence,
+        ),
+        make_field(
+            "peer",
+            CONFIG_VERSION,
+            "optional",
+            json!({"lower": 1, "upper": 1, "ordered": false, "unique": true}),
+        ),
+    ]);
+
+    let wide_identity = format!("ix://{PACKAGE}/Wide");
+    let mut wide = version_number;
+    wide["identity"] = json!(wide_identity);
+    wide["displayName"] = json!(wide_identity);
+    wide["origin"]["generated"]["generatorIdentity"] = json!(wide_identity);
+    wide["origin"]["generated"]["inputIdentities"] = json!([wide_identity]);
+    wide["constraints"] = json!([
+        {
+            "identity": format!("{wide_identity}/constraints/min"),
+            "keyword": "min",
+            "operands": {"value": i64::MIN.to_string()},
+            "appliesTo": "ix://filament/native/Integer",
+            "diagnosticCode": "bound.min",
+            "origin": {"generated": {
+                "generatorIdentity": wide_identity,
+                "generatorVersion": "1.0.0",
+                "inputIdentities": [wide_identity]
+            }}
+        },
+        {
+            "identity": format!("{wide_identity}/constraints/max"),
+            "keyword": "max",
+            "operands": {"value": i64::MAX.to_string()},
+            "appliesTo": "ix://filament/native/Integer",
+            "diagnosticCode": "bound.max",
+            "origin": {"generated": {
+                "generatorIdentity": wide_identity,
+                "generatorVersion": "1.0.0",
+                "inputIdentities": [wide_identity]
+            }}
+        }
+    ]);
+    document["types"].as_array_mut().unwrap().push(wide);
+    Ok(document.to_string())
+}
+
+/// Add the source unit's two local units used by the G14 model's quantities.
+fn typing_unit(source: &str) -> String {
+    source
+        .replacen(
+            "profile v = \"filament.model.complete/v1\";",
+            "profile v = \"filament.model.complete/v1\";\nprofile values = \"filament.value.complete/v1\";\nprofile law = \"filament.value.integer-division.euclidean/v1\";",
+            1,
+        )
+        .replacen(
+            "invariant ParentPrecedes",
+            "dimension Length;\ndimension Time;\nunit m : Length = rational(1, 1);\nunit s : Time = rational(1, 1);\ninvariant ParentPrecedes",
+            1,
+        )
+}
+
 fn label(authority: &str, identity: &str) -> DocumentRef {
     DocumentRef {
         authority: authority.to_owned(),
@@ -718,12 +860,12 @@ fn typing_state(hypotheses: &Value, prefix: &str, deleted_self: bool) -> Value {
     let parent_target = member("self.parent")
         .and_then(|value| value["target"].as_str())
         .unwrap_or_default();
-    if member("other.n").is_some() || parent_target == "other" {
+    if member("other.n").is_some() || member("other.parent").is_some() || parent_target == "other" {
         objects.push(json!({
             "id": "other",
             "fields": {
                 "versionNumber": number("other.n"),
-                "parent": Value::Null,
+                "parent": parent("other.parent"),
             },
         }));
     }
@@ -733,6 +875,118 @@ fn typing_state(hypotheses: &Value, prefix: &str, deleted_self: bool) -> Value {
         true
     };
     json!({"complete": complete, "objects": objects})
+}
+
+/// Adds the G14-only fields to the ConfigVersion state used by a typing row.
+fn g14_typing_state(hypotheses: &Value) -> Value {
+    let mut state = typing_state(hypotheses, "", false);
+    let objects = state["objects"]
+        .as_array_mut()
+        .expect("typing_state writes an objects array");
+    let peer_target = hypotheses["self.peer"]["target"].as_str();
+    if peer_target.is_some_and(|target| !objects.iter().any(|object| object["id"] == target)) {
+        objects.push(json!({
+            "id": peer_target.expect("a present peer has a target"),
+            "fields": {
+                "versionNumber": 0,
+                "parent": Value::Null,
+            },
+        }));
+    }
+
+    for object in objects {
+        let is_self = object["id"].as_str() == Some("self");
+        let prefix = if is_self { "self." } else { "other." };
+        let fields = object["fields"]
+            .as_object_mut()
+            .expect("typing_state writes an object fields map");
+        for name in ["signed", "den", "wide", "count"] {
+            fields.insert(
+                name.to_owned(),
+                hypotheses
+                    .get(&format!("{prefix}{name}"))
+                    .cloned()
+                    .unwrap_or_else(|| json!(if name == "den" { 1 } else { 0 })),
+            );
+        }
+        fields.insert(
+            "items".to_owned(),
+            hypotheses
+                .get(&format!("{prefix}items"))
+                .and_then(Value::as_array)
+                .cloned()
+                .map(Value::Array)
+                .unwrap_or_else(|| json!([])),
+        );
+        let peer = if is_self {
+            peer_target.map(|target| json!({"object": target}))
+        } else {
+            None
+        };
+        fields.insert("peer".to_owned(), peer.unwrap_or(Value::Null));
+    }
+    state
+}
+
+/// Writes the fields in the G14 typing model into a snapshot/v1 document.
+fn g14_typing_snapshot(state: &Value, identity: &DocumentRef) -> Vec<u8> {
+    let objects: Vec<Value> = state["objects"]
+        .as_array()
+        .expect("G14 state has objects")
+        .iter()
+        .map(|object| {
+            let source = &object["fields"];
+            let reference = |name: &str| match &source[name] {
+                Value::Null => json!({"absent": {}}),
+                target => json!({"present": {"reference": {
+                    "population": POPULATION,
+                    "key": target["object"],
+                }}}),
+            };
+            let integers = |name: &str| {
+                source[name]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|value| json!({"integer": value.to_string()}))
+                    .collect::<Vec<_>>()
+            };
+            json!({
+                "key": object["id"],
+                "type": CONFIG_VERSION,
+                "fields": {
+                    "versionNumber": {"integer": source["versionNumber"].to_string()},
+                    "parent": reference("parent"),
+                    "peer": reference("peer"),
+                    "signed": {"integer": source["signed"].to_string()},
+                    "den": {"integer": source["den"].to_string()},
+                    "wide": {"integer": source["wide"].to_string()},
+                    "count": {"integer": source["count"].to_string()},
+                    "items": {"sequence": integers("items")},
+                    "distance": {"kind": "quantity", "unit": "m", "magnitude": {
+                        "kind": "rational", "numerator": "0", "denominator": "1",
+                    }},
+                    "duration": {"kind": "quantity", "unit": "s", "magnitude": {
+                        "kind": "rational", "numerator": "0", "denominator": "1",
+                    }},
+                },
+            })
+        })
+        .collect();
+    json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": identity.authority, "identity": identity.identity},
+        "observation": "current",
+        "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": PACKAGE},
+        "populations": [{
+            "population": POPULATION,
+            "complete": true,
+            "objects": objects,
+        }],
+    })
+    .to_string()
+    .into_bytes()
 }
 
 /// The request the fixture's post-anchor cases describe, using FSL's
@@ -901,12 +1155,33 @@ fn run_cancelled_typing(_case: &Value, expression: &str) -> Result<Observed, Str
     })
 }
 
-/// Names the ConfigVersion model does not declare: a typing case that uses
-/// one needs a richer model than this runner writes.
-const FOREIGN_NAMES: [&str; 11] = [
-    "signed", "den", "wide", "count", "distance", "duration", "items", "peer", "reaches", "size(",
-    "collect",
+/// G14 rows that need fields beyond the ConfigVersion example's two-field
+/// stand-in model.
+const G14_TYPING_CASES: [&str; 19] = [
+    "mismatched-units",
+    "unit-division-not-admitted",
+    "negative-division",
+    "negative-remainder",
+    "possible-zero-divisor",
+    "nonzero-guard",
+    "minimum-divided-by-minus-one",
+    "size-preserves-duplicates",
+    "size-needs-context",
+    "empty-forall",
+    "empty-exists",
+    "exists-ordered-short-circuit",
+    "missing-sequence",
+    "collect-duplicate-output-refused",
+    "equal-fields-distinct-objects",
+    "one-edge-self-cycle",
+    "two-edge-cycle",
+    "zero-edge-is-not-reachability",
+    "graph-budget-is-not-depth-bound",
 ];
+
+fn is_g14_typing_case(id: &str) -> bool {
+    G14_TYPING_CASES.contains(&id)
+}
 
 /// The typing cases whose expressions use only the `n` and `parent` fields
 /// of the typing model's `Node`, which the ConfigVersion model declares as
@@ -951,14 +1226,7 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
     if case["anchor"] != "current" {
         return unsupported("the typing case names an unsupported observation anchor");
     }
-    if let Some(name) = FOREIGN_NAMES
-        .iter()
-        .find(|name| expression.contains(**name))
-    {
-        return unsupported(&format!(
-            "the model has no `{name}`; the typing model's Node is not written as a domain package"
-        ));
-    }
+    let g14 = is_g14_typing_case(id);
     let hypotheses = case["hypotheses"].as_object().ok_or("hypotheses")?;
     if hypotheses.get("cancelledBeforeExpression") == Some(&Value::Bool(true)) {
         let actual = run_cancelled_typing(case, expression)?;
@@ -972,25 +1240,45 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
             "FSL FR-106 has no present-nullable reference value in snapshot/v1; the proposed packet input has no FSL wire representation",
         );
     }
-    if hypotheses.keys().any(|key| {
-        ![
-            "self.n",
-            "self.parent",
-            "other.n",
-            "populationComplete",
-            "expectedConsumedExpressionSteps",
-        ]
-        .contains(&key.as_str())
-    }) {
+    if id == "missing-sequence" {
+        return unsupported(
+            "the proposal marks one required sequence field unavailable; accepted FR-106 snapshot/v1 has no unavailable field-value representation",
+        );
+    }
+    if id == "collect-duplicate-output-refused" {
+        return unsupported(
+            "the proposal expects unsupported_construct after parsing `collect(self.items)`; accepted FSL complete-v1 grammar refuses this proposal-only expression as invalid_syntax",
+        );
+    }
+    if !g14
+        && hypotheses.keys().any(|key| {
+            ![
+                "self.n",
+                "self.parent",
+                "other.n",
+                "populationComplete",
+                "expectedConsumedExpressionSteps",
+            ]
+            .contains(&key.as_str())
+        })
+    {
         return unsupported("the hypotheses are not a plain snapshot of self and other");
     }
     let source = expression.replace(".n", ".versionNumber");
     let mut unit = modern(&text("parent-order.native")?);
+    if g14 {
+        unit = typing_unit(&unit);
+    }
     unit.push_str(&format!(
         "invariant Case using v on M::ConfigVersion at current {{ {source} }}\n"
     ));
     let expected = &case["expected"];
-    let compiled = check_unit(&unit, Some(model(&["versionNumber"], false)?))?;
+    let package = if g14 {
+        typing_model()?
+    } else {
+        model(&["versionNumber"], false)?
+    };
+    let compiled = check_unit(&unit, Some(package.clone()))?;
     let wanted_typing = expected["typing"].as_str().unwrap_or_default();
     if wanted_typing != "accepted-under-hypotheses" {
         let wanted = Observed::Refused(
@@ -1010,15 +1298,23 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
         "agent-ix",
         &format!("ix://example/config/snapshot/typing/{id}"),
     );
-    let bytes = snapshot(
-        &typing_state(&Value::Object(hypotheses.clone()), "", false),
-        "current",
-        &identity,
-    );
-    let work = case["budget"]["expressionSteps"].as_u64().unwrap_or(WORK);
+    let hypotheses = Value::Object(hypotheses.clone());
+    let bytes = if g14 {
+        g14_typing_snapshot(&g14_typing_state(&hypotheses), &identity)
+    } else {
+        snapshot(&typing_state(&hypotheses, "", false), "current", &identity)
+    };
+    let work = if g14 {
+        case["budget"]["graphExpansions"]
+            .as_u64()
+            .or_else(|| case["budget"]["expressionSteps"].as_u64())
+            .unwrap_or(WORK)
+    } else {
+        WORK
+    };
     let actual = run(Run {
         unit,
-        model: Some(model(&["versionNumber"], false)?),
+        model: Some(package),
         snapshots: BTreeMap::from([(identity.clone(), bytes)]),
         invocations: BTreeMap::new(),
         selection: current_selection("Case", &identity, Some("self")),

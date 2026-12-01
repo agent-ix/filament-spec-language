@@ -17,9 +17,9 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::Setting;
-use fsl_semantics::check::{AbstractionKey, OperationKey};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::source::TemporalClauseNode;
+use fsl_semantics::source::{AbstractionKey, OperationKey};
 use serde::{Deserialize, Serialize};
 
 use crate::simulation::order::Expanded;
@@ -4683,7 +4683,7 @@ fn temporal_result(
     })?;
     let mut failing = None;
     let mut discarded = false;
-    let infinite = node.clause().profile() == fsl_semantics::check::TemporalProfile::InfiniteTrace;
+    let infinite = node.clause().profile() == fsl_semantics::source::TemporalProfile::InfiniteTrace;
     // An infinite-trace clause reads a trace that ends at a terminal state as
     // the lasso whose loop is the one terminal stutter step, and a trace cut
     // at a state with successors as a prefix of an unknown continuation.

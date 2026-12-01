@@ -50,6 +50,8 @@ mod exact_vs_statistical;
 mod external_oracle;
 mod external_oracle_rows;
 mod false_claim_probability;
+mod false_claim_witnesses;
+mod false_claim_profiles;
 mod finite_hyper_request;
 mod hyper_closed;
 mod hyper_lowering;

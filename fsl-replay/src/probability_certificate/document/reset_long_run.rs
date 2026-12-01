@@ -2387,21 +2387,28 @@ fn linear(
         for value in &mut rows[pivot][pivot..=size] {
             *value = cx.arithmetic(filament_exact::RationalArithmetic::Divide(value, &divisor))?;
         }
-        for row in 0..size {
-            if row == pivot || rows[row][pivot].is_zero() {
+        let (before_pivot, pivot_and_after) = rows.split_at_mut(pivot);
+        let (pivot_row, after_pivot) = pivot_and_after
+            .split_first_mut()
+            .ok_or_else(|| malformed("components"))?;
+        let before = before_pivot.iter_mut().enumerate();
+        let after = after_pivot
+            .iter_mut()
+            .enumerate()
+            .map(|(offset, row)| (pivot + offset + 1, row));
+        for (_, row) in before.chain(after) {
+            if row[pivot].is_zero() {
                 continue;
             }
-            let multiplier = rows[row][pivot].clone();
-            for column in pivot..=size {
+            let multiplier = row[pivot].clone();
+            for (value, pivot_value) in row[pivot..=size].iter_mut().zip(&pivot_row[pivot..=size]) {
                 cx.work(1)?;
                 let term = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
                     &multiplier,
-                    &rows[pivot][column],
+                    pivot_value,
                 ))?;
-                rows[row][column] = cx.arithmetic(filament_exact::RationalArithmetic::Subtract(
-                    &rows[row][column],
-                    &term,
-                ))?;
+                *value =
+                    cx.arithmetic(filament_exact::RationalArithmetic::Subtract(value, &term))?;
             }
         }
     }

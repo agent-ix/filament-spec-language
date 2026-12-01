@@ -49,6 +49,8 @@ relationships:
     type: references
   - target: ix://agent-ix/filament-spec-language/FR-200
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-201
+    type: references
 ---
 # FR-940: Analyze a checked package through one sealed read view over source-built and byte-read packages
 
@@ -220,6 +222,37 @@ and `FR-621`'s outcome document is unchanged.
   item over a protocol subject, and a request carrying `memory`, therefore
   settle on the package route with the source route's record, and never
   settle `unsupported` or refuse because a package is selected.
+
+### Bounded probability-event package form
+
+An origin-activated `Probability` event whose formula is a root `holds(P)`
+or a chain of closed step-bounded `eventually`/`always` operators over that
+atom SHALL have a package form under the selected event-position
+false-extension profile. The package form SHALL read the shared formula
+arena and each predicate from the admitted formula and expression nodes,
+retain the owning claim occurrence and binder, and derive the horizon from
+the interval bounds. It SHALL construct neither a source body nor a source
+checked graph. Missing, ambiguous or unsupported profile facts and other
+temporal formula shapes retain an explicit typed pending refusal, never a guessed
+infinite-trace profile. A bounded probability formula's selected temporal
+profile SHALL be retained in `lock.profile_selections`, using the existing
+profile-selection representation; a bounded formula is not reinterpreted as
+an interval-less reachability claim.
+
+This includes FR-196-AC-5 and TC-641's `always[0,3]` undefined-read case:
+package intake SHALL retain that claim so the checker can replay the first
+undefined observation with the unadvanced monitor key. The source and
+package entries SHALL use the same checker-side bounded rule, which still
+rederives its monitor independently of the certificate producer. This
+projection does not admit a new EN-5 theorem or change the checker's
+supported formula fragment.
+
+The other source-decided forms explicitly named by AC-39 are not excluded
+by this bounded-formula restriction: their package forms SHALL retain the
+admitted reachability targets, rewards, measure bounds and fraction weights
+and reach the same existing checker rules as their source forms. A typed
+pending refusal for a missing or ambiguous profile does not authorize
+dropping an otherwise readable AC-39 case.
 
 ### Requirement records
 
@@ -991,6 +1024,7 @@ step.
 | FR-940-AC-55 | Selecting `operation-contract` on a refinement with a hidden field, history field or `any` row resolves one item at that refinement's declaration occurrence. Source and package routes settle the item `unsupported` with reason `no-contract-level-reading`, run no check and record no counterexample, with equal results. The package retains only the declaration occurrence and emits no generated occurrence or FR-146 `StepSimulationRecord` for that refinement (FSpec FR-485-AC-14, FR-146-AC-2). | Test |
 | FR-940-AC-56 | After the source file and package handoff `sources/` are removed, relation and refinement generated operation-contract package requests still settle with their source-route outcomes and process exits. Removing a required owner fact or presenting a malformed owner form yields a typed package refusal before the checker, never a source fallback or runtime-invariant fault. | Test |
 | FR-940-AC-57 | For each ineligible refinement form in FR-940-AC-55 (hidden field, history field and `any` row), source and package selections resolve the same declaration occurrence and settle the same typed not-step-simulatable result, `unsupported` with reason `no-contract-level-reading`, without running a check or recording a counterexample; the package node has only its declaration occurrence and no StepSimulationRecord. | Test |
+| FR-940-AC-58 | On FR-201's Link fixture with two sends, each scheduler's worst loss probability 1/5, an origin `eventually[0,2] holds(delivered)` document is accepted through source and package checker subjects at the hand value `1-(1/5)^2 = 24/25`; increasing every running horizon and its rank by one consistently in every key/row is rejected `Malformed` at `values` on both routes. FR-196-AC-5/TC-641's `always[0,3]` Coin deletion witness reproduces on both subjects at position 1 with mass 1/2 and the same pre-read monitor key; changing its first undefined position to 0 never reproduces. The admitted nested `eventually[0,100] always[0,10]` case retains horizon 110 and a hand value 1 on the deterministic phase-100-through-110 fixture. Temporal formula shapes outside the admitted bounded fragment and a missing or ambiguous profile retain typed pending refusals; the other source-decided claim forms named by AC-39 retain its package parity obligation. | Test |
 
 ## Dependencies
 

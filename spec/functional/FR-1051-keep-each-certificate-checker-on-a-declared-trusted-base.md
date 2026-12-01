@@ -38,8 +38,9 @@ analysis and the answer of an external tool agree. The external tools are
 test oracles only; no verdict reads their output.
 
 This requirement narrows ADR-028 CE-7 and ADR-026 CF-6. CE-7, as ADR-038 amended it, says the
-EN-5 checker shares the concrete run alone; the EN-1 translations it still
-shares on main are the recorded exception S-1, to be removed. CF-6 makes only the zone checker's
+EN-5 checker shares the concrete run alone; it derives its own bounded monitor
+and keys. The EN-1 translations other checkers still share are the recorded
+exception S-1, to be removed. CF-6 makes only the zone checker's
 DBM operations separate code; here every function outside the trusted base
 is separate. It generalises FR-921 item 7 (no monitor shared by the
 timed-product producer and checker) to every checker of FR-282's table and
@@ -177,7 +178,7 @@ tests (AC-8).
 | B-6 | Model stepping, frames and model keys | `fsl_eval::simulation::model` (`ModelSystem`, `TimedSystem`, their steps, guards, invariants, urgency and frame judgement, predicate reading, model and reference key encoding) | module, except S-5 and S-8 |
 | B-7 | Protocol stepping | `fsl_eval::simulation::protocol` (protocol stepping, memory models, capacities and bounds) | module, except S-9 |
 | B-8 | Predicate reading | `fsl_eval::model_subject` | module |
-| B-9 | Position automaton | the position automaton of `fsl_eval::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors) | the items the check's data records under B-9 |
+| B-9 | Position automaton and monitor key data | the position automaton of `fsl_eval::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors); shared monitor key and context data types, with only byte-buffer wrapping, reading and canonical encoding of already supplied context fields | the items the check's data records under B-9; no monitor, formula translation, context derivation or state-key derivation function |
 | B-10 | Declared route table and locked-run mapping | `fsl-eval`: the declaration of the route admission table (its rows and the names of the conditions each row tests, FSpec FR-421 "Closed and strict conditions") and of the mapping from a claim monitor kind and reading to the value of a locked run (FSpec FR-416 "How claims read a time-lock"), as data only. No function that tests a condition or reads a subject | data items only (constants, statics, type items) |
 | B-11 | Replay services | `request`, `bounds`, `limits`, `identity`, `execute`, `spine`, `application`, `model_check::identity`, `model_check::limits`, `spine_eval_api` | type items |
 | B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
@@ -304,18 +305,17 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   P-2's timed items (`digital_probability_product_key`,
   `digital_key_clocks`) are removed by QSL-3656, after QSL-3489 and
   QSL-3324; the region key builder left P-2 with QSL-3495. The EN-5 part of S-1 is removed by
-  QSL-3654. Every other S, P and O row is removed later,
+  QSL-3896, following QSL-3654's specification. Every other S, P and O row is removed later,
   each group by its own dated ticket.
-- S-1: the first QSL-3501 group deletes no S-1 entry. The EN-5 checker keeps
-  naming `QualifiedBoundedMonitor` (`::new`, `::for_observations`,
-  `::supports`), `QualifiedBoundedError`, `BoundedState`, `StateContext`,
-  `ContextActivation`, `ContextBinding` (`::instance`), `ContextRoot` and
-  `AutomatonStateKey` until QSL-3654. `AutomatonStateKey` is the shared
-  certificate data type and stays one type. No function or method recorded
-  under S-1 is named from `probability_certificate/**`, except
-  `QualifiedBoundedMonitor::new`, `::for_observations`, `::supports` and
-  `ContextBinding::instance`, allowed until QSL-3654; the check fails,
-  naming the item and site, for any other.
+- S-1: the EN-5 checker derives its bounded monitor, admission, ranks,
+  item context and complete state keys in checker code (QSL-3896). The
+  shared certificate key and context remain one data type each under B-9;
+  the checker calls no semantic method on those context values. The context
+  byte codec accepts the caller's fields unchanged (C-1); it derives no
+  occurrence, binding, profile or activation from a checked claim. No S-1
+  item may be named from `probability_certificate/**`; the check fails,
+  naming the item and site, for any such reference. Other checkers retain
+  only the S-1 entries and counts recorded for them.
 - The check's data SHALL record, for each exception entry, the number of
   call sites it covers, and the check SHALL fail, naming the entry, when a
   count rises. A count that no longer equals the measured sites fails the check, so a count that falls is lowered in the same change; an entry
@@ -339,7 +339,7 @@ item a row already records raises the count and fails the check (AC-23).
 
 | ID | Rule broken | Code it concerns | Sharing | Removed by |
 | --- | --- | --- | --- | --- |
-| S-1 | Shared semantics | `fsl_eval::automaton` outside B-9; `model_check::item`'s translations | The EN-1 product translations, which ADR-028 CE-7 no longer permits: property-automaton, safety, bounded and qualified bounded monitor translations and their key contexts, used by the closure, SMT, zone, product-closure, hyper-replay and EN-5 checkers and by `fsl-analyze`; and the per-instance translations of a model-check item, built by the same code for both. AC-15 keeps CE-7 from permitting them again | QSL-3501 |
+| S-1 | Shared semantics | `fsl_eval::automaton` outside B-9; `model_check::item`'s translations | The EN-1 product translations, which ADR-028 CE-7 no longer permits: property-automaton, safety and bounded monitor translations and their key contexts, used by the closure, SMT, zone, product-closure and hyper-replay checkers and by `fsl-analyze`; and the per-instance translations of a model-check item, built by the same code for both. EN-5 uses its own monitor and key derivation. AC-15 keeps CE-7 from permitting the shared translations again | QSL-3501 |
 | S-3 | Shared semantics | `fsl_eval::probabilistic`, `fsl_eval::probabilistic::key` | The measure and monitor step: measure plans, payoffs, accumulators, monitor and deadline state, measure and reward keys | QSL-3501 |
 | S-4 | Shared semantics | `fsl_eval::fairness` | The fairness graph analysis, used by the zone, SCC, refinement and counterexample-replay checkers and by `fsl-analyze` | QSL-3501 |
 | S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key, the state keys and variables of the first undefined reading, and the claim's instance tuples are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659). The `match` and atom finding of that reading is still the closed tuple judgement of this row (`judge_closed_tuple`), which hyper replay and `fsl-analyze` both call | QSL-3501 |
@@ -514,7 +514,7 @@ part of the fragment:
 | QSL-3324 | R-18 timed product, region | one clock, dense time, closed guards: FR-204's `Step`, whose `step` runs at exactly 3 ms | `always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)` from the initial state, `late` false; witness the only behaviour, with positions at 0 ms and 3 ms and stutters after 3 ms, none at 2 ms, value 0 |
 | QSL-3414 | R-13 value bounds | finite fields, untimed, acyclic probabilistic choice, two initial states | a `>= c` quantile with initial value 0 and a reachable tight activation; exact value by path enumeration from the second initial state |
 | QSL-3444 | R-18 timed product, region | two clocks `x`, `y`, dense time, strict guards | `eventually[0 ms, 4 ms] holds(c.late)` with probability `<= 0.999` over every scheduler; witness delays `1/2` ms then `6/5` ms, value 1 |
-| QSL-3445 | R-17 timed product, digital | two clocks, dense time, closed guards, a 1:1 draw | elapsed quantile `0.4 ... <= 1 ms` over every scheduler; witness `first` at `1/2` ms, value 0 |
+| QSL-3445 | R-18 timed product, region (the digital route declines this form) | two clocks, dense time, closed guards, a 1:1 draw | elapsed quantile `0.4 ... <= 1 ms` over every scheduler; witness `first` at `1/2` ms, value 0; forged region certificate (every row at the margin `1/10`), rejected `InequalityFails` at a product state of the document; the digital route declines this form with the ADR-038 reason `later-position` |
 | QSL-3478 | R-27 `always possible`, R-28 `unique path` | two clocks, dense time | `always possible Done { c.phase >= 2 }` and `unique path Done from (c.phase = 1) to (c.phase >= 2)`; witness `first` at `1/2` ms, then the region quotient shows no run reaches phase 2 |
 
 ### Agreement evidence from external tools
@@ -627,7 +627,7 @@ answer, so that an empty or mislabelled export cannot agree by accident.
 | FR-1051-AC-14 | A repository test holds, for each route without a harness registration, the names of its hand-written rejection tests as of this requirement. It fails, naming the route and the test, when a named test is no longer defined; it fails as stale, naming the route, when a route that has a harness registration still has a list. | Test |
 | FR-1051-AC-15 | The spec-consistency test fails, naming ADR-028 CE-7, when the text of CE-7 does not say that the checker shares the concrete run alone, or says that the product construction is shared with EN-1. | Test |
 | FR-1051-AC-16 | A test fails, naming each route, when a route of the Routes table has no corpus entry. For each proof-route entry, the route's check entry rejects the self-consistent certificate with the semantic rule the entry states, and the test fails on a rejection by any other rule or by a decoding, identity or shape refusal; analysis does not settle the claim `proved`. For each replay-route entry, the forged witness or counterexample is not reproduced. A covered route's entry has its truth from the reference or, for a replay route, a hand-derived argument; a not-yet route's entry carries a hand-derived value with its derivation. | Test |
-| FR-1051-AC-17 | The corpus holds the six seeds of the seed table, each on its route with the model and witness given there; for each, the reference computes false, the check entry rejects the self-consistent certificate with the semantic rule its corpus entry states, and analysis does not settle `proved`. | Test |
+| FR-1051-AC-17 | The corpus holds the six seeds of the seed table, each on its route with the model and witness given there; for each, the reference computes false, analysis does not settle `proved`, and the check entry for the claim's form rejects the self-consistent forged certificate with the semantic rule its corpus entry states. For QSL-3445 the definitional reference refuses the model (`timed guard with data or quantified clock access`, checked by a test that fails if the reference gains the construct), so the value 0 is the corpus entry's hand derivation and analysis replays the witness `first` at `1/2` ms with both measures `3/2` ms; its route is the region route (R-18): the forged region certificate is rejected `InequalityFails`, and the digital route declines the claim's form with a typed decline carrying the ADR-038 reason (`RegionCause::LaterPosition`, `later-position`), read from the claim's own route conditions. A `proved` result for any seed, a proving certificate for any seed, or an accepted forged certificate fails this criterion; on the digital route of QSL-3445 any certificate fails it, while on the region route the refutation certificate of FR-877-AC-14 is allowed. | Test |
 | FR-1051-AC-18 | The reference crate's manifest has no direct dependency on a workspace crate other than `fsl-package`, `fsl-semantics` and `fsl-foundation`, and is a dev-dependency only; the arch-lint check fails on a reference fixture that names `fsl_eval::simulation::model::ModelSystem` or an `fsl-eval` path to a `RewardEvaluator` implementation. | Test |
 | FR-1051-AC-19 | The reference refuses, naming the construct, a corpus model with an unbounded integer field, a guard that is a disjunction, a non-literal probability weight, a clock compared with a non-integer constant, or a hybrid mode with a non-constant rate, and a quantile claim over some scheduler; it returns no truth value for it. On a two-step MDP where the optimal choice at the first state depends on the steps left, its value for a horizon-bounded some-scheduler reachability claim equals the hand-derived optimum. | Test |
 | FR-1051-AC-20 | For each rule that has a source route and a package route, one checker-side function implements the rule and both routes call it. Over fixture crates, the arch-lint check fails, naming the rule and both sites, when the two routes of a check entry each define or inline the rule, and a request that violates the rule is rejected by the source route and by the package route with the same rule. | Test |
@@ -668,21 +668,31 @@ P-5, O-1 and O-7 (66 entries) are removed, and the rows P-1, P-3, P-4, P-5,
 O-1 and O-7 with them; EN-5 is checked through `ProbabilityCheckSubject`.
 S-5's post-spec growth (five entries) is removed (QSL-3659), and so is P-6's
 and P-12's (five entries, QSL-3751). P-2 keeps its
-two timed items (the region key builder left P-2 with QSL-3495) and S-1
-its 27 entries, with their counts. The
+two timed items (the region key builder left P-2 with QSL-3495). EN-5's S-1
+monitor group is removed (QSL-3896); S-1 retains 16 entries for the other
+checkers, with their reduced counts. The
 restructuring that removes S-1 and S-3 to S-14, P-6 to P-14, O-2 to O-6, O-8
 and O-9 (QSL-3501, in row groups; see "Removal order and call-site counts"),
 the removal of P-2's timed items and of S-15 (QSL-3656) are not yet built;
 S-2 is removed: the timed-product checker reads nested windows with its own
 FR-196 window monitor (QSL-3324); the
 locked-run mapping of B-10 is on main (QSL-3494, FSL PR #4079); the simulation checker's `dyn` refinement request fields are already
-removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds five seeds with a forged certificate (QSL-923, QSL-3324, QSL-3414, QSL-3444, QSL-3478) and one with only a reference and an analysis check (QSL-3445).
-AC-17 is NOT met for QSL-3445 and QSL-3468. QSL-3445 has no certificate to forge: the digital route declines its elapsed form (ADR-038) and the region route refutes it with a witness; the corpus holds only its reference value and an analysis check that it is not `proved`. QSL-3468 has no seed (the reason is recorded in QSL-3550). Of the 62 routes, 12 have a corpus entry; the AC-16 gate test stays ignored until the other 50 have one.
+removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds six seeds with a forged certificate (QSL-923, QSL-3324, QSL-3414, QSL-3444, QSL-3445, QSL-3478), each rejected by the semantic rule its entry states and never settled `proved`.
+QSL-3445's forged certificate is a region certificate (R-18): every row at the margin `1/10`, rejected `InequalityFails`; its digital route declines the elapsed form with the ADR-038 reason `later-position`, read from the claim's own route conditions. Its reference entry is the hand derivation (value 0) with the witness `first` at 1/2 ms replayed by analysis, because the definitional reference refuses the model's data guards (`timed guard with data or quantified clock access`); The AC-17 clause for QSL-3445 states this: the refusal is checked by a test, and the value 0 is the hand derivation with the replayed witness. QSL-3468 is not a seed, because "The corpus seeds are the false claims that reached `proved`", and QSL-3468 was a true claim certified refuted. All 62 routes have a corpus entry and the AC-16 gate test runs (QSL-3550); AC-16 is met. R-26 and R-28 carry the producer's own certificate, decided violated, rather than a forgery: for `always possible` and `unique path` the check entry decides the claim from the certificate of the real closed graph, and there is nothing to forge. R-29 (zone liveness) is covered by the strong-fairness certificate of FR-430-AC-4's `Blink` offered for its weakly fair twin (same product, same claim identity), rejected `WitnessFails` at component 0. R-37 (protocol components) is covered over the lossy channel of the R-36 fixture: the default unit's component certificate for `eventually holds(k.v = 1)` offered for the `scheduling adversarial` unit (same product, same claim), rejected `WitnessFails` at the first state of the loop component. The routes marked "not yet" in the Reference column keep hand-derived truth in their entries.
 
-The agreement evidence (QSL-3502) is partly built: AC-27, AC-29, AC-30,
-AC-32 and AC-33 need no external tool. AC-28, AC-31, AC-34 and AC-35 are
-PLANNED: they wait for the pinned tools on a build host, and CI does not run
-the external criteria until a workflow job provides the tools.
+The agreement evidence (QSL-3502) is implemented: AC-27, AC-29, AC-30,
+AC-32 and AC-33 need no external tool; AC-28, AC-31, AC-34 and AC-35 run in a
+separate Cargo test target marked `test = false`, invoked by the explicit
+`make external-oracle` target. The candidate Titan host-job run used source
+commit `41ae8c7b4d837f211490da76a75d4a25b2c0db0d` from archive SHA-256
+`c7abdad645484418962e2aafebb0234f14c34858639e8047671bbe6a0549e49a`; it ran
+Storm 2.0.0 from OCI digest
+`sha256:99d5a50daba4b814f34667d7383a720c723cde71fe7d572022443ab7ffd67eaf` and
+TChecker source commit `fa36f8aa26bc642510d92b56def4b6220845a588` with
+`tck-reach` SHA-256
+`8c61124e1210582774c2c10c30e201e28c98896b6fb277251882833dfbb6cd4a`. The run
+record is on QSL-3502/SWM-666. The CI workflow remains unconfigured; the
+accepted verification route is the host job.
 
 ## Dependencies
 

@@ -17,16 +17,13 @@ use super::{
     CheckedProbabilisticClaim, CheckedProbabilisticModel, Delay, DelayDistribution, ProbScheduler,
     RandomParameter, Reward, Workload,
 };
+use crate::check::node_path;
 use crate::model::key::declaring_node_key;
 
 /// The `probabilistic` node key of `form` with `operand`.
 fn key(package: &str, form: &str, operand: Vec<PathSegment>) -> Option<NodeKey> {
-    let mut path = vec![
-        PathSegment::Text("probabilistic".into()),
-        PathSegment::Text(form.into()),
-    ];
-    path.extend(operand);
-    NodeKey::new(package, path, 0).ok()
+    let path = node_path::probabilistic_path(form, operand).ok()?;
+    node_path::node_key(package, path, 0).ok()
 }
 
 /// An exact weight in its FR-205 canonical spelling, `n` or `n/d`.
@@ -490,6 +487,52 @@ impl Statement {
                     value.spell(path);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use filament_exact::{NodeKey, PathSegment};
+
+    use super::key;
+
+    /// A `probabilistic` node is `["probabilistic", form, operand...]` at
+    /// ordinal 0: the one constructor every producer in this module calls,
+    /// compared with a hand-written key for each form it keys.
+    #[test]
+    fn a_probabilistic_key_is_the_tag_form_and_operands() {
+        let operand = NodeKey::new("p", vec![PathSegment::Text("T".to_owned())], 0).unwrap();
+        for form in [
+            "random_parameter",
+            "workload",
+            "delay_distribution",
+            "reward",
+            "weight",
+        ] {
+            let expected = NodeKey::new(
+                "p",
+                vec![
+                    PathSegment::Text("probabilistic".to_owned()),
+                    PathSegment::Text(form.to_owned()),
+                    PathSegment::Node(operand.clone()),
+                    PathSegment::Text("x".to_owned()),
+                ],
+                0,
+            )
+            .unwrap();
+            assert_eq!(
+                key(
+                    "p",
+                    form,
+                    vec![
+                        PathSegment::Node(operand.clone()),
+                        PathSegment::Text("x".to_owned())
+                    ]
+                ),
+                Some(expected),
+                "{form}"
+            );
         }
     }
 }

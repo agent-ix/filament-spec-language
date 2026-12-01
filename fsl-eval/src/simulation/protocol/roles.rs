@@ -19,6 +19,7 @@
 //! instance-limited (AE-4).
 
 use filament_exact::{ObjectReference, Value};
+use ix_trace_rs::implements;
 
 use super::compensation::Decided;
 use super::identity::{Actor, ProtocolTransition, StepKind, ThreadPath, WaitCause};
@@ -64,6 +65,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// evaluated in source order over `[over, activation binder, earlier
     /// captures]` at `model`, and its root thread settled from the start of
     /// `run`, started by `trigger` under `activation on each`.
+    #[implements("FR-226-AC-13")]
     pub(super) fn start(
         &self,
         ordinal: u64,
@@ -98,7 +100,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         .evaluate_package_protocol_slot(
                             slot,
                             &supply,
-                            &mut filament_exact::Meter::new(self.model.meter()),
+                            &mut self.model.fresh_meter(),
                         )
                         .map_err(|_| super::broken())?;
                     let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = result

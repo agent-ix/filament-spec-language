@@ -46,6 +46,7 @@ pub(crate) fn claims_match_evaluator(
 }
 
 mod bounded;
+mod bounded_monitor;
 mod key_admission;
 pub use key_admission::ProbabilityKeyAdmission;
 mod cyclic;

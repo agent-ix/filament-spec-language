@@ -3,6 +3,8 @@
 //! checks it and FR-148 decides a model refinement against an abstract
 //! protocol subject, with protocol-state replay inputs kept explicit.
 
+mod false_claim;
+
 use crate::refinement_protocol_support::cas_twice;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;

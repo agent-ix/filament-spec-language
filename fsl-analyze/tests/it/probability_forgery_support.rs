@@ -159,3 +159,21 @@ pub(crate) fn rational(numerator: i64, denominator: i64) -> Value {
         "denominator": denominator.to_string()
     })
 }
+
+/// Whether analysis leaves claim `name` of `world` unproved: it refutes it,
+/// or settles it no terminal at all (a disposal), but never `proved`.
+pub(crate) fn never_proved(world: &World, name: &str) -> bool {
+    let record = analyze_items(
+        &Engines::fsl().expect("the analyzer engines are available"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request(name, ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    record
+        .terminal()
+        .is_none_or(|terminal| !matches!(terminal.value(), TerminalValue::Proved { .. }))
+}

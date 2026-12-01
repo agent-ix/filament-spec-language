@@ -987,6 +987,7 @@ impl Lowering<'_> {
                 MemberTerm::binding("path", BindingValue::Tuple(TupleTerm::new(path))),
                 MemberTerm::binding("resolved_path", BindingValue::Tuple(TupleTerm::new(rows))),
             ]);
+            let operands = super::timed_body_operands(&body);
             let node = self.insert(
                 location,
                 NodeTag::TimedModel,
@@ -995,6 +996,21 @@ impl Lowering<'_> {
                 None,
                 body,
             )?;
+            // The writer keys the place by its content under the ordinal the
+            // checker gave it (`timed_node_ordinal`).
+            let settled = operands.and_then(|operands| {
+                crate::check::derived_node_key(
+                    &self.package_name,
+                    NodeTag::TimedModel,
+                    "clock_place",
+                    operands,
+                    crate::check::timed_node_ordinal("clock_place", node.ordinal()),
+                )
+                .ok()
+            });
+            if let Some(settled) = settled {
+                self.place_final.insert(node.clone(), settled);
+            }
             self.record(node.clone(), OccurrenceRole::Expression, location.clone());
             self.timed_places.push(TimedPlace {
                 owner: clock.owner(),

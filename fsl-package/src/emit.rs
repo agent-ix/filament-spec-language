@@ -11,6 +11,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
+    marker::PhantomData,
+    rc::Rc,
     sync::Arc,
 };
 
@@ -46,12 +48,12 @@ use fsl_foundation::Code;
 use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Arrival, BindingValue, BodyTerm, CheckedRefinement,
-    CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies, FrameScope,
-    FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry, MemberTerm,
-    NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy, SemanticNode,
-    SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
-    Wcet,
+    AbstractionNodeRefusal, AbstractionNodes, Arrival, Binding, BindingValue, BodyTerm,
+    CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies,
+    FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry,
+    MemberTerm, NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy,
+    SemanticNode, SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember,
+    TupleTerm, Wcet,
 };
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
@@ -2791,40 +2793,92 @@ fn tuple_term(ids: &StructuralIds, tuple: &TupleTerm) -> Result<CheckedTerm, Emi
     })
 }
 
-fn member_term(ids: &StructuralIds, member: &MemberTerm) -> Result<CheckedTerm, EmitRefusal> {
-    Ok(match member {
-        MemberTerm::Leaf(leaf) => leaf_term(ids, leaf)?,
-        MemberTerm::Group(group) => group_term(ids, group)?,
-        MemberTerm::Binding(binding) => {
-            let value = match &binding.value {
-                BindingValue::Leaf(leaf) => leaf_term(ids, leaf)?,
-                BindingValue::Group(group) => group_term(ids, group)?,
-                BindingValue::Tuple(tuple) => tuple_term(ids, tuple)?,
-                BindingValue::Aggregate(aggregate) => CheckedTerm::Aggregate {
-                    members: aggregate
-                        .members
-                        .iter()
-                        .map(|value| member_term(ids, value))
-                        .collect::<Result<_, _>>()?,
-                    temporal_profile: None,
-                },
-                BindingValue::ExecutionPoint(_) => {
-                    return Err(encoding(
-                        "execution point appears outside operation-anchor body",
-                    ));
-                }
-            };
-            CheckedTerm::Binding {
-                name: binding.name.as_str().into(),
-                binder: binding
-                    .binder
-                    .as_ref()
-                    .map(|binder| admitted_id(ids, binder))
-                    .transpose()?,
-                value: Box::new(value),
+/// Builds a [`MemberTerm`]'s checked term bottom-up. Only a binding whose
+/// value is an aggregate has nested members; every other member is a leaf of
+/// the walk.
+struct MemberFold<'i, 't> {
+    ids: &'i StructuralIds,
+    members: PhantomData<&'t MemberTerm>,
+}
+
+impl<'t> fsl_foundation::walk::Fold for MemberFold<'_, 't> {
+    type Node = &'t MemberTerm;
+    /// The binding whose aggregate value the open node is building.
+    type Frame = &'t Binding<BindingValue>;
+    type Out = CheckedTerm;
+    type Err = EmitRefusal;
+
+    fn enter(
+        &mut self,
+        member: &'t MemberTerm,
+        kids: &mut fsl_foundation::walk::Kids<'_, '_, &'t MemberTerm>,
+    ) -> Result<fsl_foundation::walk::Entered<Self::Frame, CheckedTerm>, EmitRefusal> {
+        use fsl_foundation::walk::Entered;
+        let ids = self.ids;
+        Ok(match member {
+            MemberTerm::Leaf(leaf) => Entered::Done(leaf_term(ids, leaf)?),
+            MemberTerm::Group(group) => Entered::Done(group_term(ids, group)?),
+            MemberTerm::Binding(binding) => {
+                let value = match &binding.value {
+                    BindingValue::Leaf(leaf) => leaf_term(ids, leaf)?,
+                    BindingValue::Group(group) => group_term(ids, group)?,
+                    BindingValue::Tuple(tuple) => tuple_term(ids, tuple)?,
+                    BindingValue::Aggregate(aggregate) => {
+                        kids.extend(aggregate.members.iter());
+                        return Ok(Entered::Open(binding));
+                    }
+                    BindingValue::ExecutionPoint(_) => {
+                        return Err(encoding(
+                            "execution point appears outside operation-anchor body",
+                        ));
+                    }
+                };
+                Entered::Done(checked_binding(ids, binding, value)?)
             }
-        }
+        })
+    }
+
+    fn exit(
+        &mut self,
+        binding: &'t Binding<BindingValue>,
+        members: &mut [CheckedTerm],
+    ) -> Result<CheckedTerm, EmitRefusal> {
+        let aggregate = CheckedTerm::Aggregate {
+            members: members
+                .iter_mut()
+                .map(|member| core::mem::replace(member, CheckedTerm::aggregate(Vec::new())))
+                .collect(),
+            temporal_profile: None,
+        };
+        checked_binding(self.ids, binding, aggregate)
+    }
+}
+
+/// `binding` as a checked binding of the already built `value`.
+fn checked_binding(
+    ids: &StructuralIds,
+    binding: &Binding<BindingValue>,
+    value: CheckedTerm,
+) -> Result<CheckedTerm, EmitRefusal> {
+    Ok(CheckedTerm::Binding {
+        name: binding.name.as_str().into(),
+        binder: binding
+            .binder
+            .as_ref()
+            .map(|binder| admitted_id(ids, binder))
+            .transpose()?,
+        value: Box::new(value),
     })
+}
+
+fn member_term(ids: &StructuralIds, member: &MemberTerm) -> Result<CheckedTerm, EmitRefusal> {
+    fsl_foundation::walk::fold(
+        &mut MemberFold {
+            ids,
+            members: PhantomData,
+        },
+        member,
+    )
 }
 
 fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value), EmitRefusal> {
@@ -4894,61 +4948,69 @@ fn rewrite_source_keys_in_clock_place(
 ) -> Result<(), EmitRefusal> {
     #[ix_trace_rs::string_edge]
     fn rewrite_term(
-        term: &mut CheckedTerm,
+        root: &mut CheckedTerm,
         source_keys: &SourceDeclarationKeys,
-        declaring: Option<&str>,
-        binding: Option<&str>,
     ) -> Result<(), EmitRefusal> {
-        match term {
-            CheckedTerm::Literal {
-                value_kind: LiteralKind::Text,
-                value,
-                ..
-            } => {
-                if let Some(text) = value.as_str() {
-                    let rewritten = match (binding, declaring) {
-                        (Some("member_identity"), Some(declaring)) => source_keys
-                            .member(declaring, text)
-                            .map_err(|_| EmitRefusal::SourceMapInvariant)?,
-                        _ => source_keys.text(text),
-                    };
-                    if rewritten != text {
-                        *value = CheckedJson::from_serializable(&rewritten)
-                            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
-                    }
-                }
-            }
-            CheckedTerm::Aggregate { members, .. } => {
-                let row_declaring = members.iter().find_map(|member| match member {
-                    CheckedTerm::Binding { name, value, .. }
-                        if name.as_ref() == "declaring_type" =>
-                    {
-                        match value.as_ref() {
-                            CheckedTerm::Literal {
-                                value_kind: LiteralKind::Text,
-                                value,
-                                ..
-                            } => value.as_str().map(str::to_owned),
-                            _ => None,
+        // Each pending term carries the row's declaring type and the name of
+        // the binding it is the value of, as the recursive form passed them.
+        type Pending<'a> = (&'a mut CheckedTerm, Option<Rc<str>>, Option<&'a str>);
+        let mut pending: Vec<Pending<'_>> = vec![(root, None, None)];
+        while let Some((term, declaring, binding)) = pending.pop() {
+            match term {
+                CheckedTerm::Literal {
+                    value_kind: LiteralKind::Text,
+                    value,
+                    ..
+                } => {
+                    if let Some(text) = value.as_str() {
+                        let rewritten = match (binding, declaring.as_deref()) {
+                            (Some("member_identity"), Some(declaring)) => source_keys
+                                .member(declaring, text)
+                                .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+                            _ => source_keys.text(text),
+                        };
+                        if rewritten != text {
+                            *value = CheckedJson::from_serializable(&rewritten)
+                                .map_err(|_| EmitRefusal::SourceMapInvariant)?;
                         }
                     }
-                    _ => None,
-                });
-                let declaring = row_declaring.as_deref().or(declaring);
-                for member in members {
-                    rewrite_term(member, source_keys, declaring, binding)?;
                 }
+                CheckedTerm::Aggregate { members, .. } => {
+                    let row_declaring = members.iter().find_map(|member| match member {
+                        CheckedTerm::Binding { name, value, .. }
+                            if name.as_ref() == "declaring_type" =>
+                        {
+                            match value.as_ref() {
+                                CheckedTerm::Literal {
+                                    value_kind: LiteralKind::Text,
+                                    value,
+                                    ..
+                                } => value.as_str().map(Rc::<str>::from),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    });
+                    let declaring = row_declaring.or(declaring);
+                    pending.extend(
+                        members
+                            .iter_mut()
+                            .rev()
+                            .map(|member| (member, declaring.clone(), binding)),
+                    );
+                }
+                CheckedTerm::Binding { name, value, .. } => {
+                    let name: &str = AsRef::as_ref(&*name);
+                    pending.push((value, declaring, Some(name)));
+                }
+                _ => {}
             }
-            CheckedTerm::Binding { name, value, .. } => {
-                rewrite_term(value, source_keys, declaring, Some(name.as_ref()))?;
-            }
-            _ => {}
         }
         Ok(())
     }
 
     if node.semantic_form.as_ref() == "clock_place" {
-        rewrite_term(&mut node.body, source_keys, None, None)?;
+        rewrite_term(&mut node.body, source_keys)?;
     }
     Ok(())
 }
@@ -6318,15 +6380,7 @@ fn append_schedulability_claims(
         ids,
         fsl_semantics::check::builtin_integer_type_key(package).map_err(encoding)?,
     );
-    let boolean_key = NodeKey::new(
-        package,
-        vec![
-            PathSegment::Text("scalar_type".into()),
-            PathSegment::Text("boolean".into()),
-        ],
-        0,
-    )
-    .map_err(encoding)?;
+    let boolean_key = fsl_semantics::check::builtin_boolean_type_key(package).map_err(encoding)?;
     let boolean_type = node_id(ids, boolean_key);
     let span = by_node
         .values()
@@ -7053,20 +7107,20 @@ fn settle_clock_predicates(
     for (at, parts) in settled {
         let node = nodes.get_mut(at).ok_or(EmitRefusal::SourceMapInvariant)?;
         node.dependencies = body_reference_targets(&node.body);
-        let mut operands = vec![PathSegment::Text("parts".to_owned())];
-        for (index, part) in parts.iter().enumerate() {
-            if index > 0 {
-                operands.push(PathSegment::Text("next_part".to_owned()));
-            }
-            for (member, reference) in part.iter().enumerate() {
-                match member {
-                    0 => operands.push(PathSegment::Text("predicate".to_owned())),
-                    1 => operands.push(PathSegment::Text("constraints".to_owned())),
-                    _ => {}
-                }
-                operands.push(PathSegment::Node(admitted_key(&mut keys, reference)?));
-            }
+        let mut keyed = Vec::with_capacity(parts.len());
+        for part in &parts {
+            let members = part
+                .iter()
+                .map(|reference| admitted_key(&mut keys, reference))
+                .collect::<Result<Vec<_>, _>>()?;
+            keyed.push(members);
         }
+        let operands = fsl_semantics::check::clock_predicate_operands(
+            keyed
+                .iter()
+                .filter_map(|members| members.split_first())
+                .map(|(predicate, constraints)| (predicate, constraints.iter().collect())),
+        );
         let key = fsl_semantics::check::derived_node_key(
             node.node_id.package.as_ref(),
             NodeTag::Expression,
@@ -7188,18 +7242,17 @@ fn timed_model_node_id(
     // A claim's `clock_constraint` is emitted under the key S3 gave it, whose
     // ordinal follows lowering order. A constraint is its content (FSpec
     // FR-322 "Clause nodes"), so it takes no ordinal.
-    let ordinal = if node.semantic_form.as_ref() == "clock_constraint" {
-        0
-    } else {
-        node.node_id.ordinal
-    };
+    let ordinal =
+        fsl_semantics::check::timed_node_ordinal(node.semantic_form.as_ref(), node.node_id.ordinal);
     let key = if let Some(declaration) = &node.declaration {
-        let path = declaration
-            .qualified_name
-            .iter()
-            .map(|part| PathSegment::Text(part.to_string()))
-            .collect();
-        fsl_semantics::check::structural_node_key(package, path, ordinal)
+        fsl_semantics::check::node_path::declared_path(
+            declaration
+                .qualified_name
+                .iter()
+                .map(|part| part.to_string())
+                .collect::<Vec<_>>(),
+        )
+        .and_then(|path| fsl_semantics::check::node_path::node_key(package, path, ordinal))
     } else {
         let mut operands = Vec::new();
         timed_body_operands(keys, &node.body, &mut operands)?;
@@ -7223,32 +7276,31 @@ fn timed_body_operands(
     term: &CheckedTerm,
     operands: &mut Vec<PathSegment>,
 ) -> Result<(), EmitRefusal> {
-    match term {
-        CheckedTerm::Aggregate { members, .. } => {
-            for member in members {
-                timed_body_operands(keys, member, operands)?;
+    let mut pending = vec![term];
+    while let Some(term) = pending.pop() {
+        match term {
+            CheckedTerm::Aggregate { members, .. } => pending.extend(members.iter().rev()),
+            CheckedTerm::Binding { name, value, .. } => {
+                fsl_semantics::check::push_timed_binding(operands, name.as_ref());
+                pending.push(value);
             }
-        }
-        CheckedTerm::Binding { name, value, .. } => {
-            operands.push(PathSegment::Text(name.as_ref().to_owned()));
-            timed_body_operands(keys, value, operands)?;
-        }
-        CheckedTerm::Reference { target } => {
-            operands.push(PathSegment::Node(admitted_key(keys, target)?));
-        }
-        CheckedTerm::Literal { type_id, value, .. } => {
-            operands.push(PathSegment::Node(admitted_key(keys, type_id)?));
-            let text = value
-                .as_str()
-                .map(str::to_owned)
-                .or_else(|| value.number_text().map(str::to_owned))
-                .ok_or(EmitRefusal::LiteralEncoding)?;
-            operands.push(PathSegment::Text(text));
-        }
-        _ => {
-            return Err(EmitRefusal::TimedModelWriterInvariant(
-                "timed body has a term outside the closed path grammar",
-            ));
+            CheckedTerm::Reference { target } => {
+                fsl_semantics::check::push_timed_reference(operands, &admitted_key(keys, target)?);
+            }
+            CheckedTerm::Literal { type_id, value, .. } => {
+                let type_node = admitted_key(keys, type_id)?;
+                let text = value
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| value.number_text().map(str::to_owned))
+                    .ok_or(EmitRefusal::LiteralEncoding)?;
+                fsl_semantics::check::push_timed_literal(operands, &type_node, &text);
+            }
+            _ => {
+                return Err(EmitRefusal::TimedModelWriterInvariant(
+                    "timed body has a term outside the closed path grammar",
+                ));
+            }
         }
     }
     Ok(())
@@ -7460,27 +7512,9 @@ fn body_reference_targets(body: &CheckedTerm) -> Vec<CheckedNodeId> {
 
 /// The checked primitive type used by an existing literal of `kind`.
 fn literal_type(nodes: &[CheckedSemanticNodeV2], kind: &str) -> Option<CheckedNodeId> {
-    fn visit(term: &CheckedTerm, kind: &str) -> Option<CheckedNodeId> {
-        match term {
-            CheckedTerm::Literal {
-                type_id,
-                value_kind,
-                ..
-            } if value_kind.as_wire() == kind => Some(type_id.clone()),
-            CheckedTerm::Aggregate { members, .. } => {
-                members.iter().find_map(|member| visit(member, kind))
-            }
-            CheckedTerm::Binding { value, .. } => visit(value, kind),
-            CheckedTerm::Application { arguments, .. } => {
-                arguments.iter().find_map(|argument| visit(argument, kind))
-            }
-            CheckedTerm::ExtensionForm { clauses, .. } => {
-                clauses.iter().find_map(|clause| visit(clause, kind))
-            }
-            _ => None,
-        }
-    }
-    nodes.iter().find_map(|node| visit(&node.body, kind))
+    nodes
+        .iter()
+        .find_map(|node| crate::term_scan::first_literal_type(&node.body, kind))
 }
 
 /// The checked timed models `source` times. Two units may bind one model
@@ -8056,6 +8090,44 @@ fn clock_control_profile(
         .map(|(_, profile)| profile)
 }
 
+/// Keep the temporal semantics of emitted probability claims in the
+/// existing lock selection rows; an unused profile alias selects nothing.
+#[implements("FR-940-AC-39", "FR-940-AC-58")]
+fn select_probability_formula_profiles(
+    graph: &CheckedGraph,
+    profiles: &mut Vec<filament_contract_model::CheckedSelection>,
+) {
+    let definitions = graph
+        .probabilistic_model()
+        .claims()
+        .iter()
+        .filter_map(|claim| {
+            (claim.bounded_measure()
+                || matches!(
+                    &claim.form,
+                    fsl_semantics::check::ProbForm::LongRunFraction { .. }
+                        | fsl_semantics::check::ProbForm::Probability {
+                            event: fsl_semantics::check::Event::Formula { .. },
+                            ..
+                        }
+                ))
+            .then_some((claim.profile.authority(), claim.profile.identity()))
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    for (authority, identity) in definitions {
+        let selection = filament_contract_model::CheckedSelection {
+            role: filament_contract_model::CheckedSelectionRole::TemporalProfile,
+            definition: filament_contract_model::CheckedArtifactRef {
+                authority: authority.into(),
+                identity: identity.into(),
+            },
+        };
+        if !profiles.contains(&selection) {
+            profiles.push(selection);
+        }
+    }
+}
+
 /// Whether a written node is a protocol `control`, decoded through IR's closed
 /// vocabulary rather than compared by spelling.
 fn is_control_node(node: &CheckedSemanticNodeV2) -> bool {
@@ -8107,6 +8179,7 @@ struct EmitPackagePlan<'a> {
     limits: EmitLimits,
 }
 
+#[implements("FR-1052-AC-17")]
 fn emit_package_inner_with_probe(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -8162,6 +8235,7 @@ pub(crate) fn emitted_document_nodes(
 #[string_edge]
 #[implements("FSpec-FR-322-AC-137", "FSpec-FR-322-AC-553")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-940-AC-58")]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -8789,6 +8863,7 @@ fn emit_package_nodes(
             profile_selections.push(selection);
         }
     }
+    select_probability_formula_profiles(graph, &mut profile_selections);
     // A finite trace-set clause names its profile in its body aggregate, so the
     // lock selects that same profile here for the member to resolve against.
     for hyper in graph.finite_hyper_clauses() {
@@ -8811,6 +8886,20 @@ fn emit_package_nodes(
     let root = DefinitionRole::Root.identity();
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockGraphTemporal));
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Lock));
+    if graph.assurance_profile_selected() {
+        let selection = CheckedSelection {
+            role: CheckedSelectionRole::AssuranceProfile,
+            definition: CheckedArtifactRef {
+                authority: "agent-ix".into(),
+                identity: fsl_semantics::check::AssuranceProfile::Certified
+                    .identity()
+                    .into(),
+            },
+        };
+        if !profile_selections.contains(&selection) {
+            profile_selections.push(selection);
+        }
+    }
     let lock = CheckedPackageLockV2 {
         sources: sources.into_iter().collect(),
         edition: edition.clone(),

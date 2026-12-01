@@ -28,11 +28,12 @@ use fsl_eval::temporal::{
 };
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    check_protocol_closure, replay_protocol_trace_with_temporal_selections, settle_protocol_check,
-    CertificateLocus, CertificateRejection, CertificateRule, Certification, ClauseIdentity,
-    ClosureCertificate, IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelCheckRecord, ModelTraceSubject, ProductStateRef, ProofBasis,
-    ProofCertificate, ProtocolCertificateRequest, ProtocolTraceSubject, ReplayLimits, ResultLabel,
+    check_protocol_closure, check_protocol_components,
+    replay_protocol_trace_with_temporal_selections, settle_protocol_check, CertificateLocus,
+    CertificateRejection, CertificateRule, Certification, ClauseIdentity, ClosureCertificate,
+    IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
+    ModelCheckRecord, ModelTraceSubject, ProductStateRef, ProofBasis, ProofCertificate,
+    ProtocolCertificateRequest, ProtocolTraceSubject, ReplayLimits, ResultLabel,
     TemporalCertificateCheck, TemporalCounterexample, TerminalValue,
 };
 use fsl_semantics::check::CheckedTemporalClause;
@@ -800,6 +801,11 @@ fn a_past_window_is_measured_in_counted_steps() {
 /// returns to the state it left, and then runs `A`, which makes `k.v` 1. The
 /// product state of the cycle coalesces and the monitor never rejects.
 pub(crate) fn lossy_channel(members: &str) -> Case {
+    lossy_claim(members, &claim("eventually[0,2] holds(k.v = 1)"))
+}
+
+/// [`lossy_channel`] with `clause` as its claim.
+fn lossy_claim(members: &str, clause: &str) -> Case {
     let members = format!(
         "channel ch from w to w carries Boolean ordering fifo by (m: Boolean) \
          {{ true }} delivery unknown capacity 2 overflow block; {members}"
@@ -810,7 +816,7 @@ pub(crate) fn lossy_channel(members: &str) -> Case {
         attempt("A", "inc", "IncPre, IncPost", "a", "true")
     );
     let unit = contracts("self.v <= 1") + &protocol("P", &members, &run, "d");
-    Case::new(&(unit + &claim("eventually[0,2] holds(k.v = 1)")))
+    Case::new(&(unit + clause))
 }
 
 /// ADR-027 PB-3 (FR-338): a cycle of uncounted steps keeps an interval that
@@ -957,7 +963,22 @@ fn owes_interval(state: &ProductStateRef) -> bool {
 /// order, not at an earlier state that owes the interval but is not on the
 /// cycle; offered for the default package it is accepted, the thread at `A`
 /// excluding the cycle.
+///
+/// FR-1051-AC-16, route R-36 (protocol closure): the claim
+/// `eventually[0,2] holds(k.v = 1)` is false under `scheduling adversarial`.
+///
+/// Hand derivation: the `duplicate` and `lose` steps of the lossy channel
+/// count no step of the interval, so under the adversarial scheduler the run
+/// that sends and then only duplicates and loses forever is fair and never
+/// reaches `v = 1` within two counted steps; EN-1 refutes the claim with
+/// that lasso. The closure the default package proves its own claim with is
+/// a self-consistent set of product states of the same system (the same
+/// states and edges), forged for the adversarial claim: the check recomputes
+/// the successors and finds that cycle a witness, rejecting it
+/// `WitnessFails` at the first cycle state in product-state order, which the
+/// final assertion computes from the refutation's own lasso.
 #[trace("TC-658", "FR-338-AC-6")]
+#[trace("FR-1051-AC-16")]
 #[test]
 fn a_closure_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
     let fair = lossy_channel("");
@@ -1007,6 +1028,102 @@ fn a_closure_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
         .copied()
         .expect("a state of the cycle");
     assert_eq!(&at, expected);
+}
+
+/// FR-1051-AC-16, route R-37 (protocol components): over the lossy channel
+/// of the R-36 fixture, `eventually holds(k.v = 1)` under the infinite-trace
+/// profile is a liveness claim, whose proof is a component certificate.
+///
+/// Hand derivation: the thread sends, and then the channel may `duplicate`
+/// and `lose` forever, returning to the state after the send, while the
+/// thread rests before `A`, the step that makes `k.v` 1. Under the default
+/// scheduler the thread's constraint makes that cycle unfair (`A` is enabled
+/// at every state of it and never taken), so every fair behaviour takes `A`
+/// and the claim holds; the certificate numbers the cycle's component and
+/// gives the reason that it is unfair. Under `scheduling adversarial` the
+/// constraint is absent, the cycle is a fair accepting cycle and the claim
+/// is false. The two units differ only in that fairness word, so the
+/// product, its states and edges, is the same; the default unit's
+/// certificate is a self-consistent set of components of that product,
+/// offered for the adversarial unit. The check recomputes the fairness and
+/// denies the reason of the cycle's component: `WitnessFails` at the first
+/// state of that component. The analysis of the adversarial claim refutes it
+/// and never settles it proved.
+#[trace("FR-1051-AC-16")]
+#[test]
+fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
+    let clause = claim("eventually holds(k.v = 1)").replace("using tb over", "using t0 over");
+    let letters = CellV(|value| value == 1);
+    let fair = lossy_claim("", &clause);
+    let ModelCheckOutcome::Holds {
+        certificate: ProofCertificate::Component(certificate),
+        ..
+    } = fair.check("P", &letters)
+    else {
+        panic!("the default scheduler excludes the cycle");
+    };
+    let components = |case: &Case| {
+        check_protocol_components(
+            &ProtocolCertificateRequest {
+                temporal_clock_selections: &case.temporal_clock_selections,
+                subject: case.subject("P"),
+                item: ModelCheckItem::Clause {
+                    clause: case.clause(),
+                    letters: &letters,
+                },
+                max_store_buffer: None,
+                max_messages: None,
+                max_live_instances: None,
+            },
+            &certificate,
+            &ModelCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the request is checked")
+    };
+    assert_eq!(components(&fair), TemporalCertificateCheck::Accepted);
+    let adversarial = lossy_claim("scheduling adversarial;", &clause);
+    let outcome = adversarial.check("P", &letters);
+    assert!(
+        matches!(outcome, ModelCheckOutcome::Violated { .. }),
+        "{:?}",
+        outcome.stats()
+    );
+    assert_eq!(
+        adversarial.label("P", &letters, &outcome),
+        ResultLabel::Refuted
+    );
+    let TemporalCertificateCheck::Rejected(CertificateRejection {
+        rule: CertificateRule::WitnessFails,
+        at: CertificateLocus::ProductState(at),
+    }) = components(&adversarial)
+    else {
+        panic!("the fair cycle is a witness");
+    };
+    // The refutation's lasso is the `send` then the `duplicate` and `lose`
+    // loop: the loop's states are the post-state of the step before the loop
+    // entry (the loop head) and the loop steps' post-states. The one
+    // component of more than one state holds only states of that loop, and
+    // the check denies its reason at its first listed state.
+    let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
+        unreachable!("asserted above");
+    };
+    let entry = counterexample.lasso.as_ref().expect("a lasso").entry;
+    let cycle: Vec<_> = counterexample.prefix[entry - 1..]
+        .iter()
+        .map(|step| step.post_state.clone())
+        .collect();
+    let looping: Vec<_> = certificate
+        .components
+        .iter()
+        .filter(|component| component.states.len() > 1)
+        .collect();
+    assert_eq!(looping.len(), 1);
+    assert!(looping[0]
+        .states
+        .iter()
+        .all(|state| cycle.contains(&state.model_state)));
+    assert_eq!(&at, &looping[0].states[0]);
 }
 
 /// A protocol `P` over `k` whose `run` is `run`, with `members` before it

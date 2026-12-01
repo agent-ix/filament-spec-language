@@ -188,6 +188,7 @@ pub(super) struct Exploration<'r, 'a, 'v> {
     pub(super) symmetry: &'r SymmetryGroup,
     /// The run's `analysis.retained_bytes` allowance (FR-255).
     pub(super) retained: &'r Budget,
+    pub(super) workers: usize,
 }
 
 /// The run's working state.
@@ -331,6 +332,7 @@ impl Walk {
 
 impl Exploration<'_, '_, '_> {
     /// Explore the subject.
+    #[implements("FR-167-AC-8")]
     pub(super) fn run(&self, initial: Initial) -> Result<Explored, ModelCheckRefusal> {
         let mut walk = Walk {
             graph: empty(RunEnd::Completed),
@@ -529,26 +531,39 @@ impl Exploration<'_, '_, '_> {
             }
             return Ok(Ok(()));
         }
-        let mut successors = Vec::with_capacity(expansion.successors.len());
-        for (transition, state) in expansion.successors {
-            let order = self.system.shared_transition_key(&transition)?;
-            let (state, permutation) = if self.symmetry.is_trivial() {
-                (state, fsl_eval::simulation::Permutation::identity())
-            } else {
-                match self.system.canonicalise(&state, self.symmetry) {
-                    Ok(canonical) => canonical,
-                    Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
-                }
-            };
-            let key = self.system.canonical_state_key(&state)?;
-            successors.push((order, key, transition, state, permutation));
+        let keyed = super::super::check::parallel_map(
+            expansion.successors,
+            self.workers,
+            |(transition, state)| {
+                let result: Result<Result<_, ExpansionStop>, ModelCheckRefusal> = (|| {
+                    let order = self.system.shared_transition_key(transition)?;
+                    let (state, permutation) = if self.symmetry.is_trivial() {
+                        ((*state).clone(), fsl_eval::simulation::Permutation::identity())
+                    } else {
+                        match self.system.canonicalise(state, self.symmetry) {
+                            Ok(canonical) => canonical,
+                            Err(stop) => return Ok(Err(stop)),
+                        }
+                    };
+                    let key = self.system.canonical_state_key(&state)?;
+                    Ok(Ok((order, key, (*transition).clone(), state, permutation)))
+                })();
+                result
+            },
+        );
+        let mut successors = Vec::with_capacity(keyed.len());
+        for result in keyed {
+            match result? {
+                Ok(successor) => successors.push(successor),
+                Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+            }
         }
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         let root = walk.graph.root[at];
         let selected = if let Some(por) = self.por {
             let mut enabled: Vec<_> = successors
                 .iter()
-                .map(|(_, _, transition, _, _)| transition.clone())
+                .map(|(_, _, transition, _, _)| (*transition).clone())
                 .collect();
             enabled.sort();
             let fresh = |transition: &ModelTransition| {

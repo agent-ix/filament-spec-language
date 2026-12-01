@@ -2578,6 +2578,156 @@ fn claim_stated(name: &str, confidence: &str, body: &str) -> String {
     format!("probabilistic {name} using ev on Config under Steady on origin {confidence} {body}")
 }
 
+fn projected_bounded_claim(
+    body: &str,
+    profiles: Option<&[fsl_semantics::check::TemporalProfile]>,
+) -> Result<fsl_semantics::check::PackageProbabilityClaimForm, crate::BareClauseRefusal> {
+    let statement = claim_stated("Bounded", "", body);
+    let package = claims_package(&[STEADY, &statement]);
+    let claim = package.graph().probabilistic_model().claims()[0]
+        .occurrence()
+        .unwrap()
+        .clone();
+    let emission = emit_checked(&package).unwrap();
+    let mut document = wire(&emission);
+    if let Some(profiles) = profiles {
+        let mut selections: Vec<CheckedSelection> =
+            serde_json::from_value(document["lock"]["profile_selections"].take()).unwrap();
+        selections.retain(|row| row.role != CheckedSelectionRole::TemporalProfile);
+        selections.extend(profiles.iter().map(|profile| CheckedSelection {
+            role: CheckedSelectionRole::TemporalProfile,
+            definition: profile_definition(*profile),
+        }));
+        document["lock"]["profile_selections"] = serde_json::to_value(selections).unwrap();
+    }
+    let bytes = wire_bytes(&document).unwrap();
+    let mut evidence = read_evidence(&emission);
+    let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
+    evidence
+        .insert_domain_package_document(package_identity(document), document)
+        .unwrap();
+    let limits = V2ReadLimits::fixture();
+    let (admitted, _) = admitted_of(read_v2(&bytes, library(), limits, &evidence));
+    let mut budget = limits.native_join_budget();
+    let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
+    let bare = crate::BarePackage::new(&admitted)
+        .with_supply(
+            crate::BareSupply {
+                identities: &identities,
+                equality: None,
+            },
+            &mut budget,
+        )
+        .unwrap();
+    bare.probability_claim_form(&claim)
+}
+
+#[trace("FR-940-AC-39", "FR-940-AC-58")]
+#[test]
+fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pending() {
+    use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
+    for (formula, horizon) in [
+        ("holds(true)", 0),
+        ("eventually[0,2] holds(true)", 2),
+        ("always[0,3] holds(true)", 3),
+        ("eventually[0,100] always[0,10] holds(true)", 110),
+    ] {
+        let body = format!("{{ probability >= 0.5 [ {formula} ] }}");
+        let form = projected_bounded_claim(&body, None).unwrap();
+        assert_eq!(
+            form.profile.identity(),
+            "filament.temporal.event-position.false-extension/v1"
+        );
+        assert!(
+            matches!(form.form, fsl_semantics::check::PackageProbabilityClaimBody::Formula { horizon: actual, .. } if actual == horizon)
+        );
+        for profiles in [
+            &[][..],
+            &[InfiniteTrace][..],
+            &[EventPositionFalseExtension, InfiniteTrace][..],
+        ] {
+            let projected = projected_bounded_claim(&body, Some(profiles));
+            assert!(
+                matches!(
+                    projected,
+                    Err(crate::BareClauseRefusal::Pending {
+                        fact: "probabilistic-bounded-profile",
+                        ..
+                    })
+                ),
+                "profile selections {profiles:?}: {projected:?}"
+            );
+        }
+    }
+    assert!(matches!(
+        projected_bounded_claim(
+            "{ probability >= 0.5 [ holds(true) until[0,2] holds(false) ] }",
+            None
+        ),
+        Err(crate::BareClauseRefusal::Pending {
+            fact: "probabilistic-bounded-formula",
+            ..
+        })
+    ));
+}
+
+#[trace("FR-940-AC-39")]
+#[test]
+fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles() {
+    use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
+    use fsl_semantics::check::{Event, PackageProbabilityClaimBody, ProbForm};
+    let body = "{ probability >= 0.5 [ steps from holds(true) until holds(false) within 2 <= 1 ] }";
+    let projected = projected_bounded_claim(body, None).unwrap();
+    assert_eq!(
+        projected.profile.identity(),
+        EventPositionFalseExtension.identity()
+    );
+    assert!(
+        matches!(projected.form, PackageProbabilityClaimBody::Projected { form }
+        if matches!(*form, ProbForm::Probability { event: Event::Compare { .. }, .. }))
+    );
+    for profiles in [
+        &[][..],
+        &[InfiniteTrace][..],
+        &[EventPositionFalseExtension, InfiniteTrace][..],
+    ] {
+        assert!(matches!(
+            projected_bounded_claim(body, Some(profiles)),
+            Err(crate::BareClauseRefusal::Pending {
+                fact: "probabilistic-measure-profile",
+                ..
+            })
+        ));
+    }
+}
+
+#[trace("FR-940-AC-39")]
+#[test]
+fn a_long_run_claim_retains_its_selected_event_position_profile() {
+    use fsl_semantics::check::TemporalProfile::{
+        EventPositionFalseExtension, InfiniteTrace, Timed,
+    };
+    let body = "{ long_run_fraction holds(true) >= 0.5 }";
+    let claim = projected_bounded_claim(body, None).unwrap();
+    assert_eq!(
+        claim.profile.identity(),
+        EventPositionFalseExtension.identity()
+    );
+    for profiles in [
+        &[][..],
+        &[Timed][..],
+        &[EventPositionFalseExtension, InfiniteTrace][..],
+    ] {
+        assert!(matches!(
+            projected_bounded_claim(body, Some(profiles)),
+            Err(crate::BareClauseRefusal::Pending {
+                fact: "probabilistic-measure-profile",
+                ..
+            })
+        ));
+    }
+}
+
 /// The path of the claim `name` after its `form` binding, each text segment
 /// as written and each operand as `<node>`.
 fn statement_spelling(wire: &Value, name: &str) -> Vec<String> {

@@ -670,7 +670,7 @@ struct FunctionRunData {
     /// FR-960: the call's `requirements`; `None` settles no item.
     requirements: Option<requirements::Requirements>,
     /// FR-1052: which of those items' proofs settle `proved`.
-    certification: CertificationPolicy,
+    certification_override: Option<CertificationPolicy>,
     /// The limits its requirement items settle under.
     item_limits: fsl_analyze::analyze::AnalyzeLimits,
 }
@@ -697,8 +697,8 @@ impl PreparedFunctionRun {
         self.data.requirements.as_ref()
     }
 
-    pub(in crate::command) fn certification(&self) -> CertificationPolicy {
-        self.data.certification
+    pub(in crate::command) fn certification_override(&self) -> Option<CertificationPolicy> {
+        self.data.certification_override
     }
 
     /// Transfer the prepared typed values without executing a stage.
@@ -1107,6 +1107,14 @@ pub enum RunCause {
     /// Spine compile of a `1-draft` program refused at one stage.
     #[error("{}", .0.refusal)]
     Spine(Box<SpineFailure>),
+    /// A spine refusal with a position in an extension-definition input.
+    #[error("{}", .failure.refusal)]
+    SpineInputLocus {
+        /// The stage's typed refusal and program it concerns.
+        failure: Box<SpineFailure>,
+        /// The caller-input location of the malformed extension member.
+        locus: fsl_replay::OutcomeLocus,
+    },
     /// FR-100: a `1-draft` native-run/1 request carries a member the run
     /// command does not admit for it, or carries no `call`.
     #[error("a 1-draft program runs through the spine; the request selects {0}")]
@@ -1398,6 +1406,7 @@ impl RunCause {
             #[cfg(feature = "quire-extraction")]
             Self::ExtractionFailure { code, .. } => *code,
             Self::Spine(failure) => failure.refusal.code(),
+            Self::SpineInputLocus { failure, .. } => failure.refusal.code(),
             Self::CallSite(refusal) => refusal.code(),
             Self::ExtensionCatalog(_) => Code::InvalidPackage,
             Self::UnknownExtensionCapability(_) => Code::UnknownRequiredFeature,
@@ -1538,7 +1547,7 @@ impl RunError {
     }
 
     #[ix_trace_rs::string_edge]
-    #[implements("FR-621-AC-17", "FR-254-AC-17")]
+    #[implements("FR-621-AC-17", "FR-254-AC-17", "FR-660-AC-3")]
     fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -1549,6 +1558,19 @@ impl RunError {
                 self.category(),
             )
             .with_diagnostics(failure.refusal.outcome_diagnostics()),
+            RunCause::SpineInputLocus { failure, locus } => OutcomeDocument::new(
+                operation,
+                Some(failure.refusal.stage().into()),
+                self.category(),
+            )
+            .with_diagnostics(
+                failure
+                    .refusal
+                    .outcome_diagnostics()
+                    .into_iter()
+                    .map(|diagnostic| diagnostic.with_locus(Some(locus.clone())))
+                    .collect(),
+            ),
             RunCause::CallSite(refusal) => OutcomeDocument::new(
                 operation,
                 Some(fsl_replay::OutcomeStage::I1),
@@ -3463,6 +3485,32 @@ pub fn compile_outcome_with_probe(
     compile_outcome_inner(path, run_limits, overrides, true, Some(probe))
 }
 
+#[implements("FR-660-AC-3")]
+fn extension_missing_member_locus(
+    refusal: &fsl_replay::spine::CompileRefusal,
+    request: &wire::CompileRequest,
+    request_operand: &str,
+) -> Option<fsl_replay::OutcomeLocus> {
+    use fsl_semantics::library::extension::ExtensionRefusal;
+
+    let (definition, input_pointer) = match refusal {
+        fsl_replay::spine::CompileRefusal::Extension(ExtensionRefusal::MissingMember {
+            definition,
+            input_pointer,
+            ..
+        }) => (definition, input_pointer),
+        _ => return None,
+    };
+    let source = request.extensions.iter().find(|extension| {
+        extension.authority == definition.authority() && extension.identity == definition.identity()
+    })?;
+    Some(fsl_replay::OutcomeLocus::Input {
+        operand: request_operand.to_owned(),
+        member: Some(source.file.clone()),
+        pointer: Some(input_pointer.clone()),
+    })
+}
+
 fn compile_outcome_inner(
     path: &Path,
     run_limits: RunLimits,
@@ -3613,8 +3661,10 @@ fn compile_outcome_inner(
                 reason: "is required for a complete-V1 program".to_owned(),
             });
         }
+        let request_operand = path.to_string_lossy().into_owned();
         let mut outcome = complete(
             &request,
+            &request_operand,
             &mut intake,
             &sources,
             overrides.limits.map(|_| overrides.spine_limits()).as_ref(),
@@ -4068,6 +4118,7 @@ fn model_unit_format_refusal(source: &Source, message: &str) -> RunCause {
 /// bytes (FR-027 Outputs).
 fn complete(
     request: &wire::CompileRequest,
+    request_operand: &str,
     intake: &mut Intake<'_>,
     sources: &[FormalSource],
     supplied_limits: Option<&fsl_replay::spine::SpineLimits>,
@@ -4078,6 +4129,7 @@ fn complete(
     if sources.len() == 1 {
         return complete_single(
             request,
+            request_operand,
             intake,
             &sources[0],
             limits,
@@ -4088,6 +4140,7 @@ fn complete(
     }
     complete_units(
         request,
+        request_operand,
         intake,
         sources,
         limits,
@@ -4099,6 +4152,7 @@ fn complete(
 
 fn complete_single(
     request: &wire::CompileRequest,
+    request_operand: &str,
     intake: &mut Intake<'_>,
     source: &FormalSource,
     limits: fsl_replay::spine::SpineLimits,
@@ -4107,6 +4161,7 @@ fn complete_single(
 ) -> Result<CompileOutcome> {
     complete_sources(
         request,
+        request_operand,
         intake,
         std::slice::from_ref(source),
         false,
@@ -4120,6 +4175,7 @@ fn complete_single(
 /// Compile FR-480's ordered program-unit list as one checked package.
 fn complete_units(
     request: &wire::CompileRequest,
+    request_operand: &str,
     intake: &mut Intake<'_>,
     sources: &[FormalSource],
     limits: fsl_replay::spine::SpineLimits,
@@ -4128,6 +4184,7 @@ fn complete_units(
 ) -> Result<CompileOutcome> {
     complete_sources(
         request,
+        request_operand,
         intake,
         sources,
         true,
@@ -4143,6 +4200,7 @@ fn complete_units(
 /// multi-unit entry points vary by `unit_list`.
 fn complete_sources(
     request: &wire::CompileRequest,
+    request_operand: &str,
     intake: &mut Intake<'_>,
     sources: &[FormalSource],
     unit_list: bool,
@@ -4154,6 +4212,7 @@ fn complete_sources(
 ) -> Result<CompileOutcome> {
     check_sources(
         request,
+        Some(request_operand),
         intake,
         sources,
         unit_list,
@@ -4320,6 +4379,7 @@ fn handoff_clock_selections(
 )]
 fn check_sources<T>(
     request: &wire::CompileRequest,
+    request_operand: Option<&str>,
     intake: &mut Intake<'_>,
     sources: &[FormalSource],
     unit_list: bool,
@@ -4404,12 +4464,18 @@ fn check_sources<T>(
                     .find(|candidate| candidate.reference() == region.source())
             })
             .unwrap_or(first_source);
-        RunCause::Spine(Box::new(SpineFailure {
+        let failure = Box::new(SpineFailure {
             source: located.identity().clone(),
             path: located.path().to_owned(),
             span: refusal.region().and_then(|region| located.render(region)),
             refusal,
-        }))
+        });
+        match request_operand
+            .and_then(|operand| extension_missing_member_locus(&failure.refusal, request, operand))
+        {
+            Some(locus) => RunCause::SpineInputLocus { failure, locus },
+            None => RunCause::Spine(failure),
+        }
     };
     let dependencies =
         fsl_replay::spine::DependencyInput::new(libraries.iter().map(|(library, read)| {
@@ -5423,7 +5489,7 @@ fn read_integer_division(
         })
 }
 
-#[implements("FR-960-AC-3")]
+#[implements("FR-960-AC-3", "FR-1052-AC-17")]
 fn prepare_complete_run(
     intake: &mut Intake<'_>,
     request: &wire::Request,
@@ -5620,7 +5686,9 @@ fn prepare_complete_run(
             call: spine_call,
             integer_division,
             requirements,
-            certification: analyze::read_certification(request.require_certified.clone())?,
+            certification_override: analyze::read_certification_override(
+                request.require_certified.clone(),
+            )?,
             item_limits: overrides::item_limits(overrides),
         }),
     }))
@@ -5860,7 +5928,10 @@ fn execute_prepared(prepared: PreparedRun, settle: &settle::Settle<'_>) -> Resul
                     &prepared.packages,
                     prepared.item_limits,
                     settle,
-                    prepared.certification,
+                    analyze::certification_for_profile(
+                        prepared.certification_override,
+                        checked.package().graph().assurance_profile_selected(),
+                    ),
                 )
             },
         )

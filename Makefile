@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans fuzz-deep-input test-deep-format test-deep-measurements ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std
+.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans fuzz-deep-input test-deep-format test-deep-measurements ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle
 
 # Fail when a tracked file is executable/binary content or exceeds
 # the size ceiling. See the script's own header for the detection method and
@@ -93,6 +93,8 @@ checked-input:
 	cargo run --package xtask -- checked-input
 
 # NFR-017: prove the documented build works without host Cargo caches or patches.
+# Run this and the release targets below with TMPDIR outside $HOME; the gate
+# refuses Cargo config inherited from any ancestor of its clean clone.
 clean-clone-check:
 	cargo run --locked --package xtask -- clean-clone-check
 
@@ -143,6 +145,12 @@ qualify:
 backend-agreement:
 	@test -n "$(CORPUS)" || { echo "usage: FSL=/absolute/path/fsl make backend-agreement CORPUS=<dir>" >&2; exit 2; }
 	cargo run --package xtask -- backend-agreement --corpus "$(CORPUS)"
+
+# FR-1051: explicit host-only cross-checks. This dedicated test target is
+# `test = false`, so workspace and all-feature test runs do not execute tools.
+external-oracle:
+	TCK_REACH="$(TCK_REACH)" STORM_DOCKER="$(STORM_DOCKER)" CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" ix-build run --owner "$(IX_BUILD_OWNER)" --ticket QSL-3502 --class block -- cargo test --locked --jobs 4 --package fsl-analyze --test external_oracle storm_agrees_with_each_exported_hand_value -- --test-threads=4
+	TCK_REACH="$(TCK_REACH)" STORM_DOCKER="$(STORM_DOCKER)" CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" ix-build run --owner "$(IX_BUILD_OWNER)" --ticket QSL-3502 --class block -- cargo test --locked --jobs 4 --package fsl-analyze --test external_oracle tck_reach_agrees_with_each_exported_hand_answer -- --test-threads=4
 
 # FR-080-AC-2: denies the inventory/linkme/ctor crates outright
 # (deny.toml), so a future contributor cannot repopulate the registry through

@@ -160,6 +160,7 @@ struct WireTarget<'a> {
     name: &'a str,
 }
 
+#[implements("FR-1051-AC-25")]
 pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), ProbabilityDocumentError> {
     if matches!(claim.form, ProbForm::MeanTime { .. }) {
         return if !claim.fairness.is_empty()
@@ -224,7 +225,7 @@ pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), Probability
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     if claim.fairness.is_empty()
         || !matches!(claim.scheduler, ProbScheduler::Every)
-        || !fsl_eval::automaton::QualifiedBoundedMonitor::supports(
+        || !super::super::bounded_monitor::BoundedMonitor::supports(
             &formula.formula().evaluator_view(),
             fsl_semantics::evaluator::temporal_profile(profile),
         )

@@ -1059,6 +1059,7 @@ pub struct ModelSystem<'a> {
     meter: ScalarLimits,
     probability_work: Option<filament_exact::WorkScope>,
     probability_cancel: Option<filament_exact::Cancel>,
+    diagnostic_budget: Option<DiagnosticAccounting>,
     probability_admission: std::sync::Mutex<Option<filament_exact::WorkScopeAdmission>>,
     shared_meter: std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>,
     shared_accounting: std::sync::atomic::AtomicBool,
@@ -1115,14 +1116,30 @@ pub struct ModelSystem<'a> {
 
 /// An expression meter, shared across a source-plan request when enabled.
 pub enum EvaluationMeter<'a> {
+    /// An explicit diagnostic owner; ordinary caller tokens cannot replace it.
+    Diagnostic(Box<fsl_foundation::budget::DiagnosticMeter>),
     /// The existing independent evaluation contract outside source planning.
     Local(Box<filament_exact::Meter>),
     /// The request's serialized accounting session.
     Shared(std::sync::MutexGuard<'a, filament_exact::Meter>),
 }
+
+/// A diagnostic evaluator's actual owner and first original charge denial.
+struct DiagnosticAccounting {
+    budget: fsl_foundation::budget::DiagnosticBudget,
+    stopped: DiagnosticStopSlot,
+}
+
+type DiagnosticStopSlot =
+    std::sync::Arc<std::sync::Mutex<Option<fsl_foundation::budget::DiagnosticStop>>>;
 impl EvaluationMeter<'_> {
     /// Preserve consumed counters while attaching the caller's cancellation.
+    #[implements("FR-226-AC-13")]
     pub fn with_cancel(mut self, cancel: filament_exact::Cancel) -> Self {
+        if let Self::Diagnostic(meter) = &self {
+            meter.observe_cancellation(&cancel);
+            return self;
+        }
         *std::ops::DerefMut::deref_mut(&mut self) =
             std::ops::Deref::deref(&self).clone().with_cancel(cancel);
         self
@@ -1130,22 +1147,95 @@ impl EvaluationMeter<'_> {
 }
 impl std::ops::Deref for EvaluationMeter<'_> {
     type Target = filament_exact::Meter;
+    #[implements("FR-226-AC-13")]
     fn deref(&self) -> &Self::Target {
         match self {
+            Self::Diagnostic(meter) => meter,
             Self::Local(meter) => meter,
             Self::Shared(meter) => meter,
         }
     }
 }
 impl std::ops::DerefMut for EvaluationMeter<'_> {
+    #[implements("FR-226-AC-13")]
     fn deref_mut(&mut self) -> &mut Self::Target {
         match self {
+            Self::Diagnostic(meter) => meter,
             Self::Local(meter) => meter,
             Self::Shared(meter) => meter,
         }
     }
 }
 impl ModelSystem<'_> {
+    /// Use this independently owned, already admitted system for diagnostics.
+    ///
+    /// Consumes the system; it cannot change a borrowed verdict evaluator.
+    /// The caller supplies both the request-wide diagnostic grant and the
+    /// per-expansion candidate bound. This neither admits a model nor explores
+    /// states; initial-model admission and retained model storage remain the
+    /// caller's responsibility.
+    #[must_use]
+    #[implements("FR-226-AC-13")]
+    pub fn for_diagnostics(
+        mut self,
+        budget: &fsl_foundation::budget::DiagnosticBudget,
+        expansion: ExpansionLimits,
+    ) -> Self {
+        let meter = filament_exact::Meter::clone(&budget.meter());
+        self.meter = *meter.limits();
+        self.limits = expansion;
+        self.shared_meter = std::sync::Arc::new(std::sync::Mutex::new(meter));
+        self.shared_limits = std::sync::Mutex::new(self.meter);
+        self.shared_accounting = std::sync::atomic::AtomicBool::new(true);
+        self.request_cancel = std::sync::Mutex::new(Some(budget.cancellation_token()));
+        self.probability_work = None;
+        self.probability_cancel = None;
+        self.probability_admission = std::sync::Mutex::new(None);
+        // Optional key storage and its local meter belong to the old phase.
+        // Diagnostic key users recompute instead of inheriting that allowance.
+        self.transition_keys = std::sync::Mutex::new(TransitionKeys::default());
+        self.diagnostic_budget = Some(DiagnosticAccounting {
+            budget: budget.clone(),
+            stopped: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        });
+        self
+    }
+
+    /// Move the first original charge stop out after terminating a diagnostic
+    /// invocation. No denied amount is reconstructed and no cause is cloned.
+    /// Ordinary verdict evaluators and completed diagnostic calls have none.
+    ///
+    /// # Panics
+    /// A poisoned diagnostic-stop lock indicates an evaluator invariant failure.
+    #[implements("FR-226-AC-13")]
+    pub fn take_diagnostic_stop(&self) -> Option<fsl_foundation::budget::DiagnosticStop> {
+        self.diagnostic_budget.as_ref().and_then(|accounting| {
+            accounting
+                .stopped
+                .lock()
+                .expect("diagnostic stop lock")
+                .take()
+        })
+    }
+
+    /// Diagnostic work keeps its grant's token even when an ordinary native
+    /// caller supplies another signal. Reading that signal never trips it.
+    #[implements("FR-226-AC-13")]
+    fn evaluation_cancel(
+        &self,
+        signal: Option<&filament_exact::Cancel>,
+    ) -> Option<filament_exact::Cancel> {
+        match &self.diagnostic_budget {
+            Some(accounting) => {
+                if let Some(signal) = signal {
+                    accounting.budget.observe_cancellation(signal);
+                }
+                Some(accounting.budget.cancellation_token())
+            }
+            None => signal.cloned(),
+        }
+    }
+
     /// Native receiver identity text and its type-owned canonical reference.
     ///
     /// # Errors
@@ -1189,8 +1279,14 @@ impl ModelSystem<'_> {
     }
 
     /// Start the source adapter's single request evaluation session.
+    /// A diagnostic system retains its explicit grant and shared work prefix.
+    #[implements("FR-226-AC-13")]
     pub fn share_evaluation_meter(&self, limits: ScalarLimits) {
-        let meter = filament_exact::Meter::new(limits);
+        let meter = match &self.diagnostic_budget {
+            Some(accounting) => filament_exact::Meter::clone(&accounting.budget.meter()),
+            None => filament_exact::Meter::new(limits),
+        };
+        let limits = *meter.limits();
         let meter = match self
             .request_cancel
             .lock()
@@ -1207,7 +1303,13 @@ impl ModelSystem<'_> {
     }
     /// Native replay has its own evaluation allowance even after the search
     /// was cancelled. Its engine still enforces the independent replay bound.
+    /// Diagnostic systems instead retain their diagnostic grant and token.
+    #[implements("FR-226-AC-13")]
     pub fn begin_plan_replay(&self, limits: ScalarLimits) {
+        if self.diagnostic_budget.is_some() {
+            self.share_evaluation_meter(limits);
+            return;
+        }
         *self
             .request_cancel
             .lock()
@@ -1229,7 +1331,12 @@ impl ModelSystem<'_> {
     }
 
     /// Share cancellation with expansion and every evaluation charge.
+    /// Diagnostic systems observe the signal without adopting its token.
+    #[implements("FR-226-AC-13")]
     pub fn cancel_plan_with(&self, cancel: &filament_exact::Cancel) {
+        let cancel = self
+            .evaluation_cancel(Some(cancel))
+            .expect("an explicit native cancellation signal supplies a token");
         *self
             .request_cancel
             .lock()
@@ -1237,11 +1344,14 @@ impl ModelSystem<'_> {
         let mut meter = self.shared_meter.lock().expect("evaluation meter lock");
         let limits = *meter.limits();
         let owned = std::mem::replace(&mut *meter, filament_exact::Meter::new(limits));
-        *meter = owned.with_cancel(cancel.clone());
+        *meter = owned.with_cancel(cancel);
     }
     /// Acquire the evaluation meter for one non-nested expression evaluation.
+    #[implements("FR-226-AC-13")]
     pub fn evaluation_meter(&self) -> EvaluationMeter<'_> {
-        if self.shares_evaluation_meter() {
+        if let Some(accounting) = &self.diagnostic_budget {
+            EvaluationMeter::Diagnostic(Box::new(accounting.budget.meter()))
+        } else if self.shares_evaluation_meter() {
             EvaluationMeter::Shared(self.shared_meter.lock().expect("evaluation meter lock"))
         } else {
             EvaluationMeter::Local(Box::new(self.fresh_meter()))
@@ -1265,9 +1375,13 @@ impl ModelSystem<'_> {
             })
     }
 
-    /// A fresh evaluation meter, sharing only the probability item's work
-    /// allowance when this system belongs to such an item.
+    /// A fresh evaluation meter, sharing the diagnostic owner's work when
+    /// installed, otherwise the probability item's work when applicable.
+    #[implements("FR-226-AC-13")]
     pub fn fresh_meter(&self) -> filament_exact::Meter {
+        if let Some(budget) = &self.diagnostic_budget {
+            return filament_exact::Meter::clone(&budget.budget.meter());
+        }
         let meter = match &self.probability_work {
             Some(scope) => scope.meter(),
             None => filament_exact::Meter::new(self.meter),
@@ -2427,6 +2541,7 @@ impl<'a> ModelSystem<'a> {
             limits: request.expansion,
             meter: request.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
+            diagnostic_budget: None,
             probability_work,
             probability_admission: std::sync::Mutex::new(None),
             shared_meter: std::sync::Arc::new(std::sync::Mutex::new(filament_exact::Meter::new(
@@ -2739,8 +2854,12 @@ impl<'a> ModelSystem<'a> {
     }
 
     #[implements("FR-277-AC-1")]
+    #[implements("FR-226-AC-13")]
     fn retain_model_result(&self, keys: &mut TransitionKeys, units: u64) -> bool {
         use filament_exact::{Charge, ChargePoint, Meter};
+        if self.diagnostic_budget.is_some() {
+            return false;
+        }
         let retained = keys.retained.get_or_insert_with(|| {
             let mut limits = self.meter;
             limits.result_units = limits.result_units.min(identity_limits().input_bytes);
@@ -2775,10 +2894,14 @@ impl<'a> ModelSystem<'a> {
     /// Publish an optional source key only after the owning retention ledger
     /// admits its new shared storage. Encoding/refusal never escapes the memo.
     #[implements("FR-277-AC-1")]
+    #[implements("FR-226-AC-13")]
     fn optional_source_key<'s>(
         &self,
         state: &'s ModelSimState,
     ) -> Option<(&'s crate::simulation::StateKey, u64)> {
+        if self.diagnostic_budget.is_some() {
+            return None;
+        }
         let admitted = std::cell::Cell::new(0_u64);
         let key = state
             .memoized_key(|state| {
