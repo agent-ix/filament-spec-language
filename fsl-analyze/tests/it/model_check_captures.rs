@@ -599,6 +599,8 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let instance = ModelInstance { population: world.domain.key(world.domain.population),
             key: "c".to_owned() };
         let before_capture = native_budget.lock().expect("native budget").consumed();
+        for key in ["c", "absent"] {
+        let instance = ModelInstance { key: key.to_owned(), ..instance.clone() };
         for limits in [UNLIMITED, filament_exact::ScalarLimits { work_units: 0, ..UNLIMITED }] {
             let mut source_meter = Meter::new(limits);
             let mut bytes_meter = Meter::new(limits);
@@ -610,6 +612,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             assert_eq!(bytes_meter.admitted_charges(), source_meter.admitted_charges());
             assert_eq!(filament_exact::LimitKind::ALL.map(|kind| bytes_meter.consumed(kind)),
                 filament_exact::LimitKind::ALL.map(|kind| source_meter.consumed(kind)));
+        }
         }
         let after_capture = native_budget.lock().expect("native budget").consumed();
         assert!(after_capture.work > before_capture.work,
@@ -636,5 +639,22 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                     ModelCheckOutcome::HoldsReduced { .. })));
             }
         }
+        {
+            let mut budget = native_budget.lock().expect("native budget");
+            let remaining = budget.work_limit() - budget.consumed().work;
+            budget.accounted_charge(fsl_package::NativeJoinChargeKind::Work,
+                u128::from(remaining), fsl_package::NativeJoinLocus {
+                    source: fsl_package::NativeJoinLocusSource::Package,
+                    form: "capture-budget-control",
+                }).expect("consume the remaining invocation work");
+        }
+        let denied = bytes_letters.captures(&instance, &bytes_system.initial_states()[0],
+            &mut Meter::new(UNLIMITED));
+        assert!(denied.is_err(), "capture selection must stop at the native work ceiling");
+        assert!(bytes_letters.take_use_failure().is_some(),
+            "the native consuming-use refusal survives the letter boundary");
+        let budget = native_budget.lock().expect("native budget");
+        assert!(budget.first_unpaid().is_some());
+        assert!(budget.first_unpaid_locus().is_some());
     }
 }
