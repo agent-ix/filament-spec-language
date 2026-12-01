@@ -532,7 +532,7 @@ fn d19_maximum_scale_boundary_has_no_source_or_call_form() {
     );
 
     let package = compile(&format!(
-        "function f using v(value: {ty}): {ty} pure {{ value }}\n"
+        "function f using v(candidate: {ty}): {ty} pure {{ candidate }}\n"
     ))
     .expect("the parameter type itself is admitted");
     assert!(matches!(
