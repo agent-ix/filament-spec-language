@@ -185,6 +185,16 @@ from `0 < x < y < 1`, a corner `(1,1)` does not permit an operation requiring
 checker SHALL derive these primitive relations independently with their
 existing region owners, without a second clock kernel or endpoint clamping.
 
+A discrete post SHALL map the actual region and its corner on the newly live
+coordinate family. Every carry reads the old coordinate family simultaneously;
+the qualified reset constants then override their destinations. Removing or
+duplicating coordinates SHALL densely renumber the surviving fractional
+classes while preserving their order and ties. A saturated copied coordinate
+remains saturated only where the destination cap is no greater than its source
+cap, and its corner uses the destination's own `cap-1`. A larger destination cap
+cannot recover an age discarded by saturation. A newly live coordinate without
+a qualified old-coordinate source or reset cannot be invented as zero.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -202,6 +212,7 @@ existing region owners, without a second clock kernel or endpoint clamping.
 | FR-922-AC-11 | A singleton endpoint with a different post/draw law is not substituted for an interval's one-sided closure action. A fixed witness outside a strict guard is rejected; an honest rational interior policy whose recomputed ratio crosses the threshold is accepted. | Test |
 | FR-922-AC-12 | In FR-204-AC-41, A delays tending to 1 from above and B=1 realize the long-run lower value 1/2 under the reset-epsilon recipe; A=3,B=1 realize maximum 3/4 under fixed/v1. The accepted bound is not classified unattained solely because a stationary A=1 is excluded. | Test |
 | FR-922-AC-13 | In the region 0<x<y<1, the unit primitive maps corner (0,0) to (1,1), rejects (0,1) as a unit source, and preserves the actual region label. The zero primitive from (1,1) reaches only 0<x<1,y=1, never x=y=1. For a mixed saturated/open region only the open coordinate advances; saturated-only and empty-live regions retain unit self-loops. Invalid corners, mismatched dimensions and arithmetic overflow cannot create a primitive. Producer and independent checker satisfy the hand-computed cases. | Test |
+| FR-922-AC-14 | A simultaneous swap of two open coordinates preserves their opposite order and swaps their corner coordinates; deleting a fraction class renumbers the survivor to class1. A reset overrides a carry and a freshly live reset coordinate has fraction0. Copying a saturated source to a smaller-cap destination uses that destination's cap-1 corner; copying it to a larger-cap destination, an uninitialized live coordinate, an invalid source corner or a mismatched map refuses. Producer and independent checker derive these post images separately. | Test |
 
 ## Dependencies
 
