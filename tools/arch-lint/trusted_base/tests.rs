@@ -1290,6 +1290,7 @@ const REQUIREMENT: &str =
     "spec/functional/FR-1051-keep-each-certificate-checker-on-a-declared-trusted-base.md";
 
 #[trace("FR-1051-AC-7", "FR-1051-AC-8", "FR-1051-AC-10")]
+#[trace("FR-1051-AC-20", "FR-1051-AC-22")]
 #[test]
 fn the_repository_passes_with_its_recorded_sharings() {
     let outcome = check(repository(), &data::FSL).unwrap();
@@ -1297,6 +1298,7 @@ fn the_repository_passes_with_its_recorded_sharings() {
 }
 
 #[trace("FR-1051-AC-9")]
+#[trace("FR-1051-AC-20", "FR-1051-AC-22")]
 #[test]
 fn the_requirement_and_the_data_agree() {
     assert_eq!(

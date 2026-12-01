@@ -80,6 +80,7 @@ impl Scanner<'_> {
 
     /// Record what the path `segments` names, and every type it passes
     /// through (`T::f` names both `T` and `f`).
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn path(&mut self, leading_colon: bool, segments: &[String], line: usize) {
         let Some((head, rest)) = segments.split_first() else {
             return;
@@ -362,6 +363,7 @@ macro_rules! unless_test_only {
 }
 
 impl<'ast> Visit<'ast> for Scanner<'_> {
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_local(&mut self, node: &'ast syn::Local) {
         if is_test_only(&node.attrs) {
             return;
@@ -380,6 +382,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         self.visit_pat(&node.pat);
     }
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_arm(&mut self, node: &'ast syn::Arm) {
         if is_test_only(&node.attrs) {
             return;
@@ -393,6 +396,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
     }
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
         if self.collect_calls {
             self.blocks.push(BlockScope::default());
@@ -403,6 +407,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
     }
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_expr_let(&mut self, node: &'ast syn::ExprLet) {
         if !self.collect_calls {
             syn::visit::visit_expr_let(self, node);
@@ -412,6 +417,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         self.visit_pat(&node.pat);
     }
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_expr_if(&mut self, node: &'ast syn::ExprIf) {
         if !self.collect_calls {
             syn::visit::visit_expr_if(self, node);
@@ -426,6 +432,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
     }
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_expr_while(&mut self, node: &'ast syn::ExprWhile) {
         if !self.collect_calls {
             syn::visit::visit_expr_while(self, node);
@@ -437,6 +444,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         self.blocks.pop();
     }
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
         if !self.collect_calls {
             syn::visit::visit_expr_for_loop(self, node);
@@ -449,6 +457,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         self.blocks.pop();
     }
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
         if self.collect_calls {
             self.blocks.push(BlockScope::default());
@@ -459,6 +468,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
     }
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
         if self.collect_calls {
             self.blocks.push(BlockScope::default());
@@ -469,6 +479,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
     }
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
         if self.collect_calls {
             if let syn::Expr::Path(path) = node.func.as_ref() {
@@ -507,6 +518,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
     fn visit_visibility(&mut self, _: &'ast syn::Visibility) {}
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_item(&mut self, item: &'ast syn::Item) {
         if is_test_only(item_attributes(item)) {
             return;
@@ -617,6 +629,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
     }
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_block(&mut self, node: &'ast syn::Block) {
         let mut scope = BlockScope::default();
         for statement in &node.stmts {
@@ -736,6 +749,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     // A bare constant or unit variant in a pattern parses as a binding.
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
         if self.collect_calls {
             if let Some(scope) = self.blocks.last_mut() {

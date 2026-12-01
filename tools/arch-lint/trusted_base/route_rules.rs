@@ -8,6 +8,7 @@ use ix_trace_rs::implements;
 use super::index::{line_of, Kind, Resolved};
 use super::{scan, Check, Class};
 
+#[implements("FR-1051-AC-20", "FR-1051-AC-22")]
 fn reaches(graph: &BTreeMap<String, BTreeSet<String>>, from: &str, owner: &str) -> bool {
     let mut seen = BTreeSet::new();
     let mut pending = vec![from];
@@ -25,6 +26,7 @@ fn reaches(graph: &BTreeMap<String, BTreeSet<String>>, from: &str, owner: &str) 
 }
 
 impl Check<'_> {
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn rule_site(&self, path: &str) -> String {
         self.index
             .values
