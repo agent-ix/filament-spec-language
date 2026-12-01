@@ -1131,7 +1131,7 @@ struct DiagnosticAccounting {
 }
 
 type DiagnosticStopSlot =
-    std::sync::Arc<std::sync::Mutex<Option<fsl_foundation::budget::BudgetStop>>>;
+    std::sync::Arc<std::sync::Mutex<Option<fsl_foundation::budget::DiagnosticStop>>>;
 impl EvaluationMeter<'_> {
     /// Preserve consumed counters while attaching the caller's cancellation.
     #[implements("FR-226-AC-13")]
@@ -1208,7 +1208,7 @@ impl ModelSystem<'_> {
     /// # Panics
     /// A poisoned diagnostic-stop lock indicates an evaluator invariant failure.
     #[implements("FR-226-AC-13")]
-    pub fn take_diagnostic_stop(&self) -> Option<fsl_foundation::budget::BudgetStop> {
+    pub fn take_diagnostic_stop(&self) -> Option<fsl_foundation::budget::DiagnosticStop> {
         self.diagnostic_budget.as_ref().and_then(|accounting| {
             accounting
                 .stopped

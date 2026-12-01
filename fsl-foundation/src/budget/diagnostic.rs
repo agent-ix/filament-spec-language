@@ -13,7 +13,9 @@ use filament_exact::{Cancel, CancelCause, Charge, Meter, ScalarLimits};
 use ix_trace_rs::implements;
 
 mod grant;
+mod stop;
 pub use grant::{DiagnosticGrant, RequestDiagnostics};
+pub use stop::{DiagnosticContextUnavailable, DiagnosticStop};
 
 /// The admitted usage of one diagnostic owner, separate from verdict usage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

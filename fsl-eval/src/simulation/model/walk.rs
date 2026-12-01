@@ -116,7 +116,7 @@ impl CandidateCount {
         if let Some(stopped) = &self.diagnostic_stop {
             let mut first = stopped.lock().expect("diagnostic stop lock");
             if first.is_none() {
-                *first = Some(cause);
+                *first = Some(cause.into());
             }
         }
     }

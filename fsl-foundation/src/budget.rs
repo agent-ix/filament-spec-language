@@ -19,8 +19,9 @@ use ix_trace_rs::implements;
 
 mod diagnostic;
 pub use diagnostic::{
-    DiagnosticBudget, DiagnosticGrant, DiagnosticMeter, DiagnosticUsage, DiagnosticWarningStream,
-    RequestDiagnostics, VerdictCancellation,
+    DiagnosticBudget, DiagnosticContextUnavailable, DiagnosticGrant, DiagnosticMeter,
+    DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream, RequestDiagnostics,
+    VerdictCancellation,
 };
 
 /// Why a [`Budget`] refused a charge.

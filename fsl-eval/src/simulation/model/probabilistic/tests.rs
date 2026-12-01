@@ -121,7 +121,7 @@ fn diagnostic_grants_own_real_native_evaluation_on_both_routes() {
     use crate::simulation::model::ExpansionLimits;
     use crate::simulation::ExpansionLimit;
     use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, LimitKind};
-    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
+    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop};
 
     let world = World::new(&probability_link_fixture());
     let exercise = |route: &str, system: super::ModelSystem<'_>| {
@@ -156,7 +156,9 @@ fn diagnostic_grants_own_real_native_evaluation_on_both_routes() {
             Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
         );
         assert_eq!(denied.usage().work_units, 0);
-        let Some(BudgetStop::Accounting(native)) = system.take_diagnostic_stop() else {
+        let Some(DiagnosticStop::Budget(BudgetStop::Accounting(native))) =
+            system.take_diagnostic_stop()
+        else {
             panic!("the diagnostic preserves the original native work denial");
         };
         assert_eq!(native.limit_kind, LimitKind::WorkUnits);
@@ -212,7 +214,7 @@ fn diagnostic_grants_own_real_native_evaluation_on_both_routes() {
         assert_eq!(granted.cancellation_cause(), Some(CancelCause::Deadline));
         assert_eq!(
             system.take_diagnostic_stop(),
-            Some(BudgetStop::Cancelled(CancelCause::Deadline))
+            Some(BudgetStop::Cancelled(CancelCause::Deadline).into())
         );
         assert_eq!(request.cause(), None);
         assert_eq!(request.tripped(), None);
@@ -233,7 +235,7 @@ fn diagnostic_grants_own_real_native_evaluation_on_both_routes() {
             .expect_err("a native visitor uses diagnostic cancellation authority");
         assert_eq!(
             system.take_diagnostic_stop(),
-            Some(BudgetStop::Cancelled(CancelCause::Deadline)),
+            Some(BudgetStop::Cancelled(CancelCause::Deadline).into()),
             "the diagnostic owner's first cancellation remains authoritative"
         );
         assert_eq!(
@@ -355,11 +357,14 @@ fn diagnostic_candidate_boundary_counts_actual_native_values_without_resetting_s
             );
             assert_eq!(
                 system.take_diagnostic_stop(),
-                Some(BudgetStop::Limit(LimitExceeded::new(
-                    Setting::ExpansionMaxCandidates,
-                    candidates,
-                    u128::from(candidates) + 1,
-                )))
+                Some(
+                    BudgetStop::Limit(LimitExceeded::new(
+                        Setting::ExpansionMaxCandidates,
+                        candidates,
+                        u128::from(candidates) + 1,
+                    ))
+                    .into()
+                )
             );
         } else {
             assert!(super::same_values(
@@ -379,11 +384,14 @@ fn diagnostic_candidate_boundary_counts_actual_native_values_without_resetting_s
             );
             assert_eq!(
                 system.take_diagnostic_stop(),
-                Some(BudgetStop::Limit(LimitExceeded::new(
-                    Setting::ExpansionMaxCandidates,
-                    candidates,
-                    u128::from(candidates) + 1,
-                )))
+                Some(
+                    BudgetStop::Limit(LimitExceeded::new(
+                        Setting::ExpansionMaxCandidates,
+                        candidates,
+                        u128::from(candidates) + 1,
+                    ))
+                    .into()
+                )
             );
             let admitted_before = grant.usage().work_units;
             let mut next_expansion = system.budget();
@@ -408,11 +416,14 @@ fn diagnostic_candidate_boundary_counts_actual_native_values_without_resetting_s
             );
             assert_eq!(
                 system.take_diagnostic_stop(),
-                Some(BudgetStop::Limit(LimitExceeded::new(
-                    Setting::ExpansionMaxCandidates,
-                    candidates,
-                    6,
-                ))),
+                Some(
+                    BudgetStop::Limit(LimitExceeded::new(
+                        Setting::ExpansionMaxCandidates,
+                        candidates,
+                        6,
+                    ))
+                    .into()
+                ),
                 "{route}: the native bulk charge is not guessed as bound plus one"
             );
         }
