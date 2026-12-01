@@ -2,6 +2,7 @@
 //! Original-source General envelopes, separate from reset reductions.
 
 use super::*;
+use filament_semantic_value::fairness::FairnessKind;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSystem, TimedState, TimedSystem};
 
@@ -22,8 +23,8 @@ fn persistent_offset() -> World {
             ("up", &["phase", "x"]),
         ],
     );
-    let claims = every_claim("Lower", "c.phase = 1", "", ">= 0")
-        + &every_claim("Upper", "c.phase = 1", "", "<= 1");
+    let claims = every_claim("Lower", "c.phase = 1", "", ">= rational(1, 2)")
+        + &every_claim("Upper", "c.phase = 1", "", "<= rational(1, 2)");
     let body = format!(
         "{}\
          pre Setup using v on M::Call::setup {{ self.phase = 0 and self.x > 0 ms and self.x < 1 ms }}\n\
@@ -62,10 +63,13 @@ fn fresh_grid(fresh: &str) -> World {
          pre Grow using v on M::Call::grow {{ self.phase = 0 and self.x = 1 ms }}\n\
          post Grown using v on M::Call::grow {{ self.phase = 1 and \
          self.ts = sequence[M::Timer {{ x: {fresh}, n: 0 }}] }}\n\
+         post GrownData using v on M::Call::grow {{ self.phase = 1 and \
+         size(self.ts) = 1 and forall(e in self.ts: e.n = 0) }}\n\
          pre Finish using v on M::Call::finish {{ self.phase = 1 and \
          exists(e in self.ts: e.x = 5 ms) }}\n\
          post Finished using v on M::Call::finish {{ self.phase = 0 and self.x = 0 ms and \
          self.ts = sequence[] }}\n\
+         post FinishedData using v on M::Call::finish {{ self.phase = 0 and size(self.ts) = 0 }}\n\
          time invariant TrueTime when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
          time invariant FalseTime when {{ self.phase = 1 }} {{ forall(e in self.ts: e.x <= 5 ms) }}\n\
          {claims}",
@@ -88,7 +92,12 @@ fn fair_limit() -> World {
             ("c", &["phase", "x"]),
         ],
     );
-    let claim = every_claim("Upper", "c.phase = 0", "fair strong Call::b", "<= 1");
+    let claim = every_claim(
+        "Upper",
+        "c.phase = 0",
+        "fair strong Call::b",
+        "<= rational(1, 2)",
+    );
     let body = format!(
         "{}\
          pre A using v on M::Call::a {{ self.phase = 0 and self.x = 1 ms }}\n\
@@ -120,17 +129,22 @@ fn wait(timed: &TimedSystem<'_, '_>, state: &TimedState, duration: &Rational) ->
 }
 
 fn take(timed: &TimedSystem<'_, '_>, state: &TimedState, operation: &str) -> TimedState {
-    let mut posts = timed
+    let posts: Vec<_> = timed
         .steps(state)
         .expect("the source operations are decided")
         .into_iter()
         .filter(|(step, _)| step.operation().contains(&format!("Call/{operation}\"")))
-        .map(|(_, post)| post);
-    let post = posts
+        .map(|(_, post)| post)
+        .collect();
+    assert_eq!(
+        posts.len(),
+        1,
+        "one deterministic {operation} post: {posts:#?}"
+    );
+    posts
+        .into_iter()
         .next()
-        .expect("the named original operation is enabled");
-    assert!(posts.next().is_none(), "a deterministic source post");
-    post
+        .expect("the named original operation is enabled")
 }
 
 fn live_clocks(
@@ -177,17 +191,89 @@ fn general_proof(world: &World, name: &str, expected: &Rational) -> Value {
     let record = settle(world, name);
     assert_eq!(proved_value(&record), *expected);
     let proof = document(&record);
+    assert_general_metadata(&proof);
+    assert!(
+        accepted(world, name, &proof),
+        "independent original-source replay"
+    );
+    proof
+}
+
+fn assert_general_metadata(proof: &Value) {
     assert_eq!(proof["objective"]["timed"]["route"], "region");
     assert_eq!(
         proof["objective"]["timed"]["projection"],
         "region-corner-envelope/v1"
     );
     assert_eq!(proof["realization"], json!({"kind":"corner-limit/v1"}));
+}
+
+fn general_refutation(world: &World, name: &str) -> Value {
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("the original timed source admits");
+    initial(&timed);
+    world.checker();
+    let record = settle(world, name);
     assert!(
-        accepted(world, name, &proof),
-        "independent original-source replay"
+        is_refuted(&record),
+        "the interior bound is refuted: {record:#?}"
+    );
+    let replayed = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("independently replayed original-source refutation");
+    assert_eq!(replayed.mass(), Some(&ratio(1, 1)));
+    let evidence = replayed.found.evidence();
+    let independently_replayed = world.checker().replay_witness(
+        &evidence.item,
+        evidence,
+        &ExactProbLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(
+            independently_replayed,
+            Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+        ),
+        "a concrete witness crosses the original interior bound: {independently_replayed:?}"
+    );
+    let proof: Value = serde_json::from_slice(
+        evidence
+            .subsystem
+            .as_ref()
+            .expect("replayed subsystem")
+            .as_bytes(),
+    )
+    .expect("the retained subsystem document");
+    assert_general_metadata(&proof);
+    // A numerically valid envelope refutes the original interior threshold.
+    // ThresholdMissed is distinct from an Accepted proof of that false claim.
+    assert!(
+        matches!(
+            check(world, name, &proof),
+            Ok(ExactProbabilityCertificateCheck::Rejected(
+                fsl_replay::ProbabilityCertificateRejection {
+                    rule: ProbabilityCertificateRule::ThresholdMissed,
+                    ..
+                }
+            ))
+        ),
+        "the honest envelope must pass independent reconstruction and numerical checks"
     );
     proof
+}
+
+fn numerically_checked(world: &World, name: &str, proof: &Value) -> bool {
+    matches!(
+        check(world, name, proof),
+        Ok(ExactProbabilityCertificateCheck::Accepted(_))
+            | Ok(ExactProbabilityCertificateCheck::Rejected(
+                fsl_replay::ProbabilityCertificateRejection {
+                    rule: ProbabilityCertificateRule::ThresholdMissed,
+                    ..
+                }
+            ))
+    )
 }
 
 fn rejects_changed_bound(world: &World, name: &str, proof: &Value) {
@@ -199,14 +285,14 @@ fn rejects_changed_bound(world: &World, name: &str, proof: &Value) {
         json!({"numerator":"0","denominator":"1"})
     };
     assert!(
-        !accepted(world, name, &altered),
+        !numerically_checked(world, name, &altered),
         "an altered abstract bound must fail replay"
     );
 }
 
 /// Setup leaves x=0,y=delta. Each later cycle spends 1-delta true and
 /// delta false; its actual clock vector returns exactly, preserving delta.
-#[trace("FSpec-FR-725-AC-17")]
+#[trace("FSpec-FR-725-AC-17", "FR-204-AC-49")]
 #[test]
 fn persistent_offset_source_keeps_distinct_concrete_continuation_gains() {
     let world = persistent_offset();
@@ -250,12 +336,14 @@ fn persistent_offset_source_keeps_distinct_concrete_continuation_gains() {
 
 /// The setup prefix is finite. Taking delta arbitrarily near either open
 /// endpoint gives original initial infimum 0/supremum 1, without choosing it.
-#[trace("FSpec-FR-725-AC-17")]
+/// The native claim has a legal interior bound; replay proves a crossing
+/// witness, not finite attainment or universal acceptance of either endpoint.
+#[trace("FSpec-FR-725-AC-17", "FR-204-AC-49")]
 #[test]
-fn persistent_offset_general_certifies_original_initial_zero_one_envelopes() {
+fn persistent_offset_general_refutes_both_interior_half_bounds() {
     let world = persistent_offset();
-    for (name, expected) in [("Lower", ratio(0, 1)), ("Upper", ratio(1, 1))] {
-        let proof = general_proof(&world, name, &expected);
+    for name in ["Lower", "Upper"] {
+        let proof = general_refutation(&world, name);
         rejects_changed_bound(&world, name, &proof);
         let mut omitted = proof.clone();
         omitted["values"]
@@ -263,7 +351,7 @@ fn persistent_offset_general_certifies_original_initial_zero_one_envelopes() {
             .expect("complete bound rows")
             .remove(0);
         assert!(
-            !accepted(&world, name, &omitted),
+            !numerically_checked(&world, name, &omitted),
             "the original setup row remains covered"
         );
     }
@@ -271,7 +359,7 @@ fn persistent_offset_general_certifies_original_initial_zero_one_envelopes() {
 
 /// This executes the constructor; its 9/2 ms age is live for the false
 /// half millisecond, while the observed phase clock survives Grow at 1 ms.
-#[trace("FSpec-FR-725-AC-19")]
+#[trace("FSpec-FR-725-AC-19", "FR-204-AC-50")]
 #[test]
 fn fresh_grid_source_executes_one_then_half_millisecond_cycle() {
     let world = fresh_grid("4500 us");
@@ -311,7 +399,7 @@ fn fresh_grid_source_executes_one_then_half_millisecond_cycle() {
 
 /// The repeating cycle has true duration 1 and total duration 3/2 ms,
 /// hence ratio 2/3. The executed Fresh age contributes denominator 2.
-#[trace("FSpec-FR-725-AC-19")]
+#[trace("FSpec-FR-725-AC-19", "FR-204-AC-50")]
 #[test]
 fn fresh_grid_general_certifies_two_thirds_on_full_lcd_two() {
     let world = fresh_grid("4500 us");
@@ -329,7 +417,7 @@ fn fresh_grid_general_certifies_two_thirds_on_full_lcd_two() {
     }
 }
 
-#[trace("FSpec-FR-725-AC-21")]
+#[trace("FSpec-FR-725-AC-21", "FR-204-AC-51")]
 #[test]
 fn fair_limit_source_keeps_b_c_excursions_and_the_strong_b_obligation() {
     let world = fair_limit();
@@ -340,6 +428,7 @@ fn fair_limit_source_keeps_b_c_excursions_and_the_strong_b_obligation() {
         .claim("Upper")
         .expect("checked claim");
     assert_eq!(claim.fairness.len(), 1);
+    assert_eq!(claim.fairness[0].kind(), FairnessKind::Strong);
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("the fair timed source admits");
     let origin = initial(&timed);
@@ -369,16 +458,18 @@ fn fair_limit_source_keeps_b_c_excursions_and_the_strong_b_obligation() {
 /// A fixed B probability delta has one unit of true residence per visit
 /// to s and delta units false, so 1/(1+delta)<1. Sparse B/C excursions
 /// approach 1 while visiting B infinitely often; A alone is an unfair core.
-#[trace("FSpec-FR-725-AC-21")]
+/// Replay checks a finite fair crossing of 1/2; it cannot establish exact
+/// universal endpoint acceptance through the proof-only engine value field.
+#[trace("FSpec-FR-725-AC-21", "FR-204-AC-51")]
 #[test]
-fn fair_limit_general_certifies_one_as_a_fair_initial_envelope() {
+fn fair_limit_general_refutes_the_interior_half_bound_with_fair_replay() {
     let world = fair_limit();
-    let proof = general_proof(&world, "Upper", &ratio(1, 1));
+    let proof = general_refutation(&world, "Upper");
     rejects_changed_bound(&world, "Upper", &proof);
     let mut altered = proof.clone();
     altered["objective"]["fairness"] = json!([]);
     assert!(
-        !accepted(&world, "Upper", &altered),
+        !numerically_checked(&world, "Upper", &altered),
         "the fair claim cannot use an unfair objective"
     );
 }
