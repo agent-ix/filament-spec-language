@@ -3618,7 +3618,7 @@ mod deep_dependency_tests {
                 for _ in 0..100_000 {
                     refusal = CompileRefusal::Dependency {
                         path: Vec::new(),
-                        refusal: Box::new(refusal),
+                        refusal: crate::spine::NestedRefusal::new(refusal),
                     };
                 }
                 assert!(replay_input_limit(&refusal).is_some());

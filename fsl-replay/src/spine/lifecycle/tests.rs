@@ -3590,8 +3590,8 @@ fn an_unimported_library_internal_list_defect_refuses_the_compile_at_its_owner()
         panic!("the refusal names its supplied library owner: {refusal:?}");
     };
     assert_eq!(path[0].as_str(), "test/geometry");
-    let CompileRefusal::Check { region, refusals } = *refusal else {
-        panic!("the library's S3 list defect is located: {refusal:?}");
+    let CompileRefusal::Check { region, refusals } = *refusal.into_boxed() else {
+        panic!("the library's S3 list defect is located");
     };
     assert!(region.is_none(), "a value pointer is not a source span");
     let [refusal] = refusals.as_slice() else {

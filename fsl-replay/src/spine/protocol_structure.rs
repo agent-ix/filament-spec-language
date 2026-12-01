@@ -709,12 +709,11 @@ mod deep_tests {
                 let mut term = CheckedTerm::Literal {
                     type_id: node(0),
                     value_kind: LiteralKind::Integer,
-                    value: serde_json::Value::String("7".to_owned()),
+                    value: filament_contract_model::CheckedJson::from_serializable(&"7")
+                        .expect("a checked json"),
                 };
                 for _ in 0..100_000 {
-                    term = CheckedTerm::Aggregate {
-                        members: vec![term],
-                    };
+                    term = CheckedTerm::aggregate(vec![term]);
                 }
                 assert_eq!(Reader::integer(&term), Some(7));
                 std::mem::forget(term);

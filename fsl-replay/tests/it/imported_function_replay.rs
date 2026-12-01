@@ -575,7 +575,7 @@ fn supplied_dependency_internal_lists_reach_the_library_semantic_owner() {
     };
     assert_eq!(path[0].as_str(), "test/units");
     let fsl_replay::CompileRefusal::Check { refusals, .. } = *refusal.into_boxed() else {
-        panic!("the library semantic checker refuses: {refusal:?}")
+        panic!("the library semantic checker refuses")
     };
     let fsl_semantics::check::CheckCause::Refinement(refusal) = &*refusals[0].cause else {
         panic!("typed refinement list refusal: {refusals:?}")

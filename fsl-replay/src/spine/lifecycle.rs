@@ -4905,7 +4905,7 @@ fn wrap(identity: &LibraryName, refusal: Box<CompileRefusal>) -> Box<CompileRefu
 
 #[cfg(test)]
 mod deep_dependency_tests {
-    use super::{fault_of, limit_of, CompileRefusal};
+    use super::{fault_of, limit_of, CompileRefusal, NestedRefusal};
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::setting::Setting;
     use ix_trace_rs::trace;
