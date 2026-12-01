@@ -584,14 +584,23 @@ pub fn settle_protocol_check(
     // instance bound it ran under and whether a state of the run reached it,
     // by the engine's run, whatever it settled, or by the closure checker's
     // re-expansion.
-    let on_each = certificate
-        .subject
-        .model
-        .simulation
-        .input
-        .evaluator
-        .protocol(&certificate.subject.protocol)
-        .is_some_and(activates_on_each);
+    let input = &certificate.subject.model.simulation.input;
+    let on_each = match input.protocol_definition(&certificate.subject.protocol) {
+        Some(fsl_eval::simulation::model::ProtocolDefinition::Source(protocol)) => {
+            activates_on_each(protocol)
+        }
+        Some(fsl_eval::simulation::model::ProtocolDefinition::Package(form)) => input
+            .admitted_package()
+            .and_then(|package| {
+                fsl_package::protocol_view::clause_activation_trigger(
+                    package,
+                    form.protocol.clause(),
+                )
+                .ok()
+            })
+            .is_some_and(|trigger| trigger.is_some()),
+        None => false,
+    };
     record.instance_bound = on_each.then(|| StatedInstanceBound {
         bound: InstanceBound {
             value: live_instance_bound(certificate.max_live_instances),
