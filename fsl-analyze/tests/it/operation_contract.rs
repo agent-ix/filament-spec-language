@@ -20,8 +20,8 @@ use fsl_analyze::contract_check::{manifest, ContractRequest};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, PopulationUniverse};
 use fsl_foundation::RequestIndex;
 use fsl_replay::contract_check::{
-    select_contract, CaseVerdict, ContractCase, ContractObligation, ContractSelection,
-    ContractTarget, ReadCounterexample,
+    select_contract, CaseVerdict, ContractCase, ContractCounterexampleDocument, ContractObligation,
+    ContractSelection, ContractTarget, ReadCounterexample, ReadDocument,
 };
 use fsl_replay::{
     Certification, IncompleteCause, InconclusiveCause, ModelCheckLimit, OccurrenceKey, ProofBasis,
@@ -500,6 +500,92 @@ fn an_initial_state_counterexample_is_replayed_at_the_object_its_records_name() 
         read_received(&world, "Small", &["a", "b"], &wire),
         ReadDocument::Reproduced(_)
     ));
+}
+
+/// `wire`'s population `config_history`, in `pre_state` and `post_state`,
+/// with one more object of version 0 under each key of `keys` it does not
+/// hold, the entries kept in key order.
+fn with_idle_objects(wire: &serde_json::Value, keys: &[&str]) -> serde_json::Value {
+    let mut wire = wire.clone();
+    for member in ["pre_state", "post_state"] {
+        let entries = wire["executions"][0][member]["fields"][1]["value"]["entries"]
+            .as_array_mut()
+            .expect("the population map");
+        let template = entries[0].clone();
+        for key in keys {
+            // A reference identity is the hexadecimal of its UTF-8 bytes.
+            let identity: String = key.bytes().map(|byte| format!("{byte:02x}")).collect();
+            if entries
+                .iter()
+                .any(|entry| entry["key"]["identity"] == identity.as_str())
+            {
+                continue;
+            }
+            let mut entry = template.clone();
+            entry["key"]["identity"] = serde_json::Value::String(identity);
+            entry["value"]["fields"][0]["value"] =
+                serde_json::json!({"type": "integer", "value": "0"});
+            entries.push(entry);
+        }
+        // The references differ only in identity, so their RFC 8785 order is
+        // the order of the identities.
+        entries.sort_by(|left, right| {
+            left["key"]["identity"]
+                .as_str()
+                .cmp(&right["key"]["identity"].as_str())
+        });
+    }
+    wire
+}
+
+/// FSpec FR-485-AC-18, "Replay": a `preservation` counterexample replays the
+/// one application it records, at its receiver, from the recorded pre-state.
+/// Its pre-state holds four objects; under a candidate budget that the walk
+/// over every receiver of that state exceeds, the recorded application at
+/// its receiver alone still reproduces, and the same document with another
+/// post-state does not.
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-18")]
+#[test]
+fn a_step_counterexample_replays_its_recorded_application_alone() {
+    let keys = ["a", "b", "c", "d"];
+    let world = config_world_over(LOW, "", &keys, &[vec![0, 0, 0, 0]]);
+    let wire = written_over(&world, "Low", &keys);
+    assert_eq!(wire["obligation"], "preservation", "{wire}");
+    let received = with_idle_objects(&wire, &keys);
+    let selected = select_contract(&world.package, &clause(&world, "Low")).expect("selects");
+    let mut subject = world.subject(&keys, UNLIMITED).simulation;
+    // One application's argument vector and candidate post-states fit; the
+    // applications at all four receivers do not.
+    subject.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 8 };
+    let system = ModelSystem::new(subject).expect("admits");
+    let target = ContractTarget::new(selected, &world.package, &system, None)
+        .expect("no fault")
+        .expect("decided");
+    let read = |wire: &serde_json::Value| {
+        let document: ContractCounterexampleDocument =
+            serde_json::from_value(wire.clone()).expect("a document");
+        target.read_document(&document).expect("no fault")
+    };
+    assert!(
+        matches!(read(&received), ReadDocument::Reproduced(_)),
+        "{received}"
+    );
+
+    // The receiver at 3 after `attemptUpdate` from 1: not an outcome of it.
+    let mut other_post = received.clone();
+    let receiver = other_post["executions"][0]["context_object"].clone();
+    let post = &mut other_post["executions"][0]["post_state"];
+    let three = serde_json::json!({"type": "integer", "value": "3"});
+    post["fields"][0]["value"] = three.clone();
+    for entry in post["fields"][1]["value"]["entries"]
+        .as_array_mut()
+        .expect("the population map")
+    {
+        if entry["key"] == receiver {
+            entry["value"]["fields"][0]["value"] = three.clone();
+        }
+    }
+    assert!(matches!(read(&other_post), ReadDocument::NotReproduced(_)));
 }
 
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-4")]
