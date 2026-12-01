@@ -1136,6 +1136,7 @@ pub(crate) fn model_bytes(
 }
 
 /// Encode a raw model identity under its byte ceiling.
+#[implements("FR-120-AC-4")]
 pub(crate) fn unmetered_model_bytes(
     model: &StateModel,
     state: &ModelState,
@@ -1150,6 +1151,7 @@ pub(crate) fn unmetered_model_bytes(
     project_model_bytes(&scope, model, state, typing)
 }
 
+#[implements("FR-120-AC-4")]
 fn project_model_bytes(
     scope: &Scope<'_>,
     model: &StateModel,
