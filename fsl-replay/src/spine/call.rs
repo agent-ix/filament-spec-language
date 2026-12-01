@@ -974,7 +974,7 @@ fn run_with_optional_profile_catalog(
         integer_division,
         CallEmissionPolicy::Complete,
         cancel,
-        |_, _, _| Ok(()),
+        |_, _, _, _| Ok(()),
     )
     .map(|(outcome, ())| outcome)
 }
@@ -1021,7 +1021,7 @@ pub(crate) fn run_reading<T>(
         None,
         CallEmissionPolicy::Complete,
         cancel,
-        |checked, emitted, models| {
+        |checked, emitted, models, _| {
             let emitted = emitted.ok_or_else(|| {
                 Box::new(RunRefusal::Fault(InternalFault::new(
                     "call",
@@ -1061,7 +1061,7 @@ pub(crate) fn run_reading_with_integer_division<T>(
     integer_division: Option<crate::AdmittedIntegerDivision>,
     emission_policy: CallEmissionPolicy,
     cancel: &Cancel,
-    read: impl FnOnce(&CheckedUnit, Option<&EmittedUnit>, &AdmittedModels) -> Result<T, Box<RunRefusal>>,
+    read: impl FnOnce(&CheckedUnit, Option<&EmittedUnit>, &AdmittedModels, &[fsl_package::TemporalClockSelection]) -> Result<T, Box<RunRefusal>>,
 ) -> Result<(CallOutcome, T), Box<RunRefusal>> {
     let parser_context = fsl_cst::ParserContext::new();
     // FR-296: a backend the caller did not supply refuses before any stage.
@@ -1170,7 +1170,7 @@ pub(crate) fn run_reading_with_integer_division<T>(
         prepare,
         cancel,
     )?;
-    let read = read(&checked, emitted.as_ref(), &models)?;
+    let read = read(&checked, emitted.as_ref(), &models, &selections)?;
     Ok((outcome, read))
 }
 

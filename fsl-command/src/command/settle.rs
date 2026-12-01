@@ -50,7 +50,7 @@ pub(super) fn settle_call(
         .map(|member| fsl_replay::claim_locus_wire(member.occurrence()))
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|_| RunCause::AnalyzeFault)?;
-    let resolved = resolve_held_claims(checked, packages, (limits.emit, limits.read), selection)?;
+    let resolved = resolve_held_claims(checked, packages, (limits.emit, limits.read), members.temporal_selections(), selection)?;
     // FR-960 "Unknown claim": a claim of no item of the call refuses the
     // request before any item is negotiated, naming the claim as supplied.
     if let Some(position) = resolved
@@ -85,14 +85,14 @@ pub(super) fn settle_call(
             .map_err(|_| RunCause::AnalyzeFault)?;
     }
     let resolved = resolve_call_items(package, members.function(), &items, &registry);
-    let mut provision = SourceProvision::default();
+    let mut provision = SourceProvision::default().with_temporal_selections(members.temporal_selections().to_vec());
     for source in std::iter::once(checked.source()).chain(checked.libraries()) {
         provision.insert(source.reference(), source.text().as_bytes().to_vec());
     }
     let documents = DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
     let run = AnalyzeRun {
-        selections: &[],
+        selections: members.temporal_selections(),
         package,
         binding: subject.binding(packages, &documents),
         provision,
@@ -139,6 +139,7 @@ fn resolve_held_claims<'a>(
     checked: &fsl_replay::spine::CheckedUnit,
     packages: &fsl_semantics::model::intake::PackageInput,
     (emit, read): (fsl_package::EmitLimits, fsl_package::V2ReadLimits),
+    selections: &[fsl_package::TemporalClockSelection],
     selection: &'a Requirements,
 ) -> Result<std::borrow::Cow<'a, Requirements>> {
     if selection
@@ -149,7 +150,7 @@ fn resolve_held_claims<'a>(
         return Ok(std::borrow::Cow::Borrowed(selection));
     }
     let graph =
-        fsl_analyze::analyze::DocumentGraphs::of_package(checked.package(), packages, emit, read)
+        fsl_analyze::analyze::DocumentGraphs::of_package_with_temporal_selections(checked.package(), packages, emit, read, selections)
             .map_err(|refusal| RunCause::AnalyzeRefused(Box::new(refusal)))?;
     resolve_held_claims_in(&graph, selection)
 }

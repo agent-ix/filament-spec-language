@@ -186,13 +186,13 @@ pub(super) fn run_bytes(
         integer_division,
         None,
         super::SourceClockSelections::Available,
-        |intake, checked, _, _, packages, units, _, _, _, _, _| {
+        |intake, checked, selections, _, packages, units, _, _, _, _, _| {
             let package = checked.package();
             let plans = emit_verification_plans(package).map_err(|refusal| {
                 RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
             })?;
             let plan = select(&plans, plan_request.plan.as_deref())?;
-            let mut provision = SourceProvision::default();
+            let mut provision = SourceProvision::default().with_temporal_selections(selections.to_vec());
             for unit in std::iter::once(&source).chain(units) {
                 provision.insert(
                     unit.source().reference(),

@@ -668,24 +668,26 @@ fn executing_a_plan_blocks_only_descendants_of_a_failed_step() {
     assert_eq!(exit, 22, "{value}");
 }
 
-#[trace("FR-621-AC-31", "FR-753-AC-4", "FR-1038-AC-1")]
+#[trace("FR-621-AC-31")]
 #[test]
 fn an_unused_temporal_declaration_does_not_change_verification_steps() {
+    const PLAN: &str = "invariant Never using v on Config::ConfigVersion at current { false }\n\
+        possible Ready using v over (c: Config::ConfigVersion) { true }\n\
+        verify Release using v {\n\
+          check safe claim Never method model_check bound 1;\n\
+          check ready claim Ready method model_check bound 1;\n\
+          check timely claim Ready method model_check depends [safe];\n\
+        }\n";
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     let initial = snapshot_of(directory.path(), &["c1"], true);
     std::fs::write(directory.path().join("initial.json"), initial.to_string()).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let mut request = json!({"format": "native-run/1", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")},
         "verification_plan": {"plan": "Release", "execute": true,
-            "initial": "initial.json", "seed": 7, "max_trace_length": 8}}});
-    std::fs::write(
-        directory.path().join("unit.native"),
-        format!("{MODEL_HEADER}{RELEASE_PLAN}"),
-    )
-    .unwrap();
-    let (expected_exit, expected) = write_request(directory.path(), &request);
+            "initial": "initial.json"},
+        "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}}}});
     let header = MODEL_HEADER.replace(
         "profile v = \"filament.model.complete/v1\";",
         "profile v = \"filament.model.complete/v1\";\nprofile ep = \"filament.temporal.event-position.false-extension/v1\";",
@@ -693,14 +695,18 @@ fn an_unused_temporal_declaration_does_not_change_verification_steps() {
     let unused = "record Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
     std::fs::write(
         directory.path().join("unit.native"),
-        format!("{header}{RELEASE_PLAN}{unused}"),
+        format!("{header}{PLAN}{unused}"),
     )
     .unwrap();
+    let (expected_exit, expected) = write_request(directory.path(), &request);
+    request["request"].as_object_mut().unwrap().remove("clocks");
     let (actual_exit, actual) = write_request(directory.path(), &request);
     assert_eq!(
-        expected["verification_plan"]["dispositions"]["tested"]["status"], "tested",
+        expected["verification_plan"]["dispositions"]["ready"]["status"], "proved",
         "{expected}"
     );
+    assert_eq!(expected["verification_plan"]["dispositions"]["safe"]["status"], "refuted", "{expected}");
+    assert_eq!(expected["verification_plan"]["dispositions"]["timely"]["status"], "blocked", "{expected}");
     assert_eq!(
         actual["verification_plan"]["dispositions"],
         expected["verification_plan"]["dispositions"]

@@ -1435,8 +1435,22 @@ impl DocumentGraphs {
         emit: fsl_package::EmitLimits,
         read: fsl_package::V2ReadLimits,
     ) -> Result<fsl_semantics::check::wire_id::WireGraph, AnalyzeRefusal> {
+        Self::of_package_with_temporal_selections(package, packages, emit, read, &[])
+    }
+
+    /// The original graph under the selections retained by the source call.
+    ///
+    /// # Errors
+    /// Preserves strict admission, allocation and unavailable-graph refusals.
+    pub fn of_package_with_temporal_selections(
+        package: &CheckedPackage,
+        packages: &fsl_semantics::model::intake::PackageInput,
+        emit: fsl_package::EmitLimits,
+        read: fsl_package::V2ReadLimits,
+        selections: &[fsl_package::TemporalClockSelection],
+    ) -> Result<fsl_semantics::check::wire_id::WireGraph, AnalyzeRefusal> {
         let (read, retained) =
-            crate::provider::read_package_with_graph(package, packages, emit, read, &[]);
+            crate::provider::read_package_with_graph(package, packages, emit, read, selections);
         match read {
             Ok(read) => {
                 Self::of_bytes(read.emission().package().bytes()).map_err(AnalyzeRefusal::Emission)

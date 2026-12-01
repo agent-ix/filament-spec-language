@@ -2281,6 +2281,7 @@ struct CompiledClauseProgram {
     emitted: super::EmittedUnit,
     sources: Vec<Source>,
     temporal_package: Option<Box<filament_contract_model::CheckedPackageV2>>,
+    temporal_selections: std::sync::Arc<[fsl_package::TemporalClockSelection]>,
 }
 
 /// Source and compile inputs shared by a whole FR-651 `items` request.
@@ -2566,7 +2567,7 @@ fn run_program_batch_with_compile(
                         Some(crate::call_requirements_for(
                             &compiled.program.checked,
                             &call,
-                        )?)
+                        )?.with_temporal_selections(compiled.program.temporal_selections.clone()))
                     } else {
                         None
                     };
@@ -2719,9 +2720,9 @@ fn compile_program_parts(
             &cancel,
         )?
         .into_value();
-        Ok(Ok((models, checked, emitted)))
+        Ok(Ok((models, checked, emitted, package_selections.into())))
     };
-    let (models, checked, emitted) = match front_end() {
+    let (models, checked, emitted, temporal_selections) = match front_end() {
         Ok(Ok(compiled)) => compiled,
         Ok(Err(actual)) => {
             return Err(Box::new(report(ClauseDisposition::ExtractionClauseCount {
@@ -2781,6 +2782,7 @@ fn compile_program_parts(
         emitted,
         sources,
         temporal_package,
+        temporal_selections,
     })
 }
 
