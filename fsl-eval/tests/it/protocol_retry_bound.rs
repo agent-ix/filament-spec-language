@@ -253,7 +253,10 @@ fn fixture_for_template_with_event(
     if targeted_event {
         source = source.replace("    commit Committed by Service", &format!(
             "    event Targeted by Service for {template} as (signal: Boolean) {{ true }};\n    commit Committed by Service"
-        ));
+        )).replace(
+            "finish Closed as (closed: Boolean) { true }",
+            "finish Closed as (closed: Boolean) { closed }",
+        );
     }
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,

@@ -1706,7 +1706,7 @@ impl<'a> Program<'a> {
 
         let finish_node = ProtocolNodeId(next_synthetic_id);
         let finish_slot = slots.len();
-        slots.push(None);
+        slots.push(Some(finish_node));
         package_binders.push(Some(package.finish_binder.clone()));
         binder_types.push(package.finish_binder_type.clone());
         let finish_name = package
