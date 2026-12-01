@@ -1526,6 +1526,7 @@ pub fn load_buffering_shapes(
 
 /// FR-220, FR-940: classify weak-memory accesses from an admitted package
 /// protocol program, without a source `CheckedProtocol`.
+#[implements("FR-1048-AC-5", "FR-1048-AC-8")]
 pub fn classify_package_accesses(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -2078,7 +2079,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// # Errors
     /// Refuses an unsupported proof form or a target without an admitted proof.
     #[implements("FR-125-AC-9", "FR-896-AC-7")]
-    #[implements("FR-1048-AC-4")]
+    #[implements("FR-1048-AC-4", "FR-1048-AC-5", "FR-1048-AC-8")]
     pub fn new_package_with_loop_proof(
         model: ModelSystem<'a>,
         subject: &'a ProtocolSubject<'a>,
