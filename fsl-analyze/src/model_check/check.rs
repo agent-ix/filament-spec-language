@@ -1291,7 +1291,7 @@ pub fn check_protocol_constrained(
     cancel: &Cancel,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     let retained = published_budget(&request.subject.model, cancel);
-    check_protocol_retaining(request, constraint, cancel, &retained)
+    check_protocol_retaining(request, constraint, &Reductions::default(), cancel, &retained)
 }
 
 /// [`check_protocol_constrained`] storing its states on the item's allowance
@@ -1299,6 +1299,7 @@ pub fn check_protocol_constrained(
 pub(crate) fn check_protocol_retaining(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
+    reductions: &Reductions,
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
@@ -1310,7 +1311,7 @@ pub(crate) fn check_protocol_retaining(
     }
     if let ModelCheckItem::Clause { clause, .. } = request.item {
         if clause.property_form() == Some(PropertyForm::Liveness) {
-            return check_protocol_liveness(request, constraint, cancel, retained);
+            return check_protocol_liveness(request, constraint, reductions, cancel, retained);
         }
     }
     let max_automaton_states = request.limits.max_automaton_states;
@@ -1436,6 +1437,8 @@ pub(crate) fn check_protocol_retaining(
         max_automaton_states,
         instance_bound,
         constraint,
+        reductions,
+        selected_item: request.item,
     };
     let memory = SubjectMemory::of(
         &subject.memory,
@@ -1542,6 +1545,7 @@ fn new_protocol_system<'a, M: MemoryModel>(
 fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
+    reductions: &Reductions,
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
@@ -1632,6 +1636,7 @@ fn check_protocol_liveness(
                         instance_bound,
                         constraint,
                         retained,
+                        reductions,
                     },
                     cancel,
                 )
@@ -1660,6 +1665,7 @@ fn check_protocol_liveness(
                         instance_bound,
                         constraint,
                         retained,
+                        reductions,
                     },
                     cancel,
                 )
@@ -1683,6 +1689,7 @@ fn check_protocol_liveness(
                     instance_bound,
                     constraint,
                     retained,
+                    reductions,
                 },
                 cancel,
             )
@@ -1747,6 +1754,8 @@ struct ProtocolRun<'r> {
     instance_bound: Option<InstanceBound>,
     /// The request's state constraint (FR-158).
     constraint: Option<&'r str>,
+    reductions: &'r Reductions,
+    selected_item: ModelCheckItem<'r>,
 }
 
 impl ProtocolRun<'_> {
@@ -1780,6 +1789,9 @@ impl ProtocolRun<'_> {
         M: MemoryModel + Sync,
         M::Component: Send + Sync,
     {
+        if let Some(outcome) = protocol_reduction_precheck(self.selected_item, self.reductions, system)? {
+            return Ok(outcome);
+        }
         // FR-430 adds scheduler constraints to infinite-trace clauses, not
         // to the derived deadlock-freedom item.
         let fairness = match self.item {
@@ -1894,8 +1906,33 @@ pub(super) fn expansion_stopped(
     Some((IncompleteCause::ResourceExhausted, Some(limit)))
 }
 
+/// Apply the shared preservation and capability policy to the protocol
+/// reductions currently unavailable to either source or package execution.
+/// State constraints retain the existing constrained protocol path.
+pub(super) fn protocol_reduction_precheck<M: MemoryModel>(
+    item: ModelCheckItem<'_>,
+    reductions: &Reductions,
+    system: &ProtocolSystem<'_, M>,
+) -> Result<Option<ModelCheckOutcome<ProtocolTransition>>, ModelCheckRefusal> {
+    if reductions.symmetry.is_empty() && !reductions.partial_order {
+        return Ok(None);
+    }
+    let form = TableForm::of(&item).ok_or_else(|| fault("a-decided-item-has-a-table-row"))?;
+    if let Some(reduction) = reduce::not_preserving(reductions, form) {
+        return Ok(Some(settled(ReductionCause::NotPreserving {
+            reduction,
+            form: form.property_form(),
+        })));
+    }
+    if let Some(reduction) = reduce::unoffered(reductions, system) {
+        return Ok(Some(settled(ReductionCause::Unsupported { reduction })));
+    }
+    // A newly offered reduction must be applied; it cannot be silently dropped.
+    Err(fault("protocol-offered-reductions-require-an-applied-reducer"))
+}
+
 /// An outcome the reduction pre-check settles, with no state explored.
-fn settled(cause: ReductionCause) -> ModelCheckOutcome {
+fn settled<T>(cause: ReductionCause) -> ModelCheckOutcome<T> {
     ModelCheckOutcome::Reduction {
         cause,
         stats: RunStats::default(),
@@ -2499,19 +2536,9 @@ pub(super) fn precheck(
 ) -> Result<Admitted, ModelCheckRefusal> {
     let form = TableForm::of(item).ok_or_else(|| fault("a-decided-item-has-a-table-row"))?;
     if let Some(reduction) = reduce::not_preserving(reductions, form) {
-        let form = match item {
-            ModelCheckItem::Clause { clause, .. } => clause
-                .property_form()
-                .ok_or_else(|| fault("a-decided-clause-has-a-form"))?,
-            ModelCheckItem::DeadlockFreedom
-            | ModelCheckItem::RaceFreedom
-            | ModelCheckItem::Invariant { .. }
-            | ModelCheckItem::LoopInvariant { .. }
-            | ModelCheckItem::LoopTermination { .. } => PropertyForm::ReachableInvariant,
-        };
         return Ok(Admitted::Settled(settled(ReductionCause::NotPreserving {
             reduction,
-            form,
+            form: form.property_form(),
         })));
     }
     let group = reduce::admit(system, &reductions.symmetry).map_err(ModelCheckRefusal::Symmetry)?;

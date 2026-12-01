@@ -349,6 +349,8 @@ pub(super) struct ProtocolLivenessOptions<'c> {
     pub(super) constraint: Option<&'c str>,
     /// The item's `analysis.retained_bytes` allowance.
     pub(super) retained: &'c Budget,
+    /// Requested reductions, prechecked before any product is expanded.
+    pub(super) reductions: &'c fsl_route::reductions::Reductions,
 }
 
 #[allow(
@@ -369,6 +371,9 @@ where
     M: MemoryModel + Sync,
     M::Component: Send + Sync,
 {
+    if let Some(outcome) = super::check::protocol_reduction_precheck(item, options.reductions, system)? {
+        return Ok(outcome);
+    }
     let ModelCheckItem::Clause { clause, letters } = item else {
         return Err(fault("a-liveness-item-is-a-clause"));
     };

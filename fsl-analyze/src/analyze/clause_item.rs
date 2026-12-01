@@ -1267,9 +1267,7 @@ impl<'a> PackageProtocolWork<'a> {
                         | fsl_route::request::ItemKind::DeadlockFreedom
                         | fsl_route::request::ItemKind::LoopInvariant
                         | fsl_route::request::ItemKind::RaceFreedom
-                ) || !self.form.reductions.symmetry.is_empty()
-                    || self.form.reductions.partial_order
-                {
+                ) {
                     return unsupported();
                 }
                 let Some(over) = self
@@ -1496,6 +1494,7 @@ impl<'a> PackageProtocolWork<'a> {
                         replay,
                     },
                     constraint.as_deref(),
+                    &self.form.reductions,
                     cancel,
                 );
                 match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) {

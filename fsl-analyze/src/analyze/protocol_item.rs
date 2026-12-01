@@ -236,16 +236,6 @@ pub(super) fn protocol_clause_item<'a>(
                         detail,
                     ));
                 };
-                if !form.reductions.symmetry.is_empty() || form.reductions.partial_order {
-                    let mut detail = serde_json::Map::new();
-                    detail.insert("member".to_owned(), serde_json::json!("reductions"));
-                    return EngineReport::Refused(Refusal::declined_with_detail(
-                        ProofRefusalCause::InvalidInput,
-                        DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-                        CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                        detail,
-                    ));
-                }
                 let over = over_instance(&binding, &(population, key));
                 let subject = |max_candidates| {
                     subject_of(&input, &binding, &limits, max_candidates, &protocol, &over)
@@ -370,6 +360,7 @@ pub(super) fn protocol_clause_item<'a>(
                         replay: Box::new(replay),
                     },
                     form.reductions.constraint.as_deref(),
+                    &form.reductions,
                     cancel,
                 )
             },

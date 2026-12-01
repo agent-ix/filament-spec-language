@@ -54,6 +54,18 @@ pub enum TableForm {
 }
 
 impl TableForm {
+    /// The original property form of this preservation-table row.
+    pub(super) fn property_form(self) -> PropertyForm {
+        match self {
+            Self::ReachableInvariant | Self::DeadlockFreedom => PropertyForm::ReachableInvariant,
+            Self::BoundedMltl => PropertyForm::BoundedMltl,
+            Self::Safety { .. } => PropertyForm::Safety,
+            Self::Liveness { .. } => PropertyForm::Liveness,
+            Self::RefinementSafety => PropertyForm::Refinement { liveness: false },
+            Self::RefinementLiveness => PropertyForm::Refinement { liveness: true },
+        }
+    }
+
     /// The row of a model-check item; `None` for a clause with no property
     /// form.
     pub fn of(item: &ModelCheckItem<'_>) -> Option<Self> {
