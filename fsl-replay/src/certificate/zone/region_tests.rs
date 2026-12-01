@@ -762,12 +762,14 @@ fn a_deep_run_of_diagonals_walks_on_a_small_stack() {
 #[test]
 fn a_walk_over_many_clocks_runs_on_a_small_stack() {
     use crate::hybrid_replay::deep::on_stack;
-    /// What a new thread needs before its closure runs, in the lib test
-    /// binary's global allocator (`allocation-counter`, d26d7ef552): its
-    /// per-thread table is built at the thread's first allocation, in debug.
-    /// Measured on a no-op thread (QSL-3988): the smallest passing stack is
-    /// 37 KiB; rounded up by 3 KiB.
-    const THREAD_START_OVERHEAD: usize = 40 * 1024;
+    /// What a new thread needs before its closure runs in the lib test
+    /// binary, whose global allocator is `allocation-counter` (d26d7ef552).
+    /// Its table is only about 3 KiB; the rest is debug-mode temporaries at
+    /// the thread's first allocation. Measured on a no-op thread
+    /// (QSL-3988): the smallest passing stack is 37 KiB. A constant too small
+    /// aborts the whole binary with a stack overflow instead of failing this
+    /// test. 48 KiB leaves 11 KiB spare.
+    const THREAD_START_OVERHEAD: usize = 48 * 1024;
     on_stack(32 * 1024 + THREAD_START_OVERHEAD, || {
         let clocks = 120;
         let flow = Zone::<Integer>::universe(clocks + 1)
