@@ -1426,8 +1426,10 @@ impl StateModel {
 
     /// The populations and relationships of the selected model that declares
     /// the object type `context` (FSpec FR-485 "State record"): populations in
-    /// ascending declaration key, then relationships in ascending declaration
-    /// key. The model's name is its package identity.
+    /// population declaration order, which is the source order of the unit's
+    /// own source model and the ascending declaration key of a domain package,
+    /// then relationships in ascending declaration key. The model's name is its
+    /// package identity.
     pub fn members_declaring(&self, context: &DeclarationKey) -> Option<StateModelMembers> {
         let view = self.views.iter().find(|view| {
             view.view.domain_package().records.iter().any(|record| {
@@ -1449,7 +1451,9 @@ impl StateModel {
                 _ => {}
             }
         }
-        populations.sort_by(|left, right| left.key.cmp(&right.key));
+        if !view.is_source() {
+            populations.sort_by(|left, right| left.key.cmp(&right.key));
+        }
         relationships.sort();
         Some(StateModelMembers {
             name: view.view.domain_package().model_selection.identity.clone(),
@@ -1469,7 +1473,9 @@ impl StateModel {
             .iter()
             .filter(|record| matches!(record, DomainPackageRecord::Population(_)))
             .collect();
-        populations.sort_by(|left, right| left.key().cmp(right.key()));
+        if !view.is_source() {
+            populations.sort_by(|left, right| left.key().cmp(right.key()));
+        }
         if let Some(DomainPackageRecord::Population(first)) = populations.first() {
             return first.member_types.first().cloned();
         }

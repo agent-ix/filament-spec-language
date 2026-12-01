@@ -1317,3 +1317,133 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
             "name": r#"{"node":"Color","package":"package"}"#, "member": "red"})
     );
 }
+
+/// The item `claim` over `world` with the unit's own populations `declared`
+/// (a population name and the one key its universe ranges over) listed,
+/// empty, in every initial snapshot.
+fn source_populations_record(
+    world: &World,
+    claim: &OccurrenceKey,
+    declared: &[(&str, &str)],
+) -> AnalyzeRecord {
+    let base = world.subject(&["a"], UNLIMITED).simulation;
+    let snapshots = base
+        .snapshots
+        .values()
+        .map(|bytes| {
+            let mut snapshot: serde_json::Value =
+                serde_json::from_slice(bytes).expect("a snapshot is JSON");
+            let populations = snapshot["populations"]
+                .as_array_mut()
+                .expect("a snapshot lists populations");
+            for (name, _) in declared {
+                populations.push(serde_json::json!({"population": name, "complete": true,
+                    "objects": []}));
+            }
+            let bytes = snapshot.to_string().into_bytes();
+            (
+                document_reference(&bytes).expect("a document names itself"),
+                bytes,
+            )
+        })
+        .collect::<DocumentProvision>();
+    let mut universes = base.universes.clone();
+    universes.extend(declared.iter().map(|(name, key)| PopulationUniverse {
+        population: source_population(&world.package, name),
+        keys: vec![(*key).to_owned()],
+    }));
+    let request = select_contract(&world.package, claim).map(|selected| ContractRequest {
+        package: Some(&world.package),
+        input: None,
+        claim: selected,
+        subject: ModelSimulationRequest {
+            snapshots: &snapshots,
+            universes,
+            ..base
+        },
+        abstract_subject: None,
+        max_cases: None,
+    });
+    analyze_items(
+        &Engines::fsl().expect("the linked engines register"),
+        vec![contract_item(
+            RequestIndex::new(0),
+            &world.package,
+            claim,
+            request,
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0)
+}
+
+/// The unit's declarations of the two-model worlds below: the domain package
+/// `Config` and the unit's own source model, whose objects `Zed` and `Alpha`
+/// declare the populations `zeds` and `alphas` in that source order, the
+/// reverse of their declaration keys' order.
+const TWO_OBJECT_SOURCE: &str = "enum Color { red, blue }\n\
+     object Zed { lit: Boolean; population zeds; \
+     operation paint(c: Color): Color modifies self.lit; }\n\
+     object Alpha { lit: Boolean; population alphas; }\n\
+     post Lit using v on Zed::paint \
+     { self.lit and c = Color::blue and result = Color::red }\n\
+     invariant Dim using v on Zed at current { not self.lit }\n";
+
+/// [`TWO_OBJECT_SOURCE`] whose invariant also ranges over the population of
+/// the domain package `Config`, a second model.
+const CROSS_MODEL_SOURCE: &str = "enum Color { red, blue }\n\
+     object Zed { lit: Boolean; population zeds; \
+     operation paint(c: Color): Color modifies self.lit; }\n\
+     object Alpha { lit: Boolean; population alphas; }\n\
+     post Lit using v on Zed::paint \
+     { self.lit and c = Color::blue and result = Color::red }\n\
+     invariant Dim using v on Zed at current \
+     { not self.lit and forall(x in Config::config_history : x.versionNumber < 9) }\n";
+
+/// FSpec FR-485-AC-20: a state that lists the populations of a second model
+/// settles the item `unsupported` with `cross-model-state` and the context
+/// model's name then the other model's, and keeps no counterexample.
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-20")]
+#[test]
+fn a_state_listing_a_second_models_population_is_refused_as_cross_model_state() {
+    let world = world(CROSS_MODEL_SOURCE, 0);
+    let claim = clause(&world, "Dim");
+    let record = source_populations_record(&world, &claim, &[("zeds", "z"), ("alphas", "p")]);
+    let TerminalValue::Unsupported(UnavailabilityCause::ContractCrossModelState { form, models }) =
+        terminal(&record)
+    else {
+        panic!("expected cross-model-state: {:?}", terminal(&record));
+    };
+    assert_eq!(form.as_str(), "invariant");
+    assert_eq!(models.len(), 2, "{models:?}");
+    assert!(
+        record.contract_check.is_none(),
+        "no counterexample is recorded"
+    );
+}
+
+/// FSpec FR-485-AC-15: a source-declared model's populations are written in
+/// the order of its source, not by declaration key.
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-15")]
+#[test]
+fn a_source_declared_models_populations_follow_its_source_order() {
+    let world = world(TWO_OBJECT_SOURCE, 0);
+    let claim = clause(&world, "Dim");
+    let record = source_populations_record(&world, &claim, &[("zeds", "z"), ("alphas", "p")]);
+    let wire = record
+        .contract_check
+        .as_ref()
+        .expect("a refuted item keeps its counterexample")
+        .wire
+        .clone()
+        .expect("the violation is spelled");
+    let fields = wire["executions"][0]["pre_state"]["fields"]
+        .as_array()
+        .expect("fields");
+    let names: Vec<&str> = fields
+        .iter()
+        .filter_map(|field| field["name"].as_str())
+        .collect();
+    assert_eq!(names, ["lit", "zeds", "alphas"], "{wire}");
+}
