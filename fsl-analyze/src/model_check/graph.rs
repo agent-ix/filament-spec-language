@@ -22,6 +22,7 @@ use ix_trace_rs::implements;
 use quire_canonical::Encode;
 
 use super::ModelCheckRefusal;
+use super::fingerprint::{fingerprint, FingerprintOptions};
 
 /// The successors a state is expanded through under partial-order reduction.
 pub enum Choice<T> {
@@ -177,6 +178,8 @@ pub struct RetainedState<S, F, R> {
     pub state: Option<S>,
     /// Full RFC 8785 bytes used for coalescing, not merely a digest.
     pub key: Vec<u8>,
+    /// The key used for coalescing; a truncated HMAC in fingerprint mode.
+    pub identity: Vec<u8>,
     /// Shortest breadth-first depth.
     pub depth: usize,
     /// Findings, only when every successor was processed.
@@ -271,6 +274,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
         state: S,
         reconstruction: R,
         key: Vec<u8>,
+        identity: Vec<u8>,
         depth: usize,
         parent: Option<usize>,
     ) -> ProductStateId {
@@ -278,6 +282,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
         self.states.push(RetainedState {
             state: Some(state),
             key,
+            identity,
             depth,
             findings: Vec::new(),
             expanded: false,
@@ -368,6 +373,8 @@ pub struct GraphExploration<S, T, F, R> {
     pub graph: RetainedGraph<S, T, F, R>,
     /// Exploration status, not a temporal verdict or certificate.
     pub outcome: Outcome,
+    /// Fingerprint-key input occurrences, including repeats.
+    pub fingerprint_key_inputs: u64,
 }
 
 #[allow(type_alias_bounds)]
@@ -407,6 +414,7 @@ pub(super) struct RetainConfig {
     pub(super) limits: Limits,
     pub(super) identity: IdentityLimits,
     pub(super) max_depth: Option<usize>,
+    pub(super) fingerprint: Option<FingerprintOptions>,
 }
 
 pub(super) struct RetainHooks<S, Prefetch, Poll, Key, Admit>
@@ -528,6 +536,7 @@ where
             limits,
             identity,
             max_depth,
+            fingerprint: None,
         },
         poll,
         |_: &S::State, _: usize| Ok(()),
@@ -592,6 +601,7 @@ where
         limits,
         identity,
         max_depth,
+        fingerprint: fingerprint_options,
     } = config;
     let mut graph = RetainedGraph {
         states: Vec::new(),
@@ -602,6 +612,7 @@ where
     };
     let mut transition_ids = BTreeMap::<Vec<u8>, Vec<usize>>::new();
     let mut initial = Vec::new();
+    let mut fingerprint_key_inputs = 0_u64;
     for state in system.initial_iter() {
         let state = state.map_err(|error| RetainError::Initial(error.into()))?;
         let state = match canonical(system, group, state) {
@@ -612,31 +623,38 @@ where
                     frontier: Vec::new(),
                     cause,
                 };
-                return Ok(GraphExploration { graph, outcome });
+                return Ok(GraphExploration { graph, outcome, fingerprint_key_inputs });
             }
         };
-        initial.push((key(&state)?, state));
+        let state_key = key(&state)?;
+        let identity = fingerprint_options
+            .map_or_else(|| state_key.clone(), |options| fingerprint(options, &state_key));
+        if fingerprint_options.is_some() {
+            fingerprint_key_inputs = fingerprint_key_inputs.saturating_add(1);
+        }
+        initial.push((state_key, identity, state));
     }
-    initial.sort_by(|(a, _), (b, _)| a.cmp(b));
-    initial.dedup_by(|(a, _), (b, _)| a == b);
+    initial.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
+    let mut initial_seen = std::collections::BTreeSet::new();
+    initial.retain(|(_, identity, _)| initial_seen.insert(identity.clone()));
     let initial_frontier = initial
         .iter()
-        .map(|(key, _)| StateKey::from_canonical_bytes(key.clone()))
+        .map(|(key, _, _)| StateKey::from_canonical_bytes(key.clone()))
         .collect();
     let mut known = super::state_key_index::StateKeyIndex::new();
     let too_many_initial = initial.len() > limits.max_states;
-    for (key, state) in initial.into_iter().take(limits.max_states) {
+    for (key, identity, state) in initial.into_iter().take(limits.max_states) {
         if let Err(cause) = admit(&state, key.len()) {
             let outcome = Outcome::Stopped {
                 stats: graph.stats(0),
                 frontier: initial_frontier,
                 cause,
             };
-            return Ok(GraphExploration { graph, outcome });
+            return Ok(GraphExploration { graph, outcome, fingerprint_key_inputs });
         }
         let reconstruction = system.reconstruction(&state)?;
-        let id = graph.insert(state, reconstruction, key.clone(), 0, None);
-        known.insert(&key, id.0, |at| &graph.states[at].key);
+        let id = graph.insert(state, reconstruction, key.clone(), identity.clone(), 0, None);
+        known.insert(&identity, id.0, |at| &graph.states[at].identity);
         graph.initial.push(id);
     }
     if too_many_initial {
@@ -645,7 +663,7 @@ where
             frontier: initial_frontier,
             limit: Limit::States(limits.max_states),
         };
-        return Ok(GraphExploration { graph, outcome });
+        return Ok(GraphExploration { graph, outcome, fingerprint_key_inputs });
     }
     let mut queue: VecDeque<_> = graph.initial.iter().copied().collect();
     let mut transitions = 0;
@@ -723,16 +741,21 @@ where
             };
             let order = encode(&transition, identity)?;
             let state_key = key(&state)?;
-            successors.push((order, state_key, transition, state, permutation));
+            if fingerprint_options.is_some() {
+                fingerprint_key_inputs = fingerprint_key_inputs.saturating_add(1);
+            }
+            let state_identity = fingerprint_options
+                .map_or_else(|| state_key.clone(), |options| fingerprint(options, &state_key));
+            successors.push((order, state_key, state_identity, transition, state, permutation));
         }
         successors.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         if let Some(ample) = ample {
             let candidates: Vec<_> = successors
                 .iter()
-                .map(|(_, key, transition, ..)| {
+                .map(|(_, _, state_identity, transition, ..)| {
                     (
                         transition,
-                        !known.contains_key(key, |at| &graph.states[at].key),
+                        !known.contains_key(state_identity, |at| &graph.states[at].identity),
                     )
                 })
                 .collect();
@@ -740,7 +763,7 @@ where
             match choice {
                 Ok(Choice::All) => {}
                 Ok(Choice::Only(chosen)) => {
-                    successors.retain(|(_, _, transition, ..)| chosen.contains(transition));
+                    successors.retain(|(_, _, _, transition, ..)| chosen.contains(transition));
                 }
                 Err(stop) => {
                     break 'run Outcome::Stopped {
@@ -751,7 +774,7 @@ where
                 }
             }
         }
-        for (order, key, transition, state, permutation) in successors {
+        for (order, key, state_identity, transition, state, permutation) in successors {
             if transitions >= limits.max_transitions {
                 break 'run Outcome::Bounded {
                     stats: graph.stats(transitions),
@@ -760,7 +783,7 @@ where
                 };
             }
             transitions += 1;
-            let target = if let Some(id) = known.get(&key, |at| &graph.states[at].key) {
+            let target = if let Some(id) = known.get(&state_identity, |at| &graph.states[at].identity) {
                 ProductStateId(id)
             } else {
                 if graph.states.len() >= limits.max_states {
@@ -787,10 +810,11 @@ where
                     state,
                     reconstruction,
                     key.clone(),
+                    state_identity.clone(),
                     depth.saturating_add(1),
                     Some(parent),
                 );
-                known.insert(&key, id.0, |at| &graph.states[at].key);
+                known.insert(&state_identity, id.0, |at| &graph.states[at].identity);
                 queue.push_back(id);
                 id
             };
@@ -808,7 +832,7 @@ where
         graph.states[source.0].findings = expansion.findings;
         graph.states[source.0].expanded = true;
     };
-    Ok(GraphExploration { graph, outcome })
+    Ok(GraphExploration { graph, outcome, fingerprint_key_inputs })
 }
 
 fn intern_transition<S, T, F, R>(
@@ -896,6 +920,7 @@ mod worker_capacity_tests {
                 limits: Limits::default(),
                 identity: IdentityLimits::default(),
                 max_depth: None,
+                fingerprint: None,
             },
             usize::MAX,
             RetainHooks::<OneState, _, _, _, _>::new(

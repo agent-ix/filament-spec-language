@@ -1489,6 +1489,8 @@ fn every_behavior_result(
         .collect();
     let item = fsl_replay::ModelCheckItem::DeadlockFreedom;
     let request = crate::model_check::ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
         workers: 1,
         subject,
         temporal_clock_selections: &[],

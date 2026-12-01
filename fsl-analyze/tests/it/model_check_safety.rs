@@ -24,7 +24,10 @@
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Charge, ChargePoint, Incomplete, LimitKind, Meter};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_analyze::model_check::{check_model, Atoms, ModelCheckRefusal, ModelCheckRequest, Por};
+use fsl_analyze::model_check::{
+    check_model, Atoms, FingerprintBits, FingerprintOptions, FingerprintSeed, ModelCheckRefusal,
+    ModelCheckRequest, Por,
+};
 use fsl_eval::automaton::translate;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState, ModelSystem};
@@ -116,6 +119,58 @@ fn holds(outcome: &ModelCheckOutcome) -> u64 {
         ModelCheckOutcome::Holds { stats, .. } => stats.product_states,
         other => panic!("expected Holds, got {other:?}"),
     }
+}
+
+/// FR-126-AC-33 (TC-3244): a clean fingerprint search cannot produce a proof.
+#[trace("TC-3244", "FR-126-AC-33")]
+#[test]
+fn clean_fingerprint_search_settles_with_seed_and_key_count() {
+    let world = model_world::World::new(
+        model_world::counter(),
+        "",
+        INFINITE,
+        &[model_world::Clause {
+            activation: ORIGIN,
+            formula: "always holds(c.value = 0)",
+        }],
+        &[("c", json!({"value": {"integer": "0"}}))],
+    );
+    let letters = Letters::new(&world.clauses[0], vec![Box::new(|_, _| Some(true))]);
+    let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
+    let seed = FingerprintSeed::from_hex(&"11".repeat(32)).expect("valid seed");
+    let outcome = check_model(
+        ModelCheckRequest {
+            subject: world.subject(&["c"], UNLIMITED),
+            workers: 1,
+            temporal_clock_selections: &temporal_clock_selections,
+            item: ModelCheckItem::Clause {
+                clause: &world.clauses[0],
+                letters: &letters,
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            fingerprint: Some(FingerprintOptions {
+                bits: FingerprintBits::Bits64,
+                seed,
+            }),
+            spill_memory_ceiling_bytes: None,
+            reductions: Default::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &Cancel::new(),
+    )
+    .expect("fingerprint run");
+
+    assert!(matches!(
+        outcome,
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits: 64,
+            fingerprint_seed,
+            fingerprint_key_inputs: 2,
+            ..
+        } if fingerprint_seed == [0x11; 32]
+    ));
 }
 
 struct CountingLetters {
