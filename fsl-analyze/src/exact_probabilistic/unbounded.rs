@@ -1118,6 +1118,7 @@ pub(crate) fn decide_delay_long_run_mdp(
 }
 
 #[implements("FR-199-AC-2", "FR-199-AC-6", "FR-199-AC-8")]
+#[implements("FR-199-AC-10", "FR-924-AC-9")]
 fn long_run_mdp(
     product: &ProbProduct,
     predicate: &[bool],
@@ -1207,6 +1208,7 @@ fn long_run_mdp(
 /// closed cycle of components would be a larger end component. Returns the
 /// values and a deterministic stationary scheduler attaining them. A
 /// zero-elapsed MEC has exits but no absorbing stay option.
+#[implements("FR-199-AC-10", "FR-924-AC-9", "FR-203-AC-29")]
 fn solve_long_run_quotient(
     graph: &Graph<'_>,
     components: &[ComponentValue],
@@ -2767,6 +2769,7 @@ fn fraction_policy_bytes(candidate: &FractionPolicy) -> Option<u64> {
 }
 
 #[implements("FR-199-AC-2", "FR-199-AC-6", "FR-203-AC-29", "FR-204-AC-41")]
+#[implements("FR-199-AC-9", "FR-199-AC-10")]
 pub(crate) fn optimize_mec_fraction(
     graph: &Graph<'_>,
     component: &[usize],
@@ -3223,6 +3226,7 @@ fn fraction_bias_holds(
 }
 
 /// Advance a finite product of action lists in its existing policy order.
+#[implements("FR-199-AC-9")]
 fn next_fraction_policy(indices: &mut [usize], actions: &[Vec<usize>]) -> bool {
     for (index, choices) in indices.iter_mut().zip(actions).rev() {
         *index += 1;
@@ -3237,6 +3241,7 @@ fn next_fraction_policy(indices: &mut [usize], actions: &[Vec<usize>]) -> bool {
 /// Find a tight finite policy whose every bottom class carries elapsed time.
 /// A feasible bias can have only improper tight policies, so `None` tells the
 /// caller to continue the bias-vertex search rather than discard the MEC.
+#[implements("FR-199-AC-9", "FR-924-AC-9", "FR-203-AC-29")]
 fn tight_elapsed_policy(
     graph: &Graph<'_>,
     component: &[usize],
@@ -3321,6 +3326,7 @@ fn tight_elapsed_policy(
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-199-AC-2", "FR-199-AC-6", "FR-204-AC-41")]
 #[implements("FR-203-AC-29", "FR-204-AC-45")]
+#[implements("FR-199-AC-9", "FR-924-AC-9")]
 fn fraction_bias(
     graph: &Graph<'_>,
     component: &[usize],
