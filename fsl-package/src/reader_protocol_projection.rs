@@ -4179,6 +4179,7 @@ fn arithmetic_operator(identity: &str) -> Option<ArithmeticOperator> {
 
 /// The selected exact type of admitted node `id`, joining declared and
 /// structural identities where IR's projection leaves the join to FSL.
+#[implements("FR-940-AC-30")]
 #[ix_trace_rs::string_edge]
 pub(crate) fn node_value_type(
     index: &TypeReader<'_>,

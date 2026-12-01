@@ -127,6 +127,7 @@ pub struct BareSupply<'p> {
 
 impl<'p> BarePackage<'p> {
     /// The bare package over `package`, with no supply.
+    #[implements("FR-940-AC-30")]
     pub fn new(package: &'p CheckedPackageV2) -> Self {
         Self {
             dependency_views: Vec::new(),
@@ -491,6 +492,7 @@ impl<'p> BarePackage<'p> {
     /// The selected objects, projected once under `budget` (FR-533
     /// "Observation admission"). A budget denial is the caller's; any other
     /// refusal is retained for admission.
+    #[implements("FR-940-AC-30")]
     fn read_selected_objects(
         &mut self,
         budget: &mut NativeJoinBudget,

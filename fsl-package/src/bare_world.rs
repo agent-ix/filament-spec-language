@@ -286,6 +286,7 @@ impl BarePackage<'_> {
     }
 
     #[implements("FR-531-AC-62", "FR-106-AC-72")]
+    #[implements("FR-940-AC-30")]
     fn world_of(
         &self,
         source_objects: bool,
