@@ -38,13 +38,13 @@ product states before that meter exceeds its ceiling.
 
 - A completed digital product within its count and byte limits; or
 - `Incomplete(LimitReached{ExactProbMaxStates, value, required: None})`,
-  retaining the configured `exact_prob.max_states` value and no proof, value,
-  certificate or counterexample from the partial product. The existing
-  `limit-reached` cause carries `cause.reason` as `byte-meter` when this
-  requirement's byte meter stops construction and `state-count` when the
-  configured state count stops construction. These details preserve the
-  existing FR-331 wire shape and fields (`kind`, `limit`, `value`, and
-  `setting`); FR-331 owns that wire detail.
+  with no proof, value, certificate or counterexample from the partial
+  product. For byte-meter exhaustion, `value` is the configured
+  `exact_prob.max_product_working_bytes` and `setting` is
+  `exact_prob.max_product_working_bytes`. For state-count exhaustion, `value`
+  is the configured `exact_prob.max_states` and `setting` is
+  `exact_prob.max_states`. Both use FR-331's existing `limit-reached` shape
+  `{limit, value, setting[, required]}`; FR-331 owns that wire detail.
 
 ## Behavior
 
@@ -76,15 +76,16 @@ product states before that meter exceeds its ceiling.
   or transitions before applying these limits.
 - When the configured byte ceiling prevents admission of any retained or planned product
   data, including a state, transition or staging allocation, EN-5 SHALL stop
-  with the existing typed `ExactProbMaxStates` limit and the configured
-  `exact_prob.max_states` value. The existing `limit-reached` cause SHALL carry
-  `cause.reason` equal to `byte-meter`. When the configured
-  `exact_prob.max_states` count prevents admission, that same existing cause
-  SHALL carry `cause.reason` equal to `state-count`. In both cases the wire
-  shape, `limit`, `value`, and `setting` remain unchanged. EN-5 SHALL return a
-  settled incomplete record, never a truth value or partial evidence, and
-  SHALL NOT rely on the operating system to terminate the process for memory
-  exhaustion.
+  with the existing typed `ExactProbMaxStates` limit, the configured
+  `exact_prob.max_product_working_bytes` as `value`, and
+  `exact_prob.max_product_working_bytes` as `setting`. When the configured
+  `exact_prob.max_states` count prevents admission, EN-5 SHALL use that limit,
+  the configured `exact_prob.max_states` as `value`, and
+  `exact_prob.max_states` as `setting`. The cause remains FR-331's existing
+  `limit-reached` shape `{limit, value, setting[, required]}`; no new cause
+  member or kind is introduced. EN-5 SHALL return a settled incomplete record,
+  never a truth value or partial evidence, and SHALL NOT rely on the operating
+  system to terminate the process for memory exhaustion.
 - This byte ceiling applies to FR-204's digital product. It does not change
   FR-204's route selection or the separate limits on its region product.
 
@@ -102,8 +103,8 @@ per-state allocation charge.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-1053-AC-1 | The digital builder charges retained and live planned product data before admission and never exceeds the request's `exact_prob.max_product_working_bytes` ceiling (default 1 GiB). A request override is honored. Byte-meter exhaustion and state-count exhaustion both settle as the existing `limit-reached` cause with `limit: ExactProbMaxStates`, configured `max_states` as `value`, unchanged `setting`, and `cause.reason` respectively `byte-meter` and `state-count`. The meter does not treat the QSL-3849 process RSS measurements as direct allocations: the recorded maxima are 102,144 KiB at 100 states, 104,912 KiB at 250 states, 109,976 KiB at 500 states and 118,520 KiB at 1,000 states under separate 8 GiB-capped runs; the observed increase is 15.99 MiB across 900 added states, including fixed/runtime overhead. | Test (TC-3248) |
-| FR-1053-AC-2 | With QSL-3842's model and claim unchanged, `ExactProbLimits::default()` (including the default `exact_prob.max_product_working_bytes` of 1 GiB and `exact_prob.max_states` of 10,000,000) and an 8 GiB process cap, the product stops with a settled `Incomplete(LimitReached{ExactProbMaxStates, 10,000,000, None})` whose `cause.reason` is `byte-meter` before the cap is exhausted. The process is not OOM-killed and produces a record. | Test (TC-3248) |
+| FR-1053-AC-1 | The digital builder charges retained and live planned product data before admission and never exceeds the request's `exact_prob.max_product_working_bytes` ceiling (default 1 GiB). A request override is honored. Byte-meter exhaustion settles with the existing typed `ExactProbMaxStates` limit, the configured byte ceiling as `value`, and `exact_prob.max_product_working_bytes` as `setting`. State-count exhaustion uses that same limit, the configured `exact_prob.max_states` as `value`, and `exact_prob.max_states` as `setting`. The meter does not treat the QSL-3849 process RSS measurements as direct allocations: the recorded maxima are 102,144 KiB at 100 states, 104,912 KiB at 250 states, 109,976 KiB at 500 states and 118,520 KiB at 1,000 states under separate 8 GiB-capped runs; the observed increase is 15.99 MiB across 900 added states, including fixed/runtime overhead. | Test (TC-3248) |
+| FR-1053-AC-2 | With QSL-3842's model and claim unchanged, `ExactProbLimits::default()` (including the default `exact_prob.max_product_working_bytes` of 1 GiB and `exact_prob.max_states` of 10,000,000) and an 8 GiB process cap, the product stops with a settled `Incomplete(LimitReached{ExactProbMaxStates, 1,073,741,824, None})`, whose setting is `exact_prob.max_product_working_bytes`, before the cap is exhausted. The process is not OOM-killed and produces a record. | Test (TC-3248) |
 
 ## Dependencies
 

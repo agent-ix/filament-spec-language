@@ -32,11 +32,12 @@ QSL-3849's separate 8 GiB-capped runs at 100, 250, 500, and 1,000 states.
 ## Expected Results
 
 The default and 1-byte override runs settle as `incomplete` with the existing
-`limit-reached` cause: `limit` is `max_states`, `value` is the configured
-`exact_prob.max_states`, and `setting` remains `exact_prob.max_states`. Their
-`cause.reason` is `byte-meter`; the 64-state run's reason is `state-count`.
-Each produces a record before process memory exhaustion and carries no truth
-value or partial proof evidence. The default run is not OOM-killed under the
-8 GiB process cap. QSL-3849's RSS values remain calibration observations
-including runtime overhead, rather than being interpreted as direct product
-allocation sizes.
+`limit-reached` cause and `limit` set to `max_states`. For the default run,
+`value` is 1,073,741,824 and `setting` is
+`exact_prob.max_product_working_bytes`; for the override run, `value` is 1
+with that same setting. The 64-state run has `value` 64 and setting
+`exact_prob.max_states`. Each produces a record before process memory
+exhaustion and carries no truth value or partial proof evidence. The default
+run is not OOM-killed under the 8 GiB process cap. QSL-3849's RSS values remain
+calibration observations including runtime overhead, rather than being
+interpreted as direct product allocation sizes.

@@ -5968,28 +5968,34 @@ mod time_window_exact {
                 record.terminal().map(|terminal| terminal.value()),
                 Some(&TerminalValue::Incomplete(IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::ExactProbMaxStates,
-                    value: 10_000_000,
+                    value: 1_073_741_824,
                     required: None,
                 }))
             ),
-            "the product stops with max_states instead of OOM/no record: {record:#?}"
+            "the product stops with the default byte ceiling instead of OOM/no record: {record:#?}"
         );
         let item = record
             .outcome_item(&world.package)
             .expect("a terminal outcome item")
             .expect("the outcome item spells");
         let wire = serde_json::to_value(item).expect("the outcome serializes");
-        assert_eq!(wire["cause"]["reason"], "byte-meter", "{wire:#?}");
+        assert_eq!(wire["cause"]["limit"], "max_states", "{wire:#?}");
+        assert_eq!(wire["cause"]["value"], 1_073_741_824, "{wire:#?}");
+        assert_eq!(
+            wire["cause"]["setting"], "exact_prob.max_product_working_bytes",
+            "{wire:#?}"
+        );
     }
 
     /// FR-1053-AC-1: state-count exhaustion keeps the existing typed
-    /// `ExactProbMaxStates` cause and reports its distinct reason. The request
-    /// override case is specified in TC-3248 for the implementation change
-    /// that adds the new request field.
+    /// `ExactProbMaxStates` cause and reports the configured state count as
+    /// `value` with its corresponding setting. The request override case is
+    /// specified in TC-3248 for the implementation change that adds the new
+    /// request field.
     #[trace("TC-3248", "FR-1053-AC-1")]
     #[test]
     #[ignore = "QSL-3842: byte-meter request setting and cause detail await implementation"]
-    fn state_count_exhaustion_reports_its_limit_reason() {
+    fn state_count_exhaustion_reports_its_configured_limit() {
         let world = timed_world_with(
             &[
                 ("send", &["phase"]),
@@ -6038,7 +6044,12 @@ mod time_window_exact {
             .expect("a terminal outcome item")
             .expect("the outcome item spells");
         let wire = serde_json::to_value(item).expect("the outcome serializes");
-        assert_eq!(wire["cause"]["reason"], "state-count", "{wire:#?}");
+        assert_eq!(wire["cause"]["limit"], "max_states", "{wire:#?}");
+        assert_eq!(wire["cause"]["value"], 64, "{wire:#?}");
+        assert_eq!(
+            wire["cause"]["setting"], "exact_prob.max_states",
+            "{wire:#?}"
+        );
     }
 
     /// TC-709 step 9: each FR-204-AC-27 claim's sampled estimate (step 5's
