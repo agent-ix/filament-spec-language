@@ -3,6 +3,8 @@
 //! admits timed abstract models while refusing a clock read in a concrete
 //! mapping row; EN-6 decides the safety half on a combined-clock product.
 
+mod false_claim;
+
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, check_timed_model, check_timed_refinement, TimedLivenessHalf,

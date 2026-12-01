@@ -957,7 +957,22 @@ fn owes_interval(state: &ProductStateRef) -> bool {
 /// order, not at an earlier state that owes the interval but is not on the
 /// cycle; offered for the default package it is accepted, the thread at `A`
 /// excluding the cycle.
+///
+/// FR-1051-AC-16, route R-36 (protocol closure): the claim
+/// `eventually[0,2] holds(k.v = 1)` is false under `scheduling adversarial`.
+///
+/// Hand derivation: the `duplicate` and `lose` steps of the lossy channel
+/// count no step of the interval, so under the adversarial scheduler the run
+/// that sends and then only duplicates and loses forever is fair and never
+/// reaches `v = 1` within two counted steps; EN-1 refutes the claim with
+/// that lasso. The closure the default package proves its own claim with is
+/// a self-consistent set of product states of the same system (the same
+/// states and edges), forged for the adversarial claim: the check recomputes
+/// the successors and finds that cycle a witness, rejecting it
+/// `WitnessFails` at the first cycle state in product-state order, which the
+/// final assertion computes from the refutation's own lasso.
 #[trace("TC-658", "FR-338-AC-6")]
+#[trace("FR-1051-AC-16")]
 #[test]
 fn a_closure_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
     let fair = lossy_channel("");

@@ -677,7 +677,7 @@ S-2 is removed: the timed-product checker reads nested windows with its own
 FR-196 window monitor (QSL-3324); the
 locked-run mapping of B-10 is on main (QSL-3494, FSL PR #4079); the simulation checker's `dyn` refinement request fields are already
 removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds five seeds with a forged certificate (QSL-923, QSL-3324, QSL-3414, QSL-3444, QSL-3478) and one with only a reference and an analysis check (QSL-3445).
-AC-17 is NOT met for QSL-3445 and QSL-3468. QSL-3445 has no certificate to forge: the digital route declines its elapsed form (ADR-038) and the region route refutes it with a witness; the corpus holds only its reference value and an analysis check that it is not `proved`. QSL-3468 has no seed (the reason is recorded in QSL-3550). Of the 62 routes, 39 have a corpus entry; the AC-16 gate test stays ignored until the other 23 have one.
+AC-17 is NOT met for QSL-3445 and QSL-3468. QSL-3445 has no certificate to forge: the digital route declines its elapsed form (ADR-038) and the region route refutes it with a witness; the corpus holds only its reference value and an analysis check that it is not `proved`. QSL-3468 has no seed (the reason is recorded in QSL-3550). Of the 62 routes, 51 have a corpus entry; the AC-16 gate test stays ignored until the other 11 have one.
 
 The agreement evidence (QSL-3502) is partly built: AC-27, AC-29, AC-30,
 AC-32 and AC-33 need no external tool. AC-28, AC-31, AC-34 and AC-35 are

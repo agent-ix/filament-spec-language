@@ -548,7 +548,22 @@ fn listed(world: &World) -> SimulationCertificate {
 /// FR-149-AC-3 (TC-556 step 3): the lost-update model's listed states are
 /// rejected `StepFails` at the `commitB` edge from `(1, 0, f, 0, t)`, with
 /// the verdict `AbstractStepRejected{inc(c), Postcondition}` in the locus.
+///
+/// FR-1051-AC-16, route R-44 (simulation relation): the lost-update model
+/// does not refine the counter, so no simulation relation exists; the
+/// certificate here is forged, listing every reachable concrete state with
+/// its mapped abstract state, each edge with the `Taken` the step check
+/// gives, as if the listing were a relation.
+///
+/// Hand derivation: in `(value 1, tmpA 0, busyA f, tmpB 0, busyB t)` the
+/// writer B began when `value` was 0 (`tmpB = 0`) and A has since committed
+/// (`value = 1`). `commitB` sets `value = tmpB + 1 = 1`, an unchanged
+/// mapped value, while the abstract `inc` must set `value = pre(value) + 1 =
+/// 2`, so its postcondition is false: the edge `commitB` out of that state
+/// has no abstract step and the check rejects the listing at it with
+/// `StepFails`, never accepting a proof of the false refinement.
 #[trace("TC-556", "FR-149-AC-3")]
+#[trace("FR-1051-AC-16")]
 #[test]
 fn a_false_relation_is_rejected_with_its_step_verdict() {
     let world = World::with(Variant::LOST_UPDATE, &lost_update_refinement());
