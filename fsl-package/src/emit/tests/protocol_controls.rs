@@ -1090,6 +1090,43 @@ fn protocol_correlation_all_six_source_forms_reach_bare_getters() {
     assert_correlation_reencodes(&lowered, admitted);
 }
 
+/// Equality facts and identities follow canonical end names, including
+/// duplicate authored clauses that share one retained expression occurrence.
+#[trace("FR-1048-AC-1", "FR-1048-AC-8", "TC-3215")]
+#[test]
+fn protocol_correlation_equality_context_follows_canonical_duplicate_ends() {
+    let end = "related by Owns ((if done = done then input else input), input)";
+    let lowered = correlation_source(&format!(
+        "event Done by Buyer as (done: Boolean) {end} {end} {{ true }};"
+    ));
+    let graph = lowered.package.graph();
+    let rows = graph
+        .equality_producer_identities()
+        .iter()
+        .filter(|((_, location), _)| {
+            matches!(&location.origin, Origin::TypeDeclaration { name }
+                if name == "protocol Flow run Main Done related 0 from")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows.len(),
+        1,
+        "canonical duplicate ends share one equality row"
+    );
+    for ((node, location), identity) in rows {
+        assert_eq!(identity.application(), node);
+        assert_eq!(identity.location(), location);
+        assert!(graph
+            .equality_producer_data()
+            .contains_key(&(node.clone(), location.clone())));
+    }
+    let admitted = lowered.ir.as_ref().unwrap();
+    let group = correlation_group(admitted, &correlation_control(&lowered, "Done"));
+    assert_eq!(group.clauses().len(), 2);
+    assert!(group.clauses().iter().all(|row| row.canonical_index == 0));
+    assert_correlation_reencodes(&lowered, admitted);
+}
+
 /// Repeated Source clauses and differently cased aliases retain every row.
 #[trace("FSpec-FR-831-AC-2", "FSpec-FR-831-AC-8")]
 #[test]

@@ -343,6 +343,13 @@ impl EqualityProducerIdentity {
         &self.location
     }
 
+    /// Follow the canonical occurrence name assigned to a checked expression.
+    pub(in crate::check) fn relocate(&mut self, relocate: impl Fn(&Location) -> Option<Location>) {
+        if let Some(location) = relocate(&self.location) {
+            self.location = location;
+        }
+    }
+
     /// Source and compound unit identities retained by the equality checker.
     pub fn unit_ids(&self) -> &[filament_exact::UnitId] {
         &self.unit_ids

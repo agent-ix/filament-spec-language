@@ -963,6 +963,20 @@ fn occurrences_by_location(occurrences: &family::OccurrenceMap<Location>) -> Occ
     index
 }
 
+/// Retain producer facts at the same canonical sites as their expression
+/// occurrences. Canonical duplicate ends share the first retained fact.
+fn relocate_application_rows<T>(
+    rows: BTreeMap<(filament_exact::NodeKey, Location), T>,
+    relocate: impl Fn(&Location) -> Option<Location>,
+) -> BTreeMap<(filament_exact::NodeKey, Location), T> {
+    let mut relocated = BTreeMap::new();
+    for ((node, location), fact) in rows {
+        let location = relocate(&location).unwrap_or(location);
+        relocated.entry((node, location)).or_insert(fact);
+    }
+    relocated
+}
+
 /// S3's stage output (ADR-013 T-1): a package whose every function is
 /// admitted. Its constructor and every field are private to this module
 /// (ADR-011 §4): `package`'s S4 link step (which builds the *different*
@@ -7584,9 +7598,9 @@ impl PackageDeclarations {
         // conflicting entry refused the lowering above (FR-303).
         let (
             semantic_graph,
-            equality_producer_data,
-            equality_producer_identities,
-            dispatch_producer_decisions,
+            mut equality_producer_data,
+            mut equality_producer_identities,
+            mut dispatch_producer_decisions,
             model_correspondence,
             identities,
             binders,
@@ -7673,6 +7687,14 @@ impl PackageDeclarations {
                 _ => None,
             };
             occurrences.relocate(moved);
+            equality_producer_data = relocate_application_rows(equality_producer_data, moved);
+            for identity in equality_producer_identities.values_mut() {
+                identity.relocate(moved);
+            }
+            equality_producer_identities =
+                relocate_application_rows(equality_producer_identities, moved);
+            dispatch_producer_decisions =
+                relocate_application_rows(dispatch_producer_decisions, moved);
             // Duplicate authored `related by` rows that canonicalize to the
             // same emitted record share one source occurrence, just as the
             // lowering's canonical record array does.
