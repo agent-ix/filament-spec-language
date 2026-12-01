@@ -821,45 +821,41 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
     };
     let binding = world.binding(&["c"]);
     let subject = SubjectSelection::default_over(binding.snapshots);
-    let run = |limits: fsl_analyze::analyze::AnalyzeLimits| {
+    let run = |limits: fsl_analyze::analyze::AnalyzeLimits, graph_free_only: bool| {
+        let mut items = vec![
+            ResolvedItem::Claim(Box::new(ResolvedClaim {
+                item: ClaimItem {
+                    request_index: RequestIndex::new(0),
+                    claim: claim.clone(),
+                    kind: Capability::TemporalSatisfaction,
+                    extent: ExtentClassification::Bounded,
+                    backend: None,
+                    candidates: set.candidates().to_vec(),
+                    options: ItemOptions { required: true, ..ItemOptions::default() },
+                    form: None,
+                },
+                claim_name: "Bounded".to_owned(),
+                candidates: candidates.clone(),
+                subject: subject.clone(),
+                unrouted: false,
+            })),
+        ];
+        if graph_free_only { items.clear(); }
+        items.push(ResolvedItem::Settled {
+            claim_name: Some("Missing".to_owned()),
+            record: Box::new(fsl_replay::TerminalRecord::disposition_invalid_request(
+                RequestIndex::new(items.len()),
+                filament_semantic_value::catalog::CatalogCode::new("invalid_capability", "unknown-claim"),
+                serde_json::Map::from_iter([("name".to_owned(), json!("Missing"))]),
+            )),
+        });
         settle_run(
             AnalyzeRun {
                 selections: &[],
                 package: &world.package,
                 binding: world.binding(&["c"]),
                 provision: world.provision.clone(),
-                items: vec![
-                    ResolvedItem::Claim(Box::new(ResolvedClaim {
-                        item: ClaimItem {
-                            request_index: RequestIndex::new(0),
-                            claim: claim.clone(),
-                            kind: Capability::TemporalSatisfaction,
-                            extent: ExtentClassification::Bounded,
-                            backend: None,
-                            candidates: set.candidates().to_vec(),
-                            options: ItemOptions {
-                                required: true,
-                                ..ItemOptions::default()
-                            },
-                            form: None,
-                        },
-                        claim_name: "Bounded".to_owned(),
-                        candidates: candidates.clone(),
-                        subject: subject.clone(),
-                        unrouted: false,
-                    })),
-                    ResolvedItem::Settled {
-                        claim_name: Some("Missing".to_owned()),
-                        record: Box::new(fsl_replay::TerminalRecord::disposition_invalid_request(
-                            RequestIndex::new(1),
-                            filament_semantic_value::catalog::CatalogCode::new(
-                                "invalid_capability",
-                                "unknown-claim",
-                            ),
-                            serde_json::Map::from_iter([("name".to_owned(), json!("Missing"))]),
-                        )),
-                    },
-                ],
+                items,
                 engines: &engines,
                 limits,
                 certification: Default::default(),
@@ -868,10 +864,10 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
             &Cancel::new(),
         )
     };
-    let settled = run(fsl_analyze::analyze::AnalyzeLimits::published(
+    let published = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    ))
-    .expect("a settled run");
+    );
+    let settled = run(published, false).expect("a settled run");
     crate::analyze_cli_support::assert_no_nested_node_ids(&settled.document);
     let limited = fsl_analyze::analyze::AnalyzeLimits {
         emit: fsl_package::EmitLimits::new(1),
@@ -879,7 +875,9 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         )
     };
-    let limited = run(limited).expect("graph failure is local to its item");
+    assert_eq!(run(limited, true).expect("graph-free limited run").document,
+        run(published, true).expect("graph-free published run").document);
+    let limited = run(limited, false).expect("graph failure is local to its item");
     let item = &limited.document["items"][0];
     assert_eq!(item["claim_name"], "Bounded", "{item}");
     assert_eq!(item["record"]["result"], "incomplete", "{item}");
