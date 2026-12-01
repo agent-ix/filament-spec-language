@@ -2782,7 +2782,7 @@ pub(crate) fn optimize_mec_fraction(
     let FractionObjective { weight, objective } = fraction;
     let limit = limits.max_policy_iterations;
     let max_rational_bits = limits.max_rational_bits;
-    if limit == 0 {
+    if limit == 0 && !matches!(weight, FractionWeight::Elapsed) {
         return Err(UnboundedError::MaxPolicyIterations);
     }
     let members = component
@@ -2820,6 +2820,9 @@ pub(crate) fn optimize_mec_fraction(
         }
         if !positive {
             return Err(UnboundedError::ZeroWeightComponent);
+        }
+        if limit == 0 {
+            return Err(UnboundedError::MaxPolicyIterations);
         }
     }
     // A zero weighted denominator is a property of a recurrent component,
@@ -3003,7 +3006,11 @@ pub(crate) fn optimize_mec_fraction(
         }
     }
     if candidates.is_empty() {
-        return Err(UnboundedError::ZeroWeightComponent);
+        return Err(if matches!(weight, FractionWeight::Elapsed) {
+            UnboundedError::InvalidState
+        } else {
+            UnboundedError::ZeroWeightComponent
+        });
     }
     if matches!(weight, FractionWeight::Elapsed) {
         let rho = candidates[0].rho.clone();
@@ -4006,8 +4013,9 @@ mod tests {
             ProductKind::Mdp,
             vec![
                 choice_edge(0, 0, one(), 0),
-                choice_edge(0, 1, ratio(1, 2), 1),
-                choice_edge(0, 2, ratio(1, 2), 1),
+                choice_edge(0, 0, ratio(1, 2), 1),
+                choice_edge(0, 1, ratio(1, 4), 1),
+                choice_edge(0, 2, ratio(1, 4), 1),
             ],
         );
         product.decided = vec![
@@ -4015,12 +4023,20 @@ mod tests {
             (ProbStateId(2), super::super::MonitorVerdict::Accept),
         ];
         let cancel = Cancel::new();
-        for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
+        for (objective, iterations) in [
+            (UnboundedObjective::Min, 0),
+            (UnboundedObjective::Min, 1_000),
+            (UnboundedObjective::Max, 1_000),
+        ] {
+            let limits = ExactProbLimits {
+                max_policy_iterations: iterations,
+                ..ExactProbLimits::default()
+            };
             let result = decide_delay_long_run_mdp(
                 &product,
                 &[false, false, true],
                 objective,
-                &ExactProbLimits::default(),
+                &limits,
                 &cancel,
                 &mut default_refinement_meter(&cancel),
             )
