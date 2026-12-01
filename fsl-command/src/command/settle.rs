@@ -36,6 +36,7 @@ pub(super) struct Settle<'a> {
 /// settlement's refusal or fault otherwise.
 #[implements("FR-1052-AC-10")]
 #[implements("FR-621-AC-31")]
+#[implements("FR-531-AC-69")]
 pub(super) fn settle_call(
     checked: &fsl_replay::spine::CheckedUnit,
     members: &fsl_replay::CallRequirements,

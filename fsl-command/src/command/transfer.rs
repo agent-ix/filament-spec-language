@@ -719,6 +719,7 @@ impl Transfer<'_> {
     }
 
     /// The item records `items` settle to, in order.
+    #[implements("FR-531-AC-69")]
     fn analyze(
         &self,
         package: &fsl_package::CheckedPackage,
