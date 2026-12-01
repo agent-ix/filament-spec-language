@@ -15,8 +15,9 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_semantics::check::union_fixture as fixture;
 use fsl_semantics::check::{
-    scope_with, CheckedBody, NodeId as SourceNodeId, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
+    scope_with, NodeId as SourceNodeId, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
 };
+use fsl_semantics::CheckedBody;
 use ix_trace_rs::trace;
 
 /// The model object type `T` that `Holder` references; the kernel
