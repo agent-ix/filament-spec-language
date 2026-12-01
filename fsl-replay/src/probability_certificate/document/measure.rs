@@ -3223,6 +3223,7 @@ mod deep_conditional_tests {
                 level: None,
                 optimization: ProbabilityObjective::Minimum,
                 fairness: Vec::new(),
+                timed: None,
             },
             false,
         )

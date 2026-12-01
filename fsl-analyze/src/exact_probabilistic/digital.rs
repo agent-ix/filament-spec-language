@@ -3162,15 +3162,17 @@ impl<'c> Builder<'_, '_, 'c> {
                 serde_json::from_str(&text).map_err(|_| fault("certificate-binding-is-json"))
             })
             .transpose()?;
+        // Only a window form's key names its activation object beside `over`;
+        // other `on each` forms keep the bare `over` binding.
         let binding = match &self.bindings[binding_index].each {
-            Some(each) => {
+            Some(each) if matches!(self.form, Form::Window(_)) => {
                 let text = fsl_eval::simulation::model::reference_canonical_text(each)
                     .map_err(|_| fault("certificate-activation-binding-encodes"))?;
                 let each: JsonValue = serde_json::from_str(&text)
                     .map_err(|_| fault("certificate-activation-binding-is-json"))?;
                 Some(json!({"over": binding, "each": each}))
             }
-            None => binding,
+            _ => binding,
         };
         let unit = json!([
             "declared",

@@ -167,10 +167,13 @@ pub(super) fn run(
                                 Ok(replayed),
                                 claim,
                                 &system,
-                                &witness,
-                                &[],
+                                ReplayWitness {
+                                    witness: &witness,
+                                    scheduler: &[],
+                                },
                                 &limits,
                                 subject,
+                                cancel,
                             );
                         }
                         Ok(ProbabilityWitnessReplay::Parity) => {}
@@ -182,7 +185,7 @@ pub(super) fn run(
                 }
             }
         }
-        return checked_report(checked, certificate, None, None, subject);
+        return checked_report_in(checked, certificate, None, None, subject, &system, cancel);
     }
     let outcome = match checker.on_each_outcome_with_work_scope(
         claims,
