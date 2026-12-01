@@ -6249,7 +6249,7 @@ pub fn emit_checked_for_analysis(
 }
 
 /// The analysis emission under the caller's cancellation handle.
-#[implements("FR-621-AC-31")]
+#[implements("FR-621-AC-31", "FR-277-AC-16")]
 pub fn emit_checked_for_analysis_with_cancel(
     package: &CheckedPackage,
     selections: &[TemporalClockSelection],
@@ -8479,7 +8479,7 @@ pub(crate) fn emitted_document_nodes(
 /// `#[string_edge]`: the admitted timed nominal form selects the unit-node
 /// emission branch.
 #[string_edge]
-#[implements("FSpec-FR-322-AC-137", "FSpec-FR-322-AC-553", "FR-621-AC-31")]
+#[implements("FSpec-FR-322-AC-137", "FSpec-FR-322-AC-553", "FR-621-AC-31", "FR-277-AC-16")]
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-940-AC-58")]
 fn emit_package_nodes(

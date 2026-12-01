@@ -561,7 +561,7 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
     ));
 }
 
-#[trace("FR-621-AC-31")]
+#[trace("FR-621-AC-31", "FR-277-AC-16")]
 #[test]
 fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration() {
     let source_text = unit(

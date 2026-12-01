@@ -359,7 +359,7 @@ fn reserve_to<T>(
 }
 
 /// Admit a container and its initialized entry before any explicit growth.
-#[implements("FR-531-AC-68")]
+#[implements("FR-531-AC-68", "FR-277-AC-16")]
 pub(crate) fn reserve_slot<T>(
     values: &mut Vec<T>,
     budget: &mut impl UseProducerBudget,
@@ -385,7 +385,7 @@ pub(crate) fn reserve_slot<T>(
 }
 
 /// Heap ordering charges comparisons before inspection and owns no scratch.
-#[implements("FR-531-AC-68")]
+#[implements("FR-531-AC-68", "FR-277-AC-16")]
 pub(crate) fn heap_order<
     T,
     B: UseProducerBudget,

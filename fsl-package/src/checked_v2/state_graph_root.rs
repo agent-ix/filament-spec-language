@@ -187,7 +187,7 @@ fn root_reading(
     })
 }
 
-#[implements("FR-621-AC-31")]
+#[implements("FR-621-AC-31", "FR-277-AC-16")]
 pub(crate) fn emitted_identity(
     graph: &WireGraph,
     holder: usize,

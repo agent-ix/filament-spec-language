@@ -93,7 +93,7 @@ impl EmissionIdentity {
 }
 
 impl EmissionGraph {
-    #[implements("FR-621-AC-31")]
+    #[implements("FR-621-AC-31", "FR-277-AC-16")]
     pub(crate) fn from_emitted_nodes(
         graph: WireGraph,
         unavailable: BTreeMap<NodeKey, EmitRefusal>,
@@ -256,6 +256,7 @@ impl EmissionGraph {
     }
 }
 
+#[implements("FR-621-AC-31", "FR-277-AC-16")]
 fn is_wrapper(
     wrappers: &[Wrapper],
     key: &NodeKey,
@@ -275,6 +276,7 @@ fn is_wrapper(
     Ok(false)
 }
 
+#[implements("FR-277-AC-16")]
 fn copy_role(
     role: &str,
     budget: &mut impl UseProducerBudget,
