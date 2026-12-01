@@ -344,7 +344,14 @@ pub(super) fn run_protocol_item(
         family,
         Mode::Bounded,
         en1::BACKEND_ID,
-        move |cancel| settle_protocol_item(item, None, &fsl_route::reductions::Reductions::default(), cancel),
+        move |cancel| {
+            settle_protocol_item(
+                item,
+                None,
+                &fsl_route::reductions::Reductions::default(),
+                cancel,
+            )
+        },
     )
 }
 

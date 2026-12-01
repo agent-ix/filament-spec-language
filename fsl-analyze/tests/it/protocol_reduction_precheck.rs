@@ -13,41 +13,97 @@ use crate::litmus::{sb_unit, NO_BOTH_ZERO};
 #[test]
 fn public_protocol_reduction_prechecks_match_on_source_and_package() {
     for (name, formula, bounded, deadlock, expected_label, expected_form) in [
-        ("safety", "always holds(k.r1 <= 3)", false, false, "unsupported", None),
-        ("liveness", "eventually holds(k.r1 = 0)", false, false, "unsupported", None),
-        ("interval", "always[0,1] holds(k.r1 <= 3)", false, false, "inconclusive", Some("safety")),
-        ("bounded", "always[0,1] holds(k.r1 <= 3)", true, false, "inconclusive", Some("bounded-mltl")),
-        ("deadlock", "always holds(k.r1 <= 3)", false, true, "unsupported", None),
+        (
+            "safety",
+            "always holds(k.r1 <= 3)",
+            false,
+            false,
+            "unsupported",
+            None,
+        ),
+        (
+            "liveness",
+            "eventually holds(k.r1 = 0)",
+            false,
+            false,
+            "unsupported",
+            None,
+        ),
+        (
+            "interval",
+            "always[0,1] holds(k.r1 <= 3)",
+            false,
+            false,
+            "inconclusive",
+            Some("safety"),
+        ),
+        (
+            "bounded",
+            "always[0,1] holds(k.r1 <= 3)",
+            true,
+            false,
+            "inconclusive",
+            Some("bounded-mltl"),
+        ),
+        (
+            "deadlock",
+            "always holds(k.r1 <= 3)",
+            false,
+            true,
+            "unsupported",
+            None,
+        ),
+        ("unoffered-before-constraint", "always holds(k.r1 <= 3)", false, false, "unsupported", None),
+        ("nonpreserving-before-constraint", "always[0,1] holds(k.r1 <= 3)", true, false, "inconclusive", Some("bounded-mltl")),
     ] {
         let ws = Workspace::new(&format!("protocol-precheck-{name}"));
         let clause = format!("temporal Selection using t0 over (k: M::Core) clock \"model-steps\" on origin {{ {formula} }}\n");
         let body = sb_unit("sequence Main { }").replace(NO_BOTH_ZERO, &clause);
         let binding = json!({"type": "model-binding", "selection": "test/litmus"});
         let mut item = json!({"claim": "Selection", "reductions": {"partial_order": true}});
+        if name.ends_with("-constraint") {
+            item["reductions"]["constraint"] = json!("Absent");
+        }
         if deadlock {
             item["claim"] = json!("SB");
             item["temporal"] = json!({"item_kind": "deadlock-freedom"});
         }
-        let path = litmus_request(&ws, &body, json!({
-            "subject": {"protocol": {
-                "protocol": "SB",
-                "over": {"reference": {"population": "ix://test/litmus/cores", "key": "core"}},
-                "roles": {"w": binding, "c": binding},
-            }},
-            "items": [item],
-        }));
+        let path = litmus_request(
+            &ws,
+            &body,
+            json!({
+                "subject": {"protocol": {
+                    "protocol": "SB",
+                    "over": {"reference": {"population": "ix://test/litmus/cores", "key": "core"}},
+                    "roles": {"w": binding, "c": binding},
+                }},
+                "items": [item],
+            }),
+        );
         if bounded {
             let program = std::fs::read_to_string(ws.path("program.fsl")).expect("program");
-            ws.write("program.fsl", program.replace("filament.temporal.infinite-trace/v1",
-                "filament.temporal.event-position.false-extension/v1").as_bytes());
+            ws.write(
+                "program.fsl",
+                program
+                    .replace(
+                        "filament.temporal.infinite-trace/v1",
+                        "filament.temporal.event-position.false-extension/v1",
+                    )
+                    .as_bytes(),
+            );
         }
         let source = analyze(&path);
-        let request: Value = serde_json::from_slice(&std::fs::read(&path).expect("request"))
-            .expect("request JSON");
+        let request: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
         let (members, _) = package_selection(&ws, &request["request"]);
-        let package_path = ws.write("analyze-package.json", json!({
-            "format": "native-analyze/1", "request": members,
-        }).to_string().as_bytes());
+        let package_path = ws.write(
+            "analyze-package.json",
+            json!({
+                "format": "native-analyze/1", "request": members,
+            })
+            .to_string()
+            .as_bytes(),
+        );
         // The package request has only its admitted handoff, not source text.
         std::fs::remove_file(ws.path("program.fsl")).expect("source removed");
         let package = analyze(&package_path);
@@ -55,18 +111,32 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
             let item = run.item(0);
             assert_eq!(label(&item), expected_label, "{name}: {}", run.document());
             if let Some(form) = expected_form {
-                assert_eq!(item["record"]["cause"], json!({
-                    "kind": "reduction-not-preserving", "reduction": "partial-order", "form": form,
-                }), "{item}");
+                assert_eq!(
+                    item["record"]["cause"],
+                    json!({
+                        "kind": "reduction-not-preserving", "reduction": "partial-order", "form": form,
+                    }),
+                    "{item}"
+                );
                 assert_eq!(run.exit, 22, "{item}");
             } else {
-                assert_eq!(item["record"]["cause"]["kind"], "unsupported-requested-capability", "{item}");
-                assert_eq!(item["record"]["cause"]["reduction"], "partial-order", "{item}");
+                assert_eq!(
+                    item["record"]["cause"]["kind"], "unsupported-requested-capability",
+                    "{item}"
+                );
+                assert_eq!(
+                    item["record"]["cause"]["reduction"], "partial-order",
+                    "{item}"
+                );
                 assert_eq!(run.exit, 21, "{item}");
             }
-            assert_eq!(item["exploration"], json!({
-                "states": "0", "transitions": "0", "automaton_states": "0",
-            }), "the precheck expands no state: {item}");
+            assert_eq!(
+                item["exploration"],
+                json!({
+                    "states": "0", "transitions": "0", "automaton_states": "0",
+                }),
+                "the precheck expands no state: {item}"
+            );
             assert!(item["counterexample"].is_null(), "{item}");
         }
         assert_eq!(package.item(0), source.item(0), "{name}");

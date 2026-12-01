@@ -1291,7 +1291,13 @@ pub fn check_protocol_constrained(
     cancel: &Cancel,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     let retained = published_budget(&request.subject.model, cancel);
-    check_protocol_retaining(request, constraint, &Reductions::default(), cancel, &retained)
+    check_protocol_retaining(
+        request,
+        constraint,
+        &Reductions::default(),
+        cancel,
+        &retained,
+    )
 }
 
 /// [`check_protocol_constrained`] storing its states on the item's allowance
@@ -1325,13 +1331,6 @@ pub(crate) fn check_protocol_retaining(
     let no_initial = simulation.initial.is_empty();
     let model = ModelSystem::new(simulation)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    if let Some(name) = constraint {
-        if !model.has_constraint(name) {
-            return Err(ModelCheckRefusal::UnknownConstraint {
-                name: name.to_owned(),
-            });
-        }
-    }
     let definition = subject
         .model
         .simulation
@@ -1554,13 +1553,6 @@ fn check_protocol_liveness(
     let subject = &request.subject;
     let model = ModelSystem::new(subject.model.simulation.clone())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    if let Some(name) = constraint {
-        if !model.has_constraint(name) {
-            return Err(ModelCheckRefusal::UnknownConstraint {
-                name: name.to_owned(),
-            });
-        }
-    }
     let definition = subject
         .model
         .simulation
@@ -1792,7 +1784,9 @@ impl ProtocolRun<'_> {
         M: MemoryModel + Sync,
         M::Component: Send + Sync,
     {
-        if let Some(outcome) = protocol_reduction_precheck(self.selected_item, self.reductions, system)? {
+        if let Some(outcome) =
+            protocol_reduction_precheck(self.selected_item, self.reductions, system, self.constraint)?
+        {
             return Ok(outcome);
         }
         // FR-430 adds scheduler constraints to infinite-trace clauses, not
@@ -1917,22 +1911,28 @@ pub(super) fn protocol_reduction_precheck<M: MemoryModel>(
     item: ModelCheckItem<'_>,
     reductions: &Reductions,
     system: &ProtocolSystem<'_, M>,
+    constraint: Option<&str>,
 ) -> Result<Option<ModelCheckOutcome<ProtocolTransition>>, ModelCheckRefusal> {
-    if reductions.symmetry.is_empty() && !reductions.partial_order {
-        return Ok(None);
+    if !reductions.symmetry.is_empty() || reductions.partial_order {
+        let form = TableForm::of(&item).ok_or_else(|| fault("a-decided-item-has-a-table-row"))?;
+        if let Some(reduction) = reduce::not_preserving(reductions, form) {
+            return Ok(Some(settled(ReductionCause::NotPreserving {
+                reduction,
+                form: form.property_form(),
+            })));
+        }
+        if let Some(reduction) = reduce::unoffered(reductions, system) {
+            return Ok(Some(settled(ReductionCause::Unsupported { reduction })));
+        }
+        // A newly offered reduction must be applied; it cannot be silently dropped.
+        return Err(fault("protocol-offered-reductions-require-an-applied-reducer"));
     }
-    let form = TableForm::of(&item).ok_or_else(|| fault("a-decided-item-has-a-table-row"))?;
-    if let Some(reduction) = reduce::not_preserving(reductions, form) {
-        return Ok(Some(settled(ReductionCause::NotPreserving {
-            reduction,
-            form: form.property_form(),
-        })));
+    if let Some(name) = constraint {
+        if !system.model().has_constraint(name) {
+            return Err(ModelCheckRefusal::UnknownConstraint { name: name.to_owned() });
+        }
     }
-    if let Some(reduction) = reduce::unoffered(reductions, system) {
-        return Ok(Some(settled(ReductionCause::Unsupported { reduction })));
-    }
-    // A newly offered reduction must be applied; it cannot be silently dropped.
-    Err(fault("protocol-offered-reductions-require-an-applied-reducer"))
+    Ok(None)
 }
 
 /// An outcome the reduction pre-check settles, with no state explored.

@@ -372,7 +372,9 @@ where
     M: MemoryModel + Sync,
     M::Component: Send + Sync,
 {
-    if let Some(outcome) = super::check::protocol_reduction_precheck(item, options.reductions, system)? {
+    if let Some(outcome) =
+        super::check::protocol_reduction_precheck(item, options.reductions, system, options.constraint)?
+    {
         return Ok(outcome);
     }
     let ModelCheckItem::Clause { clause, letters } = item else {
