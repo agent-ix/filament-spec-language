@@ -979,7 +979,13 @@ fn assert_general_lower_half(world: &World, name: &str, fixture: &str) {
     }
 }
 
-#[trace("FR-204-AC-48", "FR-921-AC-30", "FSpec-FR-725-AC-10")]
+#[trace(
+    "FR-204-AC-48",
+    "FR-921-AC-30",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-10",
+    "FSpec-FR-725-AC-16"
+)]
 #[test]
 fn an_observed_surviving_clock_still_requires_the_general_route() {
     let world = two_phase(
@@ -991,7 +997,7 @@ fn an_observed_surviving_clock_still_requires_the_general_route() {
     assert_general_lower_half(&world, "Observed", "observed surviving y");
 }
 
-#[trace("FR-204-AC-45", "FR-921-AC-30")]
+#[trace("FR-204-AC-45", "FR-921-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
 #[test]
 fn unestablished_presence_and_aggregate_masks_keep_the_general_route() {
     let base = two_phase(
