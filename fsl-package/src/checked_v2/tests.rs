@@ -700,6 +700,7 @@ fn a_caller_raised_ir_node_ceiling_admits_past_the_ir_default() {
 #[trace("TC-738", "FR-264-AC-1")]
 #[test]
 fn a_100000_node_v2_read_clones_compares_formats_and_drops_on_a_small_stack() {
+    let _heavy = crate::heavy_test::heavy_test();
     const NODES: usize = 100_000;
     let labels: Vec<(String, String)> = (0..NODES)
         .map(|index| (format!("pkg::N{index}"), format!("N{index}")))

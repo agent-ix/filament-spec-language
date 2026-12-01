@@ -103,6 +103,8 @@ mod bare_world;
 #[cfg(feature = "std")]
 pub use bare_synthesis::{is_plan_synthesis, BareSynthesis, BareSynthesisObjective};
 mod checked;
+#[cfg(all(test, feature = "std"))]
+mod heavy_test;
 #[cfg(feature = "std")]
 mod checked_v2;
 #[cfg(feature = "std")]
