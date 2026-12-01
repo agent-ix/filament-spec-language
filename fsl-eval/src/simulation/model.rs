@@ -2549,16 +2549,9 @@ impl<'a> ModelSystem<'a> {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         #[cfg(feature = "engine-probe")]
         self.record_work(probe::ModelWorkEvent::RawStateEncode, 1);
-        let mut budget = UnmeteredModelKeyBudget;
-        let bytes = encode::bounded::model_bytes(
-            &self.model,
-            state,
-            self.typing(),
-            identity,
-            &mut budget,
-            &filament_exact::Cancel::default(),
-        )
-        .map_err(|error| match error {
+        let encoded =
+            encode::bounded::unmetered_model_bytes(&self.model, state, self.typing(), identity);
+        let bytes = encoded.map_err(|error| match error {
             ModelKeyError::Encoding(refusal) => refusal,
             ModelKeyError::Unsupported(reason) => {
                 crate::simulation::EncodingRefusal::NoEncoding(reason.to_owned())
@@ -2571,7 +2564,7 @@ impl<'a> ModelSystem<'a> {
                 ),
             ),
             ModelKeyError::Denied | ModelKeyError::Cancelled(_) => unreachable!(
-                "the unmetered state-key budget and fresh cancellation token cannot refuse"
+                "an unmetered state key has no caller admission or cancellation source"
             ),
         })?;
         Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
