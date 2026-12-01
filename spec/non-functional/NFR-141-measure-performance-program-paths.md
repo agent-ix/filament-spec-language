@@ -150,3 +150,22 @@ does not record production-source or seam revisions or SHAs.
 Verify AC-22 with its exact compile-time size assertion and a type-check test;
 AC-1 through AC-3's overall non-regression results are not evidence that the
 no-op seam itself has zero cost.
+
+## QSL-1921 AC-4 amendment proposal (not accepted)
+
+This paragraph is a proposal only; it does not change NFR-141-AC-4 or its
+acceptance threshold. Proposed QSL-1921-specific alternative: at M=1, allow
+candidate peak RSS up to 1.10 times the baseline median only when the same
+valid five-round session shows candidate replay-request latency improving over
+baseline by more than session noise and parse calls per source document do not
+increase. Keep the existing AC-4 threshold at M=10 and M=100. This would make
+the tradeoff explicit instead of treating lower memory as the only success
+measure.
+
+The earlier valid QSL-1928 M=1 session recorded +8.95% RSS with 0.72% noise.
+The post-fix session recorded +16.15% RSS and an apparent 18.30% latency gain,
+but used unmatched A and B probe executables and is not acceptance evidence.
+The proposed latency condition therefore requires a future valid session and
+is not demonstrated by these results. This proposal remains unvalidated; the
+existing acceptance criterion remains binding unless and until an owner
+accepts an amendment.
