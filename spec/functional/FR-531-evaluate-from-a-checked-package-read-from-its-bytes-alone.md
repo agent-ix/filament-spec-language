@@ -345,6 +345,34 @@ routes then read the bytes column too, so that one value exists per fact.
 
 ### Captured consuming-use locations
 
+The public emission operation SHALL own one finite use-location producer
+allowance, with independent caller settings `emit.use_location_work_units`
+and `emit.use_location_storage` (FR-255). Each defaults to 16777216 at the
+public limits/configuration boundary. Omitted producer settings in the
+compatibility `EmitLimits::new(output_bytes)` API resolve to these same
+published defaults; explicit zero remains zero. No helper SHALL choose a
+default, derive an allowance from output bytes, reuse an I2 read allowance,
+or retain the earlier S3 operation's meter as the new emission's allowance.
+
+The operation SHALL pass that single caller ledger and its original Cancel
+through root discovery, selected-edge traversal, occurrence inspection,
+source-map joins, native identity/text copies, row and scratch storage,
+sorting, and path interning/deltas. Each operation SHALL admit its work and
+requested storage before inspection, allocation or mutation; successful
+spend SHALL remain cumulative across roots and helpers without reset or
+refund. Native identity and text-copy costs SHALL use the existing native-row
+accounting owner. A callback denial SHALL retain its original cause; physical
+allocation failure and checked-size overflow SHALL remain distinct typed
+resource failures with their requested amount and producer locus. Denial or
+cancellation SHALL return no partial emission. The existing output-byte
+ceiling and later I2 reader allowances retain their separate scopes.
+
+A cached complete emission may reuse its already retained metadata without
+inventing another traversal or allocation charge. Each returned artifact still
+undergoes its ordinary output-byte admission. Exact producer-boundary controls
+SHALL use fresh source owners so a cache hit cannot conceal the work or storage
+operation under test.
+
 FSL SHALL emit FSpec FR-322's `checked_term_data.use_locations` from the
 original checking/lowering traversal. Each association retains the assigned
 expression occurrence, actual consuming edge, selected source region and
@@ -1318,6 +1346,7 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-65 | A native checked unit exercising every FSpec FR-322 consuming slot emits one complete, strict-reader-admitted use-location channel. Repeated equal expressions, a repeated occurrence reached through two parents, equal declarations with distinct claim occurrences, both hyper match domains and aggregate thresholds preserve their original captured associations. Rows follow structural declaration/claim/slot/visit order before held-ID conversion; final node indices and structural identities are unchanged. | Test (TC-1331) |
 | FR-531-AC-66 | A consuming use whose admitted source-map entry has multiple regions retains its explicitly selected original region, even when it is not the first listed region or its captured occurrence ordinal descends. Changing only a captured semantic source path changes the relative path rows and typed cursor result without changing graph identity or region. Removing a required row, changing its root/slot to a foreign use or selecting a region outside its source-map entry refuses at the provider's exact row locus before evaluation. | Test (TC-1331) |
 | FR-531-AC-67 | Deep and shared-use producer fixtures emit and read under finite caller limits without retaining every expanded full path. The measured complete native allowance succeeds; one-short work or storage admission preserves its typed first unpaid charge and yields no partial projection. A denied use-location cursor fuses, drops safely and restarts only under a fresh caller allowance. Existing function-body repeated-region/path and strict missing-row controls retain their original results. | Test (TC-1331) |
+| FR-531-AC-68 | For a fresh checked owner with multiple consuming roots and nested/shared formula and expression edges, the measured complete producer work and storage allowances each succeed exactly and one unit short returns the typed first unpaid producer locus, configured bound, attempted count and corresponding emit.use_location setting, with no emission. Roots that fit separately still deny when their combined spend exceeds the one operation allowance; explicit zero and original pre/during-operation cancellation are preserved. Native ID/text copies and path scratch/delta storage are admitted before allocation. Source cursor allocation failure and checked-size overflow retain distinct resource causes. Emission output bytes and later I2 limits remain independent. Public limits/configuration and the compatibility constructor expose the same finite published defaults; changing only one setting changes only its own allowance. | Test, Inspection |
 
 ## Dependencies
 
