@@ -423,6 +423,14 @@ const CORPUS: &[Entry] = &[
         forged: true,
     },
     Entry {
+        route: "R-37",
+        ticket: "QSL-3550",
+        file: "tests/it/protocol_counted_steps.rs",
+        test: "a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof",
+        asserts: "CertificateRule::WitnessFails",
+        forged: true,
+    },
+    Entry {
         route: "R-51",
         ticket: "QSL-3550",
         file: "tests/it/protocol_bounded_lasso/false_claim.rs",
@@ -604,7 +612,7 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
     assert_eq!(named.len(), CORPUS.len(), "a route has one corpus entry");
     assert_eq!(
         CORPUS.iter().filter(|entry| entry.forged).count(),
-        59,
+        60,
         "every entry forges a certificate or a witness except R-26 and R-28, which are decided violated"
     );
 }
@@ -613,7 +621,6 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
 /// fails naming each route without one.
 #[trace("FR-1051")]
 #[test]
-#[ignore = "QSL-3550: 1 of the 62 routes has no corpus entry yet (see the FR-1051 Status)"]
 fn every_route_of_the_routes_table_has_a_corpus_entry() {
     let covered: BTreeSet<String> = CORPUS.iter().map(|entry| entry.route.to_owned()).collect();
     let missing: Vec<String> = table_routes()
