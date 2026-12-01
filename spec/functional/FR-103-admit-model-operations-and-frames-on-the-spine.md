@@ -166,12 +166,13 @@ evaluates it; it is not discarded and it is not shape-checked only.
   clause's `origin`. The resolved operation clause's language and text come
   from the declaration named by the id; the `ClauseRef` language is copied
   from that declaration. If no clause in that same type's `clauses[]` has the
-  referenced id, intake SHALL refuse
-  `invalid_model_binding`/`malformed-declaration` at that exact `pre[i]` or
-  `post[i]` entry, retaining its source locus. Intake SHALL NOT guess a
-  language or synthesize a clause. Intake SHALL NOT parse the text. A package
-  whose operation declares no `pre` or `post` entry keeps an empty list for
-  it, as it does today.
+  referenced id, intake SHALL refuse `missing_declaration`/`missing-name` at
+  that exact `pre[i]` or `post[i]` entry, retaining its source locus. This
+  includes an id declared only by an ancestor or another type; operation
+  contract clause ids resolve only in the type that declares the operation.
+  Intake SHALL NOT guess a language or synthesize a clause. Intake SHALL NOT
+  parse the text. A package whose operation declares no `pre` or `post` entry
+  keeps an empty list for it, as it does today.
 - The spine `compile` driver SHALL parse each kept `quire`-language clause
   text at S1/S2 with the FR-146 expression parser that the unit `pre`/`post`
   clause path uses (FR-102), and SHALL hand the parsed `Expression`s to the S3
@@ -246,7 +247,7 @@ evaluates it; it is not discarded and it is not shape-checked only.
 | FR-103-AC-10 | Intake reads an operation's inline `redefines` property as the key of the operation it redefines: in a package where `Sub.size` declares `redefines` `ConfigVersion/size`, the admitted record of `Sub.size` names `ConfigVersion/size`, and `ConfigVersion.size`, which declares none, redefines nothing. | Test |
 | FR-103-AC-11 | A package declaring interface `Flow`, object types `Sys` and `Pump`, part `SysPump` (owner `Sys`, declared type `Pump`, multiplicity `[1, 1]`), port `PumpOut` (owner `SysPump`, interface type `Flow`, direction `out`, multiplicity `[1, 1]`) and allocation `PumpAlloc` (source `PumpOut`, target `SysPump`) admits and assembles with no `UnsupportedModelMember` refusal and no type-environment declaration for the three records. Intake reads `SysPump` as a Part record with that owner, type and multiplicity, `PumpOut` as a Port record with that owning part, interface type, direction and multiplicity, and `PumpAlloc` as an Allocation record with that source and target. A unit `model N` over it whose protocol declares `role r on N::PumpOut` checks, and the role's model member is `PumpOut`'s declaration key with `N`'s package selection. | Test (TC-3013) |
 | FR-103-AC-12 | Over FSpec TC-2054's `test/refunds` unit, `pre NoteBy using v on R::Order::note { present(secondApprover) }` checks; `present(secondApprover) implies deref(value(secondApprover)).badge > 0` checks; an unguarded `value(secondApprover) = firstApprover` refuses `undefined_expression`/`unproved-presence`; `deref(secondApprover).badge > 0` refuses `ill_typed`/`type-mismatch` at `deref(secondApprover)`. A `Desk` invariant calling `deref(self.order).note(self.staff)` checks and lowers to the same `semantic_graph` nodes and `checked_term_data` as `deref(self.order).note(self.staff, absent)`, its `dispatch_call` carrying the `none` literal as the third operand; `deref(self.order).note(self.staff, Some(self.staff))` checks; `deref(self.order).note()` refuses `ill_typed`/`type-mismatch` at the call naming `note` and position 0; the bare argument in `deref(self.order).note(self.staff, self.staff)` refuses `ill_typed`/`type-mismatch` at the second argument; and `deref(self.order).note(self.staff, absent, self.staff)` refuses `ill_typed`/`type-mismatch` at the call naming `note` and position 2 (FSpec FR-151-AC-20, FR-322-AC-476). | Test (TC-3040) |
-| FR-103-AC-13 | For K2's `OrderLifecycle/place`, intake resolves each `pre` and `post` id in `OrderLifecycle.clauses[]`, retaining the referenced clause's `language`, exact `text` and source origin in the corresponding `requires` or `ensures` record and preserving list order and position. The resolved language is copied from the declaration named by the id. A `pre` or `post` id absent from that same `clauses[]` refuses `invalid_model_binding`/`malformed-declaration` at the exact indexed operation entry (`Operation.pre[i]` or `Operation.post[i]`) and admits no operation record, even when another type declares the same id. An operation with no references keeps empty lists. | Test (TC-993) |
+| FR-103-AC-13 | For K2's `OrderLifecycle/place`, intake resolves each `pre` and `post` id in `OrderLifecycle.clauses[]`, retaining the referenced clause's `language`, exact `text` and source origin in the corresponding `requires` or `ensures` record and preserving list order and position. The resolved language is copied from the declaration named by the id. A `pre` or `post` id absent from that same `clauses[]` refuses `missing_declaration`/`missing-name` at the exact indexed operation entry (`Operation.pre[i]` or `Operation.post[i]`) and admits no operation record, even when an ancestor or another type declares the same id. An operation with no references keeps empty lists. | Test (TC-993) |
 
 ## Dependencies
 

@@ -43,6 +43,16 @@ fn assert_missing_name(
     member_path: &str,
     reference: Option<&str>,
 ) {
+    assert_missing_name_for(refusal, &id("OrderLifecycle"), path, member_path, reference);
+}
+
+fn assert_missing_name_for(
+    refusal: &ModelRefusal,
+    expected_node: &str,
+    path: &str,
+    member_path: &str,
+    reference: Option<&str>,
+) {
     assert_eq!(refusal.code, Code::MissingDeclaration);
     assert_eq!(refusal.cause.as_str(), "missing-name");
     let ModelRefusalCause::IntakeMissingDeclaration {
@@ -56,7 +66,7 @@ fn assert_missing_name(
         panic!("expected intake missing-name, got {refusal:?}");
     };
     assert_eq!(actual_member, &member(member_path));
-    assert_eq!(node, &id("OrderLifecycle"));
+    assert_eq!(node, expected_node);
     assert_eq!(actual.as_str(), path);
     if let Some(reference) = reference {
         assert_eq!(absent, &id(reference));
@@ -444,7 +454,7 @@ fn operation_pre_is_kept_as_requires_in_order() {
 #[trace("FR-103-AC-13", "TC-993")]
 #[test]
 fn operation_clause_id_missing_from_owner_refuses_at_entry() {
-    for (member, path) in [("pre", "Operation.pre[0]"), ("post", "Operation.post[0]")] {
+    for member in ["pre", "post"] {
         let document = mutate_k2(|document| {
             type_named_mut(document, "Fulfilment")["clauses"] =
                 json!([clause("Fulfilment", "MissingClause", "true")]);
@@ -453,8 +463,43 @@ fn operation_clause_id_missing_from_owner_refuses_at_entry() {
         });
         let refusals = intake_refusals(&document);
         assert_eq!(refusals.len(), 1, "{member}: {refusals:?}");
-        assert_malformed_at(&refusals[0], &id("OrderLifecycle/place"), path);
+        let member_path = format!("Operation.{member}[0]");
+        let type_position = document["types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|declaration| declaration["identity"] == id("OrderLifecycle"))
+            .unwrap();
+        let pointer = format!("/types/{type_position}/operations/0/{member}/0");
+        assert_missing_name_for(
+            &refusals[0],
+            &id("OrderLifecycle"),
+            &pointer,
+            &member_path,
+            Some("OrderLifecycle/MissingClause"),
+        );
     }
+}
+
+/// An ancestor's clause id is not a declaration of the operation's owner.
+#[trace("FR-103-AC-13", "TC-993")]
+#[test]
+fn operation_clause_id_declared_only_on_ancestor_refuses_at_entry() {
+    let mut document = k2();
+    let mut child = express_lifecycle("OrderLifecycle", &["Expedited"], "OrderLifecycle/Placed");
+    child["operations"][0]["pre"] = json!(["NotYetPlaced"]);
+    let position = document["types"].as_array().unwrap().len();
+    document["types"].as_array_mut().unwrap().push(child);
+
+    let refusals = intake_refusals(&document);
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_missing_name_for(
+        &refusals[0],
+        &id("ExpressLifecycle"),
+        &format!("/types/{position}/operations/0/pre/0"),
+        "Operation.pre[0]",
+        Some("ExpressLifecycle/NotYetPlaced"),
+    );
 }
 
 /// FR-103-AC-13: the retained language comes from the declaration matched by
