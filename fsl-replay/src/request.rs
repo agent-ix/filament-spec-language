@@ -55,7 +55,7 @@ impl StateEnvironment {
 
 /// Whether a replay request's stage-limits wire can carry this setting
 /// (FR-255 lifecycle caller-limit coverage).
-#[implements("FR-255-AC-24", "FR-263-AC-3", "FR-399-AC-5")]
+#[implements("FR-255-AC-24", "FR-255-AC-50", "FR-263-AC-3", "FR-399-AC-5")]
 pub(crate) const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
     !matches!(
         setting,
@@ -99,11 +99,33 @@ pub(crate) const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::MonitorMaxActivations
             | Setting::MonitorPreparationWorkUnits
             | Setting::MonitorPreparationStorage
-    ) && !setting.is_item_engine_setting()
+    ) && (is_graph_recheck_setting(setting) || !setting.is_item_engine_setting())
 }
 
-/// Test oracle for the settings the replay wire omits, independent of the
-/// production eligibility predicate.
+/// The certificate-check bounds a `ModelGraph` replay re-checks its zone
+/// certificate under (FR-255-AC-50).
+#[implements("FR-255-AC-50")]
+pub(crate) const fn is_graph_recheck_setting(setting: Setting) -> bool {
+    matches!(
+        setting,
+        Setting::CertificateCheckMaxCertificateEdges
+            | Setting::CertificateCheckMaxCertificateBytes
+            | Setting::ZoneCheckMaxCheckWork
+    )
+}
+
+/// The settings only a `ModelGraph` replay with a zone certificate carries
+/// (FR-255-AC-50); a function or application replay wire omits them.
+#[cfg(test)]
+pub(crate) const GRAPH_RECHECK_STAGE_LIMIT_NAMES: &[&str] = &[
+    "zone_check.max_check_work",
+    "certificate_check.max_certificate_edges",
+    "certificate_check.max_certificate_bytes",
+];
+
+/// Test oracle for the settings the function replay wire omits, independent
+/// of the production eligibility predicate; it includes
+/// [`GRAPH_RECHECK_STAGE_LIMIT_NAMES`].
 #[cfg(test)]
 pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "replay.input_bytes",
@@ -1127,6 +1149,22 @@ impl ReplayRequest {
         // Once, before the wire is taken apart: this is the value the call
         // runs under and any claim binds (FR-255 Behavior 10).
         let accounting_limits = wire.effective_accounting_limits();
+        // A replay takes the zone-certificate re-check bounds only when it
+        // re-checks a zone certificate (FR-255-AC-50).
+        let rechecks_certificate = matches!(
+            &wire.source,
+            ReplaySource::ModelGraph(envelope) if envelope.zone_certificate().is_some()
+        );
+        if !rechecks_certificate {
+            if let Some(name) = wire.stage_limits.keys().find(|name| {
+                matches!(
+                    SettingName::from_name(name),
+                    Some(SettingName::Stage(setting)) if is_graph_recheck_setting(setting)
+                )
+            }) {
+                return Err(ReplayRequestRefusal::StageLimitEntry { name: name.clone() });
+            }
+        }
         let stage_limits = StageLimits::decode(wire.stage_limits)?;
         let supplied_limits = wire.supplied_limits.unwrap_or_default();
 
@@ -1413,6 +1451,27 @@ mod tests {
         }
     }
 
+    #[trace("FR-255-AC-50")]
+    #[test]
+    fn a_replay_without_a_zone_certificate_refuses_the_recheck_bounds() {
+        for name in [
+            "certificate_check.max_certificate_edges",
+            "certificate_check.max_certificate_bytes",
+            "zone_check.max_check_work",
+        ] {
+            let mut request = wire(999);
+            request.stage_limits.insert(name.to_owned(), 7);
+            assert_eq!(
+                ReplayRequest::decode(request, ReplayLimits::default())
+                    .expect_err("a source with no zone certificate re-checks none"),
+                ReplayRequestRefusal::StageLimitEntry {
+                    name: name.to_owned()
+                },
+                "{name}"
+            );
+        }
+    }
+
     #[trace("TC-1250", "FR-255-AC-14")]
     #[test]
     fn a_replay_request_smt_encoding_entry_refuses_at_decode() {
@@ -1436,7 +1495,8 @@ mod tests {
     #[test]
     fn stage_limits_admit_only_settings_the_replay_wire_carries() {
         for setting in Setting::ALL {
-            let expected = !REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES.contains(&setting.name());
+            let expected = !REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES.contains(&setting.name())
+                || GRAPH_RECHECK_STAGE_LIMIT_NAMES.contains(&setting.name());
             assert_eq!(
                 StageLimits::default().with_named(setting.name(), 1).is_ok(),
                 expected,

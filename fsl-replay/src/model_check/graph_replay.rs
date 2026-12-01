@@ -86,7 +86,7 @@ pub fn replay_model_graph_with_cancel(
 
 /// [`replay_model_graph_with_temporal_selections`] with the caller's
 /// cancellation handle.
-#[implements("FR-170-AC-5", "FR-170-AC-7")]
+#[implements("FR-170-AC-5", "FR-170-AC-7", "FR-255-AC-50")]
 pub fn replay_model_graph_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -243,12 +243,20 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
                     _ => CertificateItem::Other,
                 },
                 certificate,
-                crate::CertificateCheckLimits::default(),
+                caller.engines.certificate,
                 cancel,
             )
             .map_err(|_| ReplayRefusal::ModelGraphMismatch {
                 member: "zone_certificate",
             })?;
+            if let Some(reached) = recheck_stop(&verdict) {
+                return Ok(crate::result::ReplayResult::ModelGraph(result(
+                    GraphReplaySettlement::Stopped(reached),
+                    Vec::new(),
+                    None,
+                    None,
+                )));
+            }
             match (verdict, decision) {
                 (_, Some(StateGraphCertificateDecision::Holds)) => Some(true),
                 (_, Some(StateGraphCertificateDecision::Violated)) => Some(false),
@@ -335,6 +343,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
 ///
 /// [`ReplayRefusal`] as [`replay_model_graph`] refuses, and a fault when the
 /// bytes or supply the analysis admitted do not admit again.
+#[implements("FR-255-AC-50")]
 pub fn replay_model_graph_from_package(
     wire: ReplayRequestWire,
     supply: crate::HandoffSupply<'_>,
@@ -466,7 +475,7 @@ pub fn replay_model_graph_from_package(
             .ok_or(ReplayRefusal::ModelGraphMismatch {
                 member: "zone_certificate",
             })?;
-        let (_, decision) = check_state_graph_certificate(
+        let (verdict, decision) = check_state_graph_certificate(
             ZoneCertificateRequest {
                 simulation,
                 model: &timing.model,
@@ -484,12 +493,20 @@ pub fn replay_model_graph_from_package(
                 _ => CertificateItem::Other,
             },
             certificate,
-            crate::CertificateCheckLimits::default(),
+            caller.engines.certificate,
             &Cancel::new(),
         )
         .map_err(|_| ReplayRefusal::ModelGraphMismatch {
             member: "zone_certificate",
         })?;
+        if let Some(reached) = recheck_stop(&verdict) {
+            return Ok(crate::result::ReplayResult::ModelGraph(result(
+                GraphReplaySettlement::Stopped(reached),
+                Vec::new(),
+                None,
+                None,
+            )));
+        }
         match decision {
             Some(StateGraphCertificateDecision::Holds) => Some(true),
             Some(StateGraphCertificateDecision::Violated) => Some(false),
@@ -513,6 +530,23 @@ pub fn replay_model_graph_from_package(
         model_limits.limits.max_states,
         model_limits.limits.max_transitions,
     )?))
+}
+
+/// The limit a state-graph certificate re-check stopped at, with its value:
+/// the replay settles `Stopped` naming it, and so its setting (FR-255-AC-50).
+#[implements("FR-255-AC-50")]
+fn recheck_stop(verdict: &ZoneCertificateVerdict) -> Option<ReachedLimit> {
+    match verdict {
+        ZoneCertificateVerdict::Stopped(crate::IncompleteCause::LimitReached {
+            limit,
+            value,
+            ..
+        }) => Some(ReachedLimit {
+            limit: *limit,
+            value: *value,
+        }),
+        _ => None,
+    }
 }
 
 pub(super) type Position = (ModelSimState, StateKey);

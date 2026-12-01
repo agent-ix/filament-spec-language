@@ -506,6 +506,275 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
     );
 }
 
+/// The replay recheck of a zone certificate runs under the request bounds.
+#[trace("FR-255-AC-50")]
+#[test]
+fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
+    use filament_exact::{Cancel, Integer};
+    use fsl_analyze::zone_check::{explore_timed_state_graph, ZoneCheckLimits};
+    use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
+    use fsl_replay::{GraphEvidence, ModelPath, TrapClosure};
+    use fsl_route::deadlock::{ItemObligation, ObligationKind};
+    let world = crate::timed_world::world(
+        &crate::timed_world::document(&["x"], &[("send", &["phase"])]),
+        "",
+        &format!(
+            "{DIRECT_DENSE}\
+            pre Enabled using v on M::Call::send {{ self.phase = 0 }}\n\
+            post SetPhase using v on M::Call::send {{ self.phase = 1 }}\n\
+            possible Reach using v over (c: M::Call) {{ c.phase = 1 }}\n\
+            possible Never using v over (c: M::Call) {{ c.phase = 2 }}\n"
+        ),
+    );
+    let request = world.request();
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("timed source");
+    let graph = explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
+        .expect("closed graph");
+    assert_eq!(graph.nodes.len(), 2, "phase 0 and phase 1");
+    assert_eq!(graph.edges.len(), 1, "the actual phase-changing operation");
+    let instance = fsl_eval::model_subject::ModelInstance {
+        population: request.universes[0].population.clone(),
+        key: "c".to_owned(),
+    };
+    let nodes = graph
+        .nodes
+        .iter()
+        .map(|node| fsl_replay::CertNode {
+            state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(
+                system
+                    .state_key(&node.state, filament_semantic_value::identity_limits::IdentityLimits::default())
+                    .expect("state key")
+                    .0,
+            ),
+            automaton_state: 0,
+            zone: fsl_replay::Zone::universe(2),
+            locked: false,
+            product: None,
+        })
+        .collect::<Vec<_>>();
+    let edges = graph
+        .edges
+        .iter()
+        .map(|edge| fsl_replay::CertEdge {
+            from: edge.from,
+            to: edge.to,
+            transition: Some(edge.transition.clone()),
+            part: Some(edge.part_index),
+            task_transition: None,
+            horizon: None,
+            silent: None,
+        })
+        .collect::<Vec<_>>();
+    let certificate =
+        |claim: &fsl_semantics::check::CheckedStateGraphClaim| fsl_replay::ZoneCertificate {
+            obligation: ItemObligation {
+                subject: (),
+                kind: ObligationKind::StateGraphAuthored(
+                    claim.occurrence().expect("occurrence").clone(),
+                ),
+                reductions: Default::default(),
+            },
+            scale: Integer::one(),
+            lu_bounds: fsl_replay::LuBounds {
+                lower: vec![None],
+                upper: vec![None],
+            },
+            nodes: nodes.clone(),
+            edges: edges.clone(),
+            initials: graph.initials.clone(),
+            components: None,
+            non_zeno: None,
+            divergence: None,
+            admitted: None,
+            state_graph: None,
+            refinement: None,
+            task_product: None,
+        };
+    let replay = |claim: &fsl_semantics::check::CheckedStateGraphClaim,
+                  certificate,
+                  bytes: Option<u64>| {
+        let occurrence = claim.occurrence().expect("occurrence").clone();
+        let obligation = fsl_package::ObligationIdentity::new(occurrence.node().clone(), None, 0);
+        let envelope = fsl_replay::GraphEvidenceEnvelope::new(
+            obligation.clone(),
+            ItemObligation {
+                subject: fsl_replay::SubjectIdentity::of(&fsl_eval::model_subject::ModelSubject {
+                    simulation: request.clone(),
+                    proof_bounds: Vec::new(),
+                }),
+                kind: ObligationKind::StateGraphAuthored(occurrence.clone()),
+                reductions: Default::default(),
+            },
+            occurrence.clone(),
+            occurrence.node().clone(),
+            Vec::new(),
+            request.meter,
+            Vec::new(),
+            fsl_foundation::BackendId::new("en-1"),
+            GraphEvidence::Trap {
+                stem: ModelPath {
+                    initial: 0,
+                    steps: Vec::new(),
+                },
+                closure: TrapClosure::StateGraph,
+                over: vec![instance.clone()],
+            },
+        )
+        .with_zone_certificate(certificate);
+        let mut wire = crate::model_settle_support::request(
+            &world.package,
+            &[],
+            &world.document,
+            world.snapshots.iter(),
+            &world.unit,
+        );
+        wire.replay_target = fsl_replay::RequestTargetWire::default();
+        wire.obligation_identity = obligation;
+        wire.backend = "en-1".to_owned();
+        wire.accounting_limits = request.meter;
+        wire.source = fsl_replay::ReplaySource::ModelGraph(Box::new(envelope));
+        if let Some(bytes) = bytes {
+            wire.stage_limits.insert(
+                fsl_foundation::Setting::CertificateCheckMaxCertificateBytes
+                    .name()
+                    .to_owned(),
+                bytes,
+            );
+        }
+        fsl_replay::replay_model_graph(
+            wire,
+            &fsl_replay::ModelTraceSubject {
+                timed: Some(fsl_replay::TimedReplay {
+                    model: "M".to_owned(),
+                    exploration: Default::default(),
+                    max_clocks: DEFAULT_MAX_CLOCKS,
+                    digital: false,
+                }),
+                initial: request.initial.clone(),
+                universes: request.universes.clone(),
+                expansion: request.expansion,
+                stutter_closure: false,
+            },
+            fsl_replay::ReplayLimits::default(),
+        )
+    };
+    let reach = world
+        .package
+        .graph()
+        .state_graph_claim("Reach")
+        .expect("Reach");
+    let valid = certificate(reach);
+    let over = system
+        .bound_reference(reach.over().expect("over").object.clone(), &instance)
+        .expect("bound c");
+    assert_eq!(
+        fsl_replay::check_zone_certificate(
+            fsl_replay::ZoneCertificateRequest {
+                simulation: request.clone(),
+                model: "M",
+                max_clocks: DEFAULT_MAX_CLOCKS,
+                item: fsl_replay::CertifiedItem::StateGraph {
+                    claim: reach,
+                    over: Some(&over)
+                },
+            },
+            &valid.obligation,
+            |obligation| match &obligation.kind {
+                ObligationKind::StateGraphAuthored(occurrence) =>
+                    fsl_replay::CertificateItem::StateGraph(occurrence),
+                _ => fsl_replay::CertificateItem::Other,
+            },
+            &valid,
+            fsl_replay::CertificateCheckLimits::default(),
+            &Cancel::new()
+        )
+        .expect("valid certificate checked"),
+        fsl_replay::ZoneCertificateVerdict::Accepted
+    );
+    let never = world
+        .package
+        .graph()
+        .state_graph_claim("Never")
+        .expect("Never");
+    let over = system
+        .bound_reference(never.over().expect("over").object.clone(), &instance)
+        .expect("bound c");
+    let certificate = certificate(never);
+    let direct = |bytes: u64| {
+        fsl_replay::check_state_graph_certificate(
+            fsl_replay::ZoneCertificateRequest {
+                simulation: request.clone(),
+                model: "M",
+                max_clocks: DEFAULT_MAX_CLOCKS,
+                item: fsl_replay::CertifiedItem::StateGraph {
+                    claim: never,
+                    over: Some(&over),
+                },
+            },
+            &certificate.obligation,
+            |obligation| match &obligation.kind {
+                ObligationKind::StateGraphAuthored(occurrence) => {
+                    fsl_replay::CertificateItem::StateGraph(occurrence)
+                }
+                _ => fsl_replay::CertificateItem::Other,
+            },
+            &certificate,
+            fsl_replay::CertificateCheckLimits {
+                max_certificate_bytes: bytes,
+                ..fsl_replay::CertificateCheckLimits::default()
+            },
+            &Cancel::new(),
+        )
+        .map(|(verdict, _)| verdict)
+    };
+    let stopped_at = |bytes: u64| {
+        fsl_replay::ZoneCertificateVerdict::Stopped(fsl_replay::IncompleteCause::LimitReached {
+            limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
+            value: bytes,
+            required: None,
+        })
+    };
+    let replayed_at = |bytes: u64| match replay(never, certificate.clone(), Some(bytes)) {
+        Ok(fsl_replay::ReplayResult::ModelGraph(result)) => result.settlement,
+        other => panic!("replay at {bytes} bytes: {:?}", other.map(|_| ())),
+    };
+    let stopped_replay = |bytes: u64| {
+        fsl_replay::GraphReplaySettlement::Stopped(fsl_replay::ReachedLimit {
+            limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
+            value: bytes,
+        })
+    };
+    // At one byte the direct check and the replay's re-check stop at the same
+    // limit and value; the replay names the limit and so its setting.
+    assert_eq!(direct(1).expect("direct check"), stopped_at(1));
+    assert_eq!(replayed_at(1), stopped_replay(1));
+    assert!(
+        replay(never, certificate.clone(), None).is_ok(),
+        "unbounded, the replay accepts the certificate"
+    );
+    // A bound the direct check accepts is a bound the replay accepts, and one
+    // byte less stops both: the bound in force is the request's, not the
+    // default's.
+    let (mut low, mut high) = (1_u64, 1_u64 << 20);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if matches!(
+            direct(mid).expect("direct check"),
+            fsl_replay::ZoneCertificateVerdict::Stopped(_)
+        ) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    let charged = low;
+    assert!(charged > 1, "the certificate charges more than one byte");
+    assert_eq!(direct(charged - 1).expect("direct check"), stopped_at(charged - 1));
+    assert_eq!(replayed_at(charged - 1), stopped_replay(charged - 1));
+    assert_eq!(replayed_at(charged), fsl_replay::GraphReplaySettlement::Reproduced);
+}
+
 /// The Counter domain package with no operation.
 fn still_document() -> Vec<u8> {
     crate::model_world::still_counter().document
