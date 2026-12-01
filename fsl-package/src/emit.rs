@@ -2360,8 +2360,7 @@ impl<'g> Candidate<'g> {
                     fsl_foundation::node_wire::discard_node_json(value);
                     Ok::<std::sync::Arc<str>, EmitRefusal>(label.map_err(encoding)?.into())
                 })
-                .transpose()?
-                .map(std::sync::Arc::from),
+                .transpose()?,
             declaration: node.declaration().map(|segments| CheckedDeclaration {
                 qualified_name: segments
                     .iter()

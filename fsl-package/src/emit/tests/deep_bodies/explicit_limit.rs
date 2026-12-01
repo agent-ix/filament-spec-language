@@ -144,8 +144,12 @@ fn checked_family(family: Family, count: usize) -> (String, CheckedPackage) {
     (text, CheckedPackage::link(graph))
 }
 
-/// Resident and high-water resident set size, printed at a named stage.
+/// Resident and high-water resident set size, printed at a named stage when
+/// `QSL_2894_RSS` is set.
 fn rss(family: Family, count: usize, stage: &str) {
+    if std::env::var_os("QSL_2894_RSS").is_none() {
+        return;
+    }
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     let kib = |key: &str| {
         status

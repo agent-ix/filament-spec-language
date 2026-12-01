@@ -841,21 +841,14 @@ impl DeepSum {
     }
 }
 
-/// Resident and high-water resident set size, printed at a named stage.
+/// High-water resident set size, printed at a named stage when `QSL_2894_RSS`
+/// is set.
 fn rss(terms: usize, stage: &str) {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let kib = |key: &str| {
-        status
-            .lines()
-            .find_map(|line| line.strip_prefix(key))
-            .map_or("?", |rest| rest.trim().trim_end_matches(" kB").trim())
-            .to_owned()
-    };
-    eprintln!(
-        "RSS scenario=deep_sum terms={terms} stage={stage} vm_rss_kb={} vm_hwm_kb={}",
-        kib("VmRSS:"),
-        kib("VmHWM:")
-    );
+    if std::env::var_os("QSL_2894_RSS").is_none() {
+        return;
+    }
+    let hwm = fsl_bench::rss::peak_rss_kib().map_or_else(|| "?".to_owned(), |kib| kib.to_string());
+    eprintln!("RSS scenario=deep_sum terms={terms} stage={stage} vm_hwm_kb={hwm}");
 }
 
 /// The `replay.input_bytes` bound the deep requests fit under.

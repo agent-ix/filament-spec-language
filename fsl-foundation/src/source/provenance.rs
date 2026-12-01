@@ -285,8 +285,11 @@ impl NodeOccurrences {
     fn insert(&mut self, mapped: Mapped) -> Result<(), Mapped> {
         match self {
             Self::One(first) if first.0.origin() == mapped.0.origin() => Err(mapped),
-            Self::One(first) => {
-                let first = first.clone();
+            Self::One(_) => {
+                let first = match std::mem::replace(self, Self::Many(BTreeMap::new())) {
+                    Self::One(first) => first,
+                    Self::Many(_) => return Err(mapped),
+                };
                 *self = Self::Many(BTreeMap::from(
                     [first, mapped].map(|mapped| (mapped.0.origin().clone(), mapped)),
                 ));
