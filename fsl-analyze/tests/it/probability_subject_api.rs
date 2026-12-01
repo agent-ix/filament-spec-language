@@ -31,9 +31,8 @@ fn accepted(check: &Result<ExactProbabilityCertificateCheck, ProbabilityDocument
 
 /// The identity the checker derives from `name`'s claim among the claims the
 /// route's subject binds: each route names its claims by its own node.
-/// The package route reads only exact eventuality claims (the other forms are
-/// pending package forms), so it holds no claim of any other form: assert that
-/// and tell the caller to skip the route.
+/// Forms outside the package projection stay pending: assert that the named
+/// unsupported claim is absent before returning from that route.
 pub(crate) fn package_route_lacks(
     route: &str,
     claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
@@ -398,7 +397,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
     });
 }
 
-#[trace("FR-1051-AC-24", "FR-201-AC-47")]
+#[trace("FR-1051-AC-24", "FR-201-AC-47", "FR-940-AC-58")]
 #[test]
 fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
     let world = World::new(&prob_world::link(FAIR));
@@ -421,9 +420,10 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
             Err(ProbabilityDocumentError::IdentityMismatch),
             "{route}: the bounded-fair entry refuses another list"
         );
-        if package_route_lacks(route, claims, name) {
-            return;
-        }
+        assert!(
+            claims.iter().any(|claim| claim.name == name),
+            "{route}: the bounded-fair claim is projected"
+        );
         for phase in [
             BoundedFairProbabilityPhase::Intake,
             BoundedFairProbabilityPhase::Declaration,

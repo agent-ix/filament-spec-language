@@ -38,8 +38,9 @@ analysis and the answer of an external tool agree. The external tools are
 test oracles only; no verdict reads their output.
 
 This requirement narrows ADR-028 CE-7 and ADR-026 CF-6. CE-7, as ADR-038 amended it, says the
-EN-5 checker shares the concrete run alone; the EN-1 translations it still
-shares on main are the recorded exception S-1, to be removed. CF-6 makes only the zone checker's
+EN-5 checker shares the concrete run alone; it derives its own bounded monitor
+and keys. The EN-1 translations other checkers still share are the recorded
+exception S-1, to be removed. CF-6 makes only the zone checker's
 DBM operations separate code; here every function outside the trusted base
 is separate. It generalises FR-921 item 7 (no monitor shared by the
 timed-product producer and checker) to every checker of FR-282's table and
