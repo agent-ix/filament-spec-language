@@ -2580,7 +2580,7 @@ fn claim_stated(name: &str, confidence: &str, body: &str) -> String {
 
 fn projected_bounded_claim(
     body: &str,
-    remove_profile: bool,
+    profiles: Option<&[fsl_semantics::check::TemporalProfile]>,
 ) -> Result<fsl_semantics::check::PackageProbabilityClaimForm, crate::BareClauseRefusal> {
     let statement = claim_stated("Bounded", "", body);
     let package = claims_package(&[STEADY, &statement]);
@@ -2589,8 +2589,14 @@ fn projected_bounded_claim(
         .unwrap()
         .clone();
     let mut emission = emit_checked(&package).unwrap();
-    if remove_profile {
-        emission.temporal_rows.profile_selections.clear();
+    if let Some(profiles) = profiles {
+        emission.temporal_rows.profile_selections = profiles
+            .iter()
+            .map(|profile| CheckedSelection {
+                role: CheckedSelectionRole::TemporalProfile,
+                definition: profile_definition(*profile),
+            })
+            .collect();
     }
     let mut evidence = read_evidence(&emission);
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
@@ -2616,6 +2622,7 @@ fn projected_bounded_claim(
 #[trace("FR-940-AC-39", "FR-940-AC-58")]
 #[test]
 fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pending() {
+    use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
     for (formula, horizon) in [
         ("holds(true)", 0),
         ("eventually[0,2] holds(true)", 2),
@@ -2623,7 +2630,7 @@ fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pendin
         ("eventually[0,100] always[0,10] holds(true)", 110),
     ] {
         let body = format!("{{ probability >= 0.5 [ {formula} ] }}");
-        let form = projected_bounded_claim(&body, false).unwrap();
+        let form = projected_bounded_claim(&body, None).unwrap();
         assert_eq!(
             form.profile.identity(),
             "filament.temporal.event-position.false-extension/v1"
@@ -2631,13 +2638,22 @@ fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pendin
         assert!(
             matches!(form.form, fsl_semantics::check::PackageProbabilityClaimBody::Formula { horizon: actual, .. } if actual == horizon)
         );
-        assert!(matches!(
-            projected_bounded_claim(&body, true),
-            Err(crate::BareClauseRefusal::Pending {
-                fact: "probabilistic-bounded-profile",
-                ..
-            })
-        ));
+        for profiles in [
+            &[][..],
+            &[InfiniteTrace][..],
+            &[EventPositionFalseExtension, InfiniteTrace][..],
+        ] {
+            assert!(
+                matches!(
+                    projected_bounded_claim(&body, Some(profiles)),
+                    Err(crate::BareClauseRefusal::Pending {
+                        fact: "probabilistic-bounded-profile",
+                        ..
+                    })
+                ),
+                "profile selections {profiles:?}"
+            );
+        }
     }
     for (body, fact) in [
         (
@@ -2650,7 +2666,7 @@ fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pendin
         ),
     ] {
         assert!(
-            matches!(projected_bounded_claim(body, false), Err(crate::BareClauseRefusal::Pending { fact: actual, .. }) if actual == fact)
+            matches!(projected_bounded_claim(body, None), Err(crate::BareClauseRefusal::Pending { fact: actual, .. }) if actual == fact)
         );
     }
 }
