@@ -288,10 +288,10 @@ where
 }
 
 fn one() -> Rational {
-    Rational::from_integer(Integer::from(1))
+    Rational::from_integer(Integer::from(1_u64))
 }
 fn zero() -> Rational {
-    Rational::from_integer(Integer::from(0))
+    Rational::from_integer(Integer::from(0_u64))
 }
 
 impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
