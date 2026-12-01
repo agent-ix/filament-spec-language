@@ -2925,7 +2925,12 @@ fn add_target_modules(
     target: &str,
     root: &str,
 ) -> Result<()> {
-    for (module, _) in modules_in_root(workspace_root, package, target, root)? {
+    let modules = modules_in_root(workspace_root, package, target, root)?;
+    if modules.iter().any(|(module, _)| module.is_empty()) {
+        add_unfiltered_target(recipe, package, target);
+        return Ok(());
+    }
+    for (module, _) in modules {
         add_integration_target(recipe, package, target, module);
     }
     Ok(())
@@ -6398,7 +6403,7 @@ mod tests {
         assert!(recipe.selectors.iter().any(|selector| {
             selector.package == "fsl-semantics"
                 && selector.target == TestTarget::Integration("it_model_dispatch".to_owned())
-                && selector.filter.as_deref() == Some("")
+                && selector.filter.is_none()
         }));
     }
 
