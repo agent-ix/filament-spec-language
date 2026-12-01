@@ -291,9 +291,17 @@ The following statements are proposed obligations only.
 The source route uses checked bodies and the native model evaluator. The
 strict-package route uses admitted slot and binder identities, admitted model
 observation and explicit reference provenance; it has no source fallback.
-This proposal covers the capabilities each native route already admits,
-including source activation and source/package origin captures. It does not
-introduce package activation or a refusal of a supported protocol.
+Source activation and source/package ordered origin captures have native
+production sites. Package bytes also expose `ClauseActivation::Each`, but the
+current package runtime program does not retain activation or its binder slot.
+The package program's control conversion also falls back to `Unsupported` for
+`Event`, `Effect` and `Commit`. These are unresolved route gaps, not evidence
+that admitted package activation or prior-event controls are outside this work.
+The design and implementation must reconcile the actual admitted and
+advertised capabilities with the full source/strict-package context contract.
+This proposal waives no activation, capture or prior-event control and adds no
+unsupported-protocol policy; substituting a prior attempt merely to avoid a
+prior-event route gap does not satisfy the proposed prior-event criterion.
 
 ### Proposed accounting and terminal behavior
 
@@ -348,7 +356,7 @@ and criterion rather than derive its expected answer from the producer.
 |----|----------|--------------|
 | FR-226-AC-7 | **PROPOSED, NOT ACCEPTED:** On source and strictly admitted package routes, a prior event constrained to true admits the later writer constrained by that binder; its false control admits none. A prior actual operation-result binder has the same correlation, while an unread result-free binder remains admitted without a fabricated result. Both routes retain exact Enabled sharing and warning pairs. | Test |
 | FR-226-AC-8 | **PROPOSED, NOT ACCEPTED:** With ancestors constrained by `b = a`, the later constraint `a and not b` admits no writer and the `a = b` control admits the expected writer. Separate true/false scalar domains do not permit recombination into an incompatible joint frame. | Test |
-| FR-226-AC-9 | **PROPOSED, NOT ACCEPTED:** Ordered frozen captures retain a later capture's dependence on the earlier value through fork/all-join and subsequent model mutation. Source activation guards and trigger-dependent captures never join across instance starts or reused instance ordinals; strict-package origin captures preserve admitted binder/reference provenance. Every supported fixture admits before its sharing or warnings are checked. | Test |
+| FR-226-AC-9 | **PROPOSED, NOT ACCEPTED:** Ordered frozen captures retain a later capture's dependence on the earlier value through fork/all-join and subsequent model mutation. Activation guards and trigger-dependent captures never join across instance starts or reused instance ordinals, including admitted package forms. Strict-package captures preserve admitted binder/reference provenance. Actual admitted and advertised package activation capabilities are reconciled explicitly; ignoring an exposed activation or adding a new unsupported policy does not satisfy this control. Every supported fixture admits before its sharing or warnings are checked. | Test |
 | FR-226-AC-10 | **PROPOSED, NOT ACCEPTED:** A named send admitting only true supplies true to its unconstrained receive: downstream `sent and not received` admits no writer and `sent and received` admits the expected writer. Another send of false on the same channel cannot supply the named receive. Sender and receiver constraints over a shared prior binder retain the same correlated ancestor on both routes. | Test |
 | FR-226-AC-11 | **PROPOSED, NOT ACCEPTED:** A repeated sender may leave an older payload opposite to its visible current binding, and the receiver may consume that older native occurrence. Maximum-zero and one-occurrence controls cannot invent a second occurrence. Equal-valued occurrences, re-forked paths and reused instance ordinals do not join different origin histories. Duplicate deliveries retain their sender evidence; loss, receipt and finish release it after its last consumer. Native runtime keys and replay identities remain equal to their uninstrumented controls. | Test |
 | FR-226-AC-12 | **PROPOSED, NOT ACCEPTED:** Initial Refuted and early Inconclusive results retain the exact later structural warning pairs of their completed diagnostic control. For `Lx; F; Sy`, rejecting every no-write acquire application of `F` preserves `(Lx, Sy)`; admitting that acquire removes it. The diagnostic does not require the runtime to pass the disabled `F`. Completed diagnostics change no verdict evidence or obligation identity. | Test |
