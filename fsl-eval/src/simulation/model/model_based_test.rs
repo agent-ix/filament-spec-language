@@ -2639,21 +2639,23 @@ fn run_model_based_contract_clause(
         &stops,
     ) {
         Ok(partitions) => partitions,
-        Err(ModelBasedTestError::OracleDisagreement { .. }) => {
-            return tool_failure_record(
-                system,
-                &clause.name,
-                sampler,
-                seed,
-                max_cases,
-                max_trace_length,
-                max_value_bits,
-                position_limit,
-                reachability_limits,
-                ModelBasedTestDefect::OracleDisagreement,
-            );
-        }
-        Err(error) => return Err(error),
+        Err(error) => match error.tool_failure_defect() {
+            Some(defect) => {
+                return tool_failure_record(
+                    system,
+                    &clause.name,
+                    sampler,
+                    seed,
+                    max_cases,
+                    max_trace_length,
+                    max_value_bits,
+                    position_limit,
+                    reachability_limits,
+                    defect,
+                );
+            }
+            None => return Err(error),
+        },
     };
     run_model_based_with_oracle(
         system,
