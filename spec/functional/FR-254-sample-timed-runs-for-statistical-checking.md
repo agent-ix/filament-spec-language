@@ -113,13 +113,14 @@ server is available. Each estimate comes with its confidence and the grid
   predicate that writes `self`.
 - A claim predicate SHALL read only an own, unguarded clock place of the
   `over` object, in a model whose source is `time dense` (FR-230 "Clocks and
-  resets"). S3 SHALL refuse the other clock shapes, each emitting no package:
-  a claim over a `time tick` model that reads a clock, at the clock field,
-  `invalid_timed_model`/`clock-without-dense-time` (FR-230), since a `Clock`
-  field has no admitted place there and the claim has no read to refuse; and a
-  claim that reads a bit place (an `Option<Clock>` field) or a case place (a
-  union case's `Clock` payload) of the object, `unsupported_construct`/
-  `not-yet-implemented` at the read.
+  resets"). S3 SHALL refuse these clock shapes, each emitting no package: a
+  claim over a `time tick` model that reads a clock, at the model's time
+  declaration, `invalid_timed_model`/`clock-without-dense-time` (FR-230;
+  the package field carries no span, STD-493), since the unit stops at that
+  refusal and the claim has no read to refuse; and a claim that reads a bit
+  place (an `Option<Clock>` field) or a case place (a union case's `Clock`
+  payload) of the object, `unsupported_construct`/`not-yet-implemented` at the
+  read.
 - **Clock-reading start.** If a `time dense` sample reaches an idle tail
   before its window has started, and "a `when` guard or an `elapsed`
   measure's `A` that reads a clock can still start it at a stutter position
@@ -279,7 +280,7 @@ server is available. Each estimate comes with its confidence and the grid
 | FR-254-AC-16 | The analysis of a clock-reading claim read from a checked package settles a typed pending result, never a verdict or a measurement (FSpec TC-353 PF-34): an `analyze` run over the package naming the claim is refused `unsupported_construct`/`not-yet-implemented`, writing no item. | Test (TC-709) |
 | FR-254-AC-17 | No output names a clock-reading claim's node that its package does not hold: emitting verification plans for a unit whose plan names such a claim, and an `analyze` run whose items name one, are each refused `unsupported_construct`/`not-yet-implemented`, writing no plan and no item. | Test (TC-709) |
 | FR-254-AC-18 | On `Wake` with `Call` also holding `ts: Timer [0, 2]` (`Timer.x: Clock`), `other: Call` and `v: Option<Clock>`, a claim over `(c: M::Call)` is refused at checking `unsupported_construct`/`not-yet-implemented` at the read, emitting no package, for each predicate that reads: through a population binder (`exists(d in M::calls: d.x >= 2 ms)`, alone or beside a read of `c`), a reference (`c.other.x`), a collection (`exists(t in c.ts: t.x >= 2 ms)`), a presence of its own or of another object's clock (`present(c.v)`, `present(c.other.v)`), or a clock in a predicate that writes `self`. The mixed predicate `c.x >= 1 ms and exists(d in M::calls: d.x >= 2 ms)` is refused at its first clock read `c.x`; a traversal whose body reads only data does not by itself make an own-clock predicate unsupported. | Test (TC-709) |
-| FR-254-AC-19 | On `Wake` with `Call` also holding `v: Option<Clock>` and `p: Phase` (`union Phase { Armed(Clock), Idle }`), a claim over `(c: M::Call)` is refused at checking `unsupported_construct`/`not-yet-implemented` at the read, emitting no package, for a predicate that reads a bit place (`present(c.v) and value(c.v) >= 1 ms`, or `present(c.v) and c.x >= 1 ms`) and for one that reads a case place (`present(c.p.Armed) and value(c.p.Armed) >= 1 ms`). A claim over `Wake` declared `time M tick M::Call::tick period 5 ms unit ms` that reads `c.x` is refused `invalid_timed_model`/`clock-without-dense-time` at the field `x` (FR-230) and emits no package, so it has no `not-yet-implemented` read. | Test (TC-709) |
+| FR-254-AC-19 | On `Wake` with `Call` also holding `v: Option<Clock>` and `p: Phase` (`union Phase { Armed(Clock), Idle }`), a claim over `(c: M::Call)` is refused at checking `unsupported_construct`/`not-yet-implemented` at the read, emitting no package, for a predicate that reads a bit place (`present(c.v) and value(c.v) >= 1 ms`, or `present(c.v) and c.x >= 1 ms`) and for one that reads a case place (`present(c.p.Armed) and value(c.p.Armed) >= 1 ms`). A claim over `Wake` declared `time M tick M::Call::tick period 5 ms unit ms` that reads `c.x` is refused `invalid_timed_model`/`clock-without-dense-time` at the time declaration (FR-230; the package field has no span, STD-493), the only refusal, emitting no package, so it has no `not-yet-implemented` read. | Test (TC-709) |
 
 ## Dependencies
 
