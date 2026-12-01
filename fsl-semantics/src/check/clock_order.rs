@@ -9,6 +9,7 @@
 //! the bound as a number; the member key of FR-322 reads the same values.
 
 use filament_exact::Rational;
+use ix_trace_rs::implements;
 
 /// The maximum of a slot step: a bounded maximum sorts below `unbounded`.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -68,6 +69,7 @@ impl ClockConstraintOrder {
 /// the other sorts first. The checker orders the parts it keys with this, and
 /// the package writer orders the parts it writes with it, so both list them
 /// alike.
+#[implements("FR-254-AC-14")]
 #[must_use]
 pub fn clock_part_order<K: Ord>(left: &[K], right: &[K]) -> std::cmp::Ordering {
     left.cmp(right)
@@ -76,10 +78,11 @@ pub fn clock_part_order<K: Ord>(left: &[K], right: &[K]) -> std::cmp::Ordering {
 #[cfg(test)]
 mod tests {
     use super::clock_part_order;
+    use ix_trace_rs::trace;
     use std::cmp::Ordering;
 
     /// A part is compared by its key nodes in turn, a prefix first.
-    #[ix_trace_rs::trace("FR-254-AC-14")]
+    #[trace("FR-254-AC-14")]
     #[test]
     fn parts_compare_their_key_nodes_in_turn_and_a_prefix_first() {
         assert_eq!(clock_part_order(&[1, 2], &[1, 3]), Ordering::Less);
