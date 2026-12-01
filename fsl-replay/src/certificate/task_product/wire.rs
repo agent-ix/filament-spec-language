@@ -974,6 +974,7 @@ impl TaskProductCertificate {
     }
 }
 
+#[implements("FR-277-AC-13")]
 fn read_queue_bound<E: From<TaskProductShapeRefusal>>(
     value: &Value,
     pointer: &str,
