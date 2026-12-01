@@ -20,7 +20,7 @@ use ix_trace_rs::implements;
 mod diagnostic;
 pub use diagnostic::{
     DiagnosticBudget, DiagnosticGrant, DiagnosticMeter, DiagnosticUsage, DiagnosticWarningStream,
-    VerdictCancellation,
+    RequestDiagnostics, VerdictCancellation,
 };
 
 /// Why a [`Budget`] refused a charge.

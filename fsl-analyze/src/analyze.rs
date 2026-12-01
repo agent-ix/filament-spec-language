@@ -1179,6 +1179,9 @@ impl EngineBounds {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AnalyzeLimits {
+    /// Explicit request-wide diagnostic policy, separate from semantic budgets.
+    /// Absence supplies no diagnostic allowance and establishes no completion.
+    pub diagnostics: Option<fsl_foundation::budget::DiagnosticGrant>,
     /// The scalar evaluation budget.
     pub accounting: ScalarLimits,
     /// The snapshot observation budgets.
@@ -1211,13 +1214,15 @@ pub struct AnalyzeLimits {
 }
 
 impl AnalyzeLimits {
-    /// Every budget at its published default, with the caller's `deadline`.
+    /// Semantic budgets at their published defaults and the caller's deadline.
+    /// Diagnostic work has no default grant.
     #[implements("FR-281-AC-26")]
     #[must_use]
     pub fn published(deadline: DeadlineSupply) -> Self {
         let read =
             fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
         Self {
+            diagnostics: None,
             accounting: fsl_replay::spine::default_accounting(
                 fsl_replay::spine::DEFAULT_WORK_UNITS,
             ),

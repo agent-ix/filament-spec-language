@@ -8,6 +8,27 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::DiagnosticBudget;
 
+/// FR-331's closed request diagnostic selections, also used by native-analyze/1.
+/// The supplied grant is explicit even when every bound is zero.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct RequestDiagnostics {
+    /// The request's one load-buffering diagnostic grant.
+    pub load_buffering: DiagnosticGrant,
+}
+
+impl<'de> Deserialize<'de> for RequestDiagnostics {
+    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            load_buffering: DiagnosticGrant,
+        }
+        crate::serde_object::from_object::<D, Fields>(decoder).map(|fields| Self {
+            load_buffering: fields.load_buffering,
+        })
+    }
+}
+
 /// Explicit request-wide diagnostic policy; no member has an implicit default.
 ///
 /// Work and retention belong to one [`DiagnosticBudget`] shared by the request.
@@ -42,7 +63,9 @@ impl Serialize for DiagnosticGrant {
 impl<'de> Deserialize<'de> for DiagnosticGrant {
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-78")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
-        crate::serde_object::from_object::<D, GrantWire>(decoder).map(Self::from)
+        crate::serde_object::from_object::<D, GrantWire>(decoder)
+            .map(Self::from)
+            .map_err(|error| serde::de::Error::custom(alloc::format!("load_buffering: {error}")))
     }
 }
 
@@ -72,6 +95,7 @@ impl<'de> Deserialize<'de> for Count {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GrantWire {
+    #[serde(deserialize_with = "retained_bytes")]
     retained_bytes: Count,
     #[serde(deserialize_with = "crate::serde_object::from_object")]
     scalar_limits: ScalarsWire,
@@ -82,22 +106,86 @@ struct GrantWire {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExpansionWire {
+    #[serde(deserialize_with = "max_candidates")]
     max_candidates: Count,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScalarsWire {
+    #[serde(deserialize_with = "integer_bits")]
     integer_bits: Count,
+    #[serde(deserialize_with = "decimal_digits")]
     decimal_digits: Count,
+    #[serde(deserialize_with = "scale_expansion")]
     scale_expansion: Count,
+    #[serde(deserialize_with = "text_input_bytes")]
     text_input_bytes: Count,
+    #[serde(deserialize_with = "text_scalars")]
     text_scalars: Count,
+    #[serde(deserialize_with = "normalized_scalars")]
     normalized_scalars: Count,
+    #[serde(deserialize_with = "unit_edges")]
     unit_edges: Count,
+    #[serde(deserialize_with = "value_occurrences")]
     value_occurrences: Count,
+    #[serde(deserialize_with = "work_units")]
     work_units: Count,
+    #[serde(deserialize_with = "result_units")]
     result_units: Count,
+}
+
+fn named_count<'de, D: Deserializer<'de>>(decoder: D, name: &str) -> Result<Count, D::Error> {
+    Count::deserialize(decoder)
+        .map_err(|error| serde::de::Error::custom(alloc::format!("{name}: {error}")))
+}
+
+fn retained_bytes<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
+    named_count(decoder, "retained_bytes")
+}
+
+fn max_candidates<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
+    named_count(decoder, "expansion_limits.max_candidates")
+}
+
+fn integer_bits<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
+    named_count(decoder, "scalar_limits.integer_bits")
+}
+
+fn decimal_digits<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
+    named_count(decoder, "scalar_limits.decimal_digits")
+}
+
+fn scale_expansion<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
+    named_count(decoder, "scalar_limits.scale_expansion")
+}
+
+fn text_input_bytes<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
+    named_count(decoder, "scalar_limits.text_input_bytes")
+}
+
+fn text_scalars<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
+    named_count(decoder, "scalar_limits.text_scalars")
+}
+
+fn normalized_scalars<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
+    named_count(decoder, "scalar_limits.normalized_scalars")
+}
+
+fn unit_edges<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
+    named_count(decoder, "scalar_limits.unit_edges")
+}
+
+fn value_occurrences<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
+    named_count(decoder, "scalar_limits.value_occurrences")
+}
+
+fn work_units<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
+    named_count(decoder, "scalar_limits.work_units")
+}
+
+fn result_units<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
+    named_count(decoder, "scalar_limits.result_units")
 }
 
 impl From<DiagnosticGrant> for GrantWire {
@@ -212,10 +300,9 @@ mod tests {
             ] {
                 let mut changed = document.clone();
                 *changed.pointer_mut(&pointer).unwrap() = bad;
-                assert!(
-                    serde_json::from_value::<DiagnosticGrant>(changed).is_err(),
-                    "{pointer}"
-                );
+                let error = serde_json::from_value::<DiagnosticGrant>(changed).unwrap_err();
+                let member = pointer.rsplit('/').next().unwrap();
+                assert!(error.to_string().contains(member), "{pointer}: {error}");
             }
             let mut changed = document.clone();
             let (parent, key) = pointer.rsplit_once('/').unwrap();
@@ -251,9 +338,31 @@ mod tests {
             *changed.pointer_mut(parent).unwrap() = json!(values);
             assert!(serde_json::from_value::<DiagnosticGrant>(changed).is_err());
         }
-        assert!(serde_json::from_str::<DiagnosticGrant>(
-            r#"{"retained_bytes":"0","retained_bytes":"1"}"#
-        )
-        .is_err());
+        let encoded = serde_json::to_string(&document).unwrap();
+        let duplicate = encoded.replacen(
+            "\"retained_bytes\":",
+            "\"retained_bytes\":\"0\",\"retained_bytes\":",
+            1,
+        );
+        let error = serde_json::from_str::<DiagnosticGrant>(&duplicate).unwrap_err();
+        assert!(error.to_string().contains("duplicate field"), "{error}");
+    }
+
+    #[trace("FSpec-FR-331-AC-78", "FSpec-FR-520-AC-11")]
+    #[test]
+    fn diagnostic_request_wrapper_requires_its_one_explicit_grant() {
+        let document = json!({"load_buffering": authored()});
+        let read: RequestDiagnostics = serde_json::from_value(document.clone()).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), document);
+        for bad in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({"load_buffering": null}),
+            json!({"load_buffering": authored(), "extra": {}}),
+            json!([authored()]),
+        ] {
+            assert!(serde_json::from_value::<RequestDiagnostics>(bad).is_err());
+        }
     }
 }

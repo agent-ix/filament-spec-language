@@ -718,6 +718,9 @@ impl RequestKind for AnalyzeRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AnalyzeRequest {
+    /// FSpec FR-520/331: the explicit independent diagnostic grants.
+    #[serde(default, deserialize_with = "diagnostics")]
+    pub diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
     #[serde(default, deserialize_with = "from_object_opt")]
     pub program: Option<Program>,
     #[serde(default, deserialize_with = "from_object_opt")]
@@ -752,6 +755,13 @@ pub(super) struct AnalyzeRequest {
     pub limits: AnalyzeLimits,
     #[serde(default, deserialize_with = "deadline")]
     pub deadline_ms: Option<u64>,
+}
+
+fn diagnostics<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<fsl_foundation::budget::RequestDiagnostics>, D::Error> {
+    from_object_opt(decoder)
+        .map_err(|error| serde::de::Error::custom(format!("diagnostics: {error}")))
 }
 
 /// FR-850's `package` selection: the FR-517 handoff directory, beneath the
