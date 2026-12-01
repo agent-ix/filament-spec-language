@@ -11,7 +11,7 @@ fn send(claim: &str) -> crate::timed_world::World {
 #[test]
 fn d1a_step_horizon_includes_the_endpoint_position() {
     let (word, value) = exact_settled(&send(
-        "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 2 ms <= 2]",
+        "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]",
     ));
     assert_eq!((word.as_str(), value), ("proved", Some(ratio(1, 1))));
 }
@@ -29,7 +29,7 @@ fn d1b_step_horizon_censors_before_the_until_predicate() {
 #[test]
 fn d1c_step_horizon_fraction_uses_the_position_weights() {
     let (word, value) = exact_settled(&send(
-        "mean of (fraction holds(c.phase = 1) over [0, 2] weighted by cost) <= 0.25",
+        "mean of (fraction holds(c.phase = 1) over [0, 12 ms] weighted by cost) <= 0.25",
     ));
     assert_eq!((word.as_str(), value), ("refuted", Some(ratio(3, 4))));
 }

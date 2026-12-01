@@ -1276,7 +1276,7 @@ pub(super) fn activation_key(
 /// zero remaining-horizon rank (`["measure", "0", phase]`), since elapsed
 /// time rather than positions decides the horizon.
 #[implements("FR-204-AC-45")]
-fn checker_measure_key(
+pub(super) fn checker_measure_key(
     key: &ProbabilityProductKey,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let mut product: JsonValue =
@@ -1299,7 +1299,16 @@ fn checker_measure_key(
                     == Some("filament.simulation.state-key/v1")
         })
         .ok_or(ProbabilityDocumentError::Malformed)?;
-    let nested = state[1]
+    let state_payload = &state[1];
+    if state_payload.as_array().is_some_and(|digital| {
+        digital.len() == 7 && digital.first().and_then(JsonValue::as_str) == Some("digital")
+    }) {
+        // A bounded probability witness already carries the checker-facing
+        // digital state key. Only quantile measure keys have the additional
+        // inner product wrapper below.
+        return Ok(key.clone());
+    }
+    let nested = state_payload
         .as_array()
         .filter(|nested| {
             nested.len() == 8
@@ -1310,13 +1319,11 @@ fn checker_measure_key(
     let nested_state = nested
         .get(4)
         .filter(|nested_state| {
-            nested_state
-                .as_array()
-                .is_some_and(|state| {
-                    state.len() == 2
-                        && state.first().and_then(JsonValue::as_str)
-                            == Some("filament.simulation.state-key/v1")
-                })
+            nested_state.as_array().is_some_and(|state| {
+                state.len() == 2
+                    && state.first().and_then(JsonValue::as_str)
+                        == Some("filament.simulation.state-key/v1")
+            })
         })
         .ok_or(ProbabilityDocumentError::Malformed)?
         .clone();
@@ -1331,7 +1338,28 @@ fn checker_measure_key(
     {
         return Err(ProbabilityDocumentError::Malformed);
     }
+    let censored = monitor.get(2).and_then(JsonValue::as_str) == Some("censored");
     monitor[1] = JsonValue::Null;
+    if censored {
+        let step_measure = members
+            .get_mut(6)
+            .and_then(JsonValue::as_array_mut)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        if step_measure.len() != 3
+            || step_measure.first().and_then(JsonValue::as_str) != Some("steps")
+            || step_measure.get(1).and_then(JsonValue::as_bool) != Some(true)
+            || !step_measure
+                .get(2)
+                .and_then(JsonValue::as_array)
+                .is_some_and(|count| {
+                    count.len() == 1
+                        && count.first().and_then(JsonValue::as_str) == Some("censored")
+                })
+        {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
+        step_measure[2] = JsonValue::String("0".to_owned());
+    }
     let bytes = fsl_foundation::canonical_json::encode(&product)
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
@@ -1687,7 +1715,8 @@ pub(in crate::probability_certificate) fn replay(
         return Err(unsupported());
     }
     let scheduler = super::timed_scheduler_choices(&graph, witness)?;
-    if witness.initial_key != graph.initial {
+    let initial_key = checker_measure_key(&witness.initial_key)?;
+    if initial_key != graph.initial {
         return Err(Error::Refused);
     }
     let failing = matches!(measure.bound, Bound::AtLeast(_));
@@ -1701,10 +1730,10 @@ pub(in crate::probability_certificate) fn replay(
         .map(|path| {
             path.steps
                 .iter()
-                .map(|step| step.post_key.clone())
+                .map(|step| checker_measure_key(&step.post_key))
                 .collect()
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     let Some((kept, mass)) = super::price_witness_paths(
         &graph,
         &scheduler,

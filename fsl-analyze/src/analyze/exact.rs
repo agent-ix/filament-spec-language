@@ -4721,7 +4721,7 @@ fn replay_fair_refutation(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-203-AC-32")]
+#[implements("FR-203-AC-32", "FR-204-AC-45")]
 fn replay_produced_witness(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -4952,13 +4952,16 @@ fn replay_produced_witness(
                             continue;
                         }
                         for (transition, post) in draw.successors {
-                            if system
-                                .state_key(&post, filament_semantic_value::identity_limits::IdentityLimits::default())
+                            let post_model = system
+                                .state_key(
+                                    &post,
+                                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                )
                                 .ok()
-                                .map(|key| key.0)
-                                .as_ref()
-                                == Some(&to.model)
-                            {
+                                .map(|key| key.0);
+                            if post_model.as_ref().is_some_and(|actual| {
+                                replay_model_state_matches(to, actual.as_slice())
+                            }) {
                                 if let Err(issue) = witness_charge(
                                     &mut producer_meter,
                                     &mut producer_storage,
@@ -5089,6 +5092,72 @@ fn replay_produced_witness(
         limits,
         subject,
     )
+}
+
+/// Compare a concrete model successor with the model projection in its timed
+/// digital certificate key, or with the stored model key for an untimed state.
+#[implements("FR-204-AC-45")]
+fn replay_model_state_matches(key: &crate::exact_probabilistic::ProbKey, actual: &[u8]) -> bool {
+    let Some(certificate_state) = &key.certificate_state else {
+        return key.model == actual;
+    };
+    let Ok(product) = serde_json::from_slice::<serde_json::Value>(certificate_state.as_bytes())
+    else {
+        return false;
+    };
+    let Some(root) = product.as_array().filter(|root| root.len() == 8) else {
+        return false;
+    };
+    let Some(state) = root
+        .get(4)
+        .and_then(serde_json::Value::as_array)
+        .filter(|state| {
+            state.len() == 2
+                && state.first().and_then(serde_json::Value::as_str)
+                    == Some("filament.simulation.state-key/v1")
+        })
+    else {
+        return false;
+    };
+    let Some(nested) = state
+        .get(1)
+        .and_then(serde_json::Value::as_array)
+        .filter(|nested| {
+            nested.len() == 8
+                && nested.first().and_then(serde_json::Value::as_str)
+                    == Some("filament.probability-product-key/v1")
+        })
+    else {
+        return false;
+    };
+    let Some(nested_state) = nested
+        .get(4)
+        .and_then(serde_json::Value::as_array)
+        .filter(|state| {
+            state.len() == 2
+                && state.first().and_then(serde_json::Value::as_str)
+                    == Some("filament.simulation.state-key/v1")
+        })
+    else {
+        return false;
+    };
+    let Some(digital) = nested_state
+        .get(1)
+        .and_then(serde_json::Value::as_array)
+        .filter(|digital| {
+            digital.len() == 7
+                && digital.first().and_then(serde_json::Value::as_str) == Some("digital")
+        })
+    else {
+        return false;
+    };
+    let Some(model) = digital.get(1) else {
+        return false;
+    };
+    let Ok(actual) = serde_json::from_slice::<serde_json::Value>(actual) else {
+        return false;
+    };
+    &actual == model
 }
 
 /// The checker's own subject over the package `simulation` is over

@@ -5543,15 +5543,6 @@ mod time_window_exact {
     }
 
     fn settle(world: &crate::timed_world::World) -> AnalyzeRecord {
-        eprintln!(
-            "checked claim: {:#?}",
-            world
-                .package
-                .graph()
-                .probabilistic_model()
-                .claim("Probe")
-                .expect("the claim checks")
-        );
         analyze(fsl_analyze::analyze::exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             request(world),
