@@ -1111,6 +1111,32 @@ pub(super) fn decimal(text: &str) -> Result<u64, KeyRefusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-338-AC-4")]
+    #[test]
+    fn supplied_context_fields_have_a_bounded_canonical_codec() {
+        let mut context = StateContext {
+            root: ContextRoot::DeadlockFreedom,
+            profile: TemporalProfile::InfiniteTrace,
+            activation: ContextActivation::Infinite,
+            binding: Vec::new(),
+        };
+        let expected =
+            br#"[["deadlock-freedom"],"filament.temporal.infinite-trace/v1","infinite",[]]"#;
+        let bytes = u64::try_from(expected.len()).unwrap();
+        assert_eq!(context.canonical_bytes(bytes).unwrap(), expected);
+        assert_eq!(
+            context.canonical_bytes(bytes - 1),
+            Err(KeyRefusal::Encoding)
+        );
+        // Encoding supplies no admission or profile/activation inference.
+        context.activation = ContextActivation::Origin;
+        assert_eq!(
+            context.canonical_bytes(1024).unwrap(),
+            br#"[["deadlock-freedom"],"filament.temporal.infinite-trace/v1","origin",[]]"#,
+        );
+    }
 
     #[test]
     fn decimal_strings_are_canonical_and_in_the_u64_domain() {
