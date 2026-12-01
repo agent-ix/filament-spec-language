@@ -35,10 +35,11 @@ use fsl_eval::simulation::StateKey;
 use fsl_replay::{
     digital_probability_product_key, ClaimClock, ClockPlace, Corner, DigitalClockKey,
     DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail, ModelCheckLimit,
-    ProbabilityProductKey, RegionClock, RegionKey,
+    ProbabilityProductKey, RegionClock, RegionKey, TimedProbabilityForm,
+    TimedProbabilityObjective, TimedProbabilityRoute,
 };
 use fsl_semantics::check::{
-    ActivationGuard, BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedPredicate,
+    ActivationGuard, BinaryTemporal, Bound, BoundedMeasure, CheckedInterval, CheckedPredicate,
     CheckedProbabilisticClaim, ClaimActivation, ClockOp, ConvexPart, Event, FormulaNode, ProbForm,
     ProbScheduler, UnaryTemporal,
 };
@@ -135,7 +136,7 @@ fn lattice_undefined(
 /// route uses this only after its activation-prefix graph has identified a
 /// first activating timed state; the ordinary origin route always calls
 /// [`build`] and retains the source's complete initial set.
-#[implements("FR-204-AC-44")]
+#[implements("FR-204-AC-46")]
 pub(super) fn build_with_starts<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
@@ -209,7 +210,7 @@ fn configured<'s, 'a, 'c>(
     "FR-877-AC-15",
     "FR-877-AC-16",
     "FR-877-AC-17",
-    "FR-204-AC-44"
+    "FR-204-AC-46"
 )]
 fn configured_with_starts<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
@@ -573,7 +574,7 @@ enum Form<'c> {
 /// of a `steps` or `accumulate` measure, or a fraction's `P`.
 struct WindowForm<'c> {
     measure: WindowMeasure,
-    horizon: Rational,
+    horizon: WindowHorizon,
     reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
     reward: Option<Identifier>,
     /// The `on each` activation guard; absent for `on origin` and unguarded
@@ -584,9 +585,57 @@ struct WindowForm<'c> {
     on_each: bool,
     /// `mean of (fraction ...)`: terminal values, not an event.
     mean: bool,
+    /// A timed measure quantile consumes the same amount and activation
+    /// control as its comparison form, but the caller pays its quantile
+    /// transform from the accumulator.
+    quantile: bool,
+}
+
+#[derive(Clone, Debug)]
+enum WindowHorizon {
+    Elapsed(Rational),
+    Positions(u64),
+}
+
+impl WindowHorizon {
+    fn units(&self, scale: u64) -> Option<u64> {
+        match self {
+            Self::Elapsed(horizon) => units(horizon, scale),
+            Self::Positions(horizon) => Some(*horizon),
+        }
+    }
+
+    fn elapsed(&self) -> Option<&Rational> {
+        match self {
+            Self::Elapsed(horizon) => Some(horizon),
+            Self::Positions(_) => None,
+        }
+    }
+
+    fn positions(&self) -> bool {
+        matches!(self, Self::Positions(_))
+    }
 }
 
 impl WindowForm<'_> {
+    fn remaining(&self, clock: u64) -> u64 {
+        if self.horizon.positions() {
+            let remaining = match &self.horizon {
+                WindowHorizon::Positions(horizon) => horizon.saturating_sub(clock),
+                WindowHorizon::Elapsed(_) => 0,
+            };
+            if matches!(self.measure, WindowMeasure::Fraction { .. })
+                && matches!(&self.horizon, WindowHorizon::Positions(horizon) if clock <= *horizon)
+            {
+                remaining.saturating_add(1)
+            } else {
+                remaining
+            }
+        } else {
+            0
+        }
+    }
+
     /// The reading at a position from the form's truths.
     fn reading(&self, truths: &[bool]) -> Reading {
         let at = |index: usize| truths.get(index).copied().unwrap_or(false);
@@ -620,8 +669,12 @@ impl WindowForm<'_> {
 
 /// The time-window measure `claim` states, `None` for any other claim.
 #[implements("FR-875-AC-11")]
+#[implements("FR-204-AC-44", "FR-204-AC-45")]
 fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c>> {
     use fsl_semantics::check::{ClaimActivation, Weighting};
+    let timed_profile =
+        fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
+            == Some(fsl_semantics::check::TemporalProfile::Timed);
     // Every activation is read: an `on each` window starts per instance at
     // its first activating position (FR-875-AC-11).
     let weighted = |fraction: &'_ fsl_semantics::check::FractionMeasure| match (
@@ -645,18 +698,54 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
             BoundedMeasure::Steps {
                 from,
                 until,
+                within,
+                timed_within: None,
+            } if timed_profile => Some(WindowForm {
+                activation: claim.activation.guard(),
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                measure: WindowMeasure::Steps {
+                    bound: bound.clone(),
+                },
+                horizon: WindowHorizon::Positions(*within),
+                reads: interval(from.as_ref(), until.as_ref()),
+                reward: None,
+                mean: false,
+                quantile: false,
+            }),
+            BoundedMeasure::Accumulate {
+                reward,
+                from,
+                until,
+                within,
+                timed_within: None,
+            } if timed_profile => Some(WindowForm {
+                activation: claim.activation.guard(),
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                measure: WindowMeasure::Accumulate {
+                    bound: bound.clone(),
+                },
+                horizon: WindowHorizon::Positions(*within),
+                reads: interval(from.as_ref(), until.as_ref()),
+                reward: Some(reward.clone()),
+                mean: false,
+                quantile: false,
+            }),
+            BoundedMeasure::Steps {
+                from,
+                until,
                 timed_within: Some(h),
                 ..
             } => Some(WindowForm {
                 measure: WindowMeasure::Steps {
                     bound: bound.clone(),
                 },
-                horizon: h.clone(),
+                horizon: WindowHorizon::Elapsed(h.clone()),
                 reads: interval(from.as_ref(), until.as_ref()),
                 reward: None,
                 activation: claim.activation.guard(),
                 on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                 mean: false,
+                quantile: false,
             }),
             BoundedMeasure::Accumulate {
                 reward,
@@ -668,21 +757,29 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 measure: WindowMeasure::Accumulate {
                     bound: bound.clone(),
                 },
-                horizon: h.clone(),
+                horizon: WindowHorizon::Elapsed(h.clone()),
                 reads: interval(from.as_ref(), until.as_ref()),
                 reward: Some(reward.clone()),
                 activation: claim.activation.guard(),
                 on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                 mean: false,
+                quantile: false,
             }),
             BoundedMeasure::Fraction(fraction) => {
-                let (name, h) = weighted(fraction)?;
+                let (name, horizon) = match weighted(fraction) {
+                    Some((name, h)) => (name, WindowHorizon::Elapsed(h)),
+                    None if timed_profile && fraction.timed_window.is_none() => (
+                        fraction.weight.as_ref()?.reward()?.clone(),
+                        WindowHorizon::Positions(fraction.window),
+                    ),
+                    None => return None,
+                };
                 Some(WindowForm {
                     measure: WindowMeasure::Fraction {
                         weight: FractionWeight::Reward,
                         read: FractionRead::Compare(bound.clone()),
                     },
-                    horizon: h,
+                    horizon,
                     reads: vec![(
                         UndefinedRead::Predicate(super::PredicateRole::Target),
                         &fraction.predicate,
@@ -691,18 +788,26 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                     activation: claim.activation.guard(),
                     on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                     mean: false,
+                    quantile: false,
                 })
             }
             _ => None,
         },
         ProbForm::MeanOfFraction { fraction, .. } => {
-            let (name, h) = weighted(fraction)?;
+            let (name, horizon) = match weighted(fraction) {
+                Some((name, h)) => (name, WindowHorizon::Elapsed(h)),
+                None if timed_profile && fraction.timed_window.is_none() => (
+                    fraction.weight.as_ref()?.reward()?.clone(),
+                    WindowHorizon::Positions(fraction.window),
+                ),
+                None => return None,
+            };
             Some(WindowForm {
                 measure: WindowMeasure::Fraction {
                     weight: FractionWeight::Reward,
                     read: FractionRead::Mean,
                 },
-                horizon: h,
+                horizon,
                 reads: vec![(
                     UndefinedRead::Predicate(super::PredicateRole::Target),
                     &fraction.predicate,
@@ -711,15 +816,106 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 activation: claim.activation.guard(),
                 on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
                 mean: true,
+                quantile: false,
             })
         }
+        ProbForm::Quantile {
+            measure:
+                BoundedMeasure::Steps {
+                    from,
+                    until,
+                    within,
+                    timed_within: None,
+                },
+            threshold,
+            ..
+        } if timed_profile => Some(WindowForm {
+                activation: claim.activation.guard(),
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+            measure: WindowMeasure::Steps {
+                bound: threshold.clone(),
+            },
+            horizon: WindowHorizon::Positions(*within),
+            reads: interval(from.as_ref(), until.as_ref()),
+            reward: None,
+            mean: false,
+            quantile: true,
+        }),
+        ProbForm::Quantile {
+            measure:
+                BoundedMeasure::Steps {
+                    from,
+                    until,
+                    timed_within: Some(h),
+                    ..
+                },
+            threshold: threshold @ (Bound::AtMost(_) | Bound::AtLeast(_)),
+            ..
+        } => Some(WindowForm {
+                activation: claim.activation.guard(),
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+            measure: WindowMeasure::Steps {
+                bound: threshold.clone(),
+            },
+            horizon: WindowHorizon::Elapsed(h.clone()),
+            reads: interval(from.as_ref(), until.as_ref()),
+            reward: None,
+            mean: false,
+            quantile: true,
+        }),
+        ProbForm::Quantile {
+            measure:
+                BoundedMeasure::Accumulate {
+                    reward,
+                    from,
+                    until,
+                    within,
+                    timed_within: None,
+                },
+            threshold,
+            ..
+        } if timed_profile => Some(WindowForm {
+                activation: claim.activation.guard(),
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+            measure: WindowMeasure::Accumulate {
+                bound: threshold.clone(),
+            },
+            horizon: WindowHorizon::Positions(*within),
+            reads: interval(from.as_ref(), until.as_ref()),
+            reward: Some(reward.clone()),
+            mean: false,
+            quantile: true,
+        }),
+        ProbForm::Quantile {
+            measure:
+                BoundedMeasure::Accumulate {
+                    reward,
+                    from,
+                    until,
+                    timed_within: Some(h),
+                    ..
+                },
+            threshold,
+            ..
+        } => Some(WindowForm {
+                activation: claim.activation.guard(),
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+            measure: WindowMeasure::Accumulate {
+                bound: threshold.clone(),
+            },
+            horizon: WindowHorizon::Elapsed(h.clone()),
+            reads: interval(from.as_ref(), until.as_ref()),
+            reward: Some(reward.clone()),
+            mean: false,
+            quantile: true,
+        }),
         _ => None,
     }
 }
 
 /// Whether `claim` is a time-window measure this route decides.
 pub(crate) fn is_window_claim(claim: &CheckedProbabilisticClaim) -> bool {
-    window_form(claim).is_some()
+    window_form(claim).is_some_and(|form| !form.quantile)
 }
 
 /// Whether `claim` is a `mean of (fraction ...)` time-window measure.
@@ -727,11 +923,16 @@ pub(crate) fn is_window_mean(claim: &CheckedProbabilisticClaim) -> bool {
     window_form(claim).is_some_and(|form| form.mean)
 }
 
+/// Whether `claim` is an activation-conditioned quantile over a timed window.
+pub(crate) fn is_window_quantile(claim: &CheckedProbabilisticClaim) -> bool {
+    window_form(claim).is_some_and(|form| form.quantile)
+}
+
 /// The FR-196 monitor control of a window state.
-fn window_monitor(control: &WindowControl) -> MonitorState {
+fn window_monitor(control: &WindowControl, remaining: u64) -> MonitorState {
     match control {
         WindowControl::Interval { phase, .. } => MonitorState::Measure {
-            remaining: 0,
+            remaining,
             phase: match phase {
                 IntervalPhase::Inactive => MeasurePhase::Inactive,
                 IntervalPhase::Active => MeasurePhase::Active,
@@ -741,7 +942,7 @@ fn window_monitor(control: &WindowControl) -> MonitorState {
             },
         },
         WindowControl::Fraction { phase, .. } => MonitorState::Fraction {
-            remaining: u64::from(*phase == FractionPhase::Collecting),
+            remaining: remaining.max(u64::from(*phase == FractionPhase::Collecting)),
         },
     }
 }
@@ -760,6 +961,7 @@ fn window_members(
     control: &WindowControl,
     measure: &WindowMeasure,
     reward: Option<&(JsonValue, JsonValue)>,
+    remaining: Option<u64>,
 ) -> Result<(JsonValue, JsonValue), ProductRefusal> {
     let above = || json!(["above-bound"]);
     match control {
@@ -773,7 +975,7 @@ fn window_members(
             Ok((
                 json!([
                     "fraction",
-                    null,
+                    remaining.map_or(JsonValue::Null, JsonValue::from),
                     match phase {
                         FractionPhase::Collecting => "collecting",
                         FractionPhase::Complete => "complete",
@@ -975,14 +1177,15 @@ impl<'c> Form<'c> {
                     FormulaNode::And(..)
                         | FormulaNode::Or(..)
                         | FormulaNode::Unary {
-                        operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
-                        interval: Some(CheckedInterval::Timed(_)),
-                        ..
-                    } | FormulaNode::Binary {
-                        operator: BinaryTemporal::Until | BinaryTemporal::Release,
-                        interval: Some(CheckedInterval::Timed(_)),
-                        ..
-                    }
+                            operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+                            interval: Some(CheckedInterval::Timed(_)),
+                            ..
+                        }
+                        | FormulaNode::Binary {
+                            operator: BinaryTemporal::Until | BinaryTemporal::Release,
+                            interval: Some(CheckedInterval::Timed(_)),
+                            ..
+                        }
                 ) {
                     return Err(shape_at(&[root_at]));
                 }
@@ -1360,7 +1563,11 @@ fn scale_of(
             note(threshold);
             note(window);
         }
-        Form::Window(window) => note(&window.horizon),
+        Form::Window(window) => {
+            if let Some(horizon) = window.horizon.elapsed() {
+                note(horizon);
+            }
+        }
         Form::Labels(_) => {}
     }
     for delay in system.input().probabilistic.delays() {
@@ -1382,19 +1589,52 @@ fn scale_of(
         // region partition has at most n+1 distinct fractional ranks. This
         // refinement gives each rank a representative on the integer grid,
         // while preserving every integral boundary exactly.
+        let has_claim_clock = matches!(form, Form::Deadline { .. } | Form::Elapsed { .. })
+            || matches!(form, Form::Window(window) if window.horizon.elapsed().is_some());
         let clocks = timed
             .places()
             .len()
-            .checked_add(usize::from(matches!(
-                form,
-                Form::Deadline { .. } | Form::Elapsed { .. } | Form::Window(_)
-            )))
+            .checked_add(usize::from(has_claim_clock))
             .and_then(|count| count.checked_add(1))
             .and_then(|count| u64::try_from(count).ok())
             .ok_or_else(|| fault("region-clock-rank-count-fits-u64"))?;
         return Ok((scale, clocks));
     }
     Ok((scale, 1))
+}
+
+/// The producer's timed context for finite measure evidence, derived by the
+/// same closed subject and digital scale admission as the product builder.
+pub(super) fn timed_measure_objective(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<(TimedProbabilityObjective, u64), ProductRefusal> {
+    let timed = TimedSystem::for_subject(system, &claim.subject)
+        .map_err(|_| fault("timed-subject-admitted"))?;
+    let form = Form::of(claim)?;
+    let Form::Window(window) = &form else {
+        return Err(fault("timed-measure-window-form"));
+    };
+    let region = region_route(&timed, claim);
+    let (base_scale, subdivisions) = scale_of(system, &timed, &form, region)?;
+    let scale = base_scale
+        .checked_mul(subdivisions)
+        .ok_or_else(|| fault("region-scale-fits-u64"))?;
+    let horizon = window
+        .horizon
+        .units(scale)
+        .ok_or_else(|| fault("timed-measure-horizon-scales"))?;
+    Ok((TimedProbabilityObjective {
+        route: if region {
+            TimedProbabilityRoute::Region
+        } else {
+            TimedProbabilityRoute::Digital
+        },
+        unit: timed.source().unit_node.clone(),
+        scale,
+        form: TimedProbabilityForm::TimeWindowMeasure,
+        chain: None,
+    }, horizon))
 }
 
 /// Whether a product built with no route already read takes the region
@@ -1998,7 +2238,7 @@ impl<'c> Builder<'_, '_, 'c> {
         }
     }
 
-    #[implements("FR-204-AC-44")]
+    #[implements("FR-204-AC-46")]
     fn run_activation_frontier(mut self) -> Result<ProbBuild, ProductRefusal> {
         let initial = match self.explore() {
             Ok(initial) => initial,
@@ -2148,7 +2388,11 @@ impl<'c> Builder<'_, '_, 'c> {
         match &self.form {
             Form::Deadline { bound, .. } => self.bound_units(bound).map(Some),
             Form::Elapsed { window, .. } => self.bound_units(window).map(Some),
-            Form::Window(window) => self.bound_units(&window.horizon).map(Some),
+            Form::Window(window) => window
+                .horizon
+                .elapsed()
+                .map(|horizon| self.bound_units(horizon).map(Some))
+                .unwrap_or(Ok(None)),
             Form::WindowFormula { .. } | Form::MeanTime { .. } | Form::Labels(_) => Ok(None),
         }
     }
@@ -2492,6 +2736,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-196-AC-6", "FR-196-AC-10")]
     #[implements("FR-201-AC-81")]
     #[implements("FR-877-AC-9", "FR-877-AC-10")]
+    #[implements("FR-204-AC-44", "FR-204-AC-45")]
     fn key_of(
         &self,
         state: &DState,
@@ -2518,10 +2763,38 @@ impl<'c> Builder<'_, '_, 'c> {
         let certificate_state = self.certificate_key(state, binding, monitor, pending.as_ref())?;
         // A window fraction keeps its exact sums in the product key, read as
         // its terminal value `t/T` (FR-920).
-        let accumulator = match &state.window {
-            Some(WindowControl::Fraction {
-                weighted, total, ..
-            }) => Some(super::Accumulator::WeightedFraction {
+        let accumulator = match (&self.form, &state.window) {
+            (Form::Window(window), Some(WindowControl::Interval { phase, amount })) => {
+                let activated =
+                    !matches!(phase, IntervalPhase::Inactive | IntervalPhase::Unactivated);
+                let amount = if *phase == IntervalPhase::Censored {
+                    fsl_eval::probabilistic::Amount::Censored
+                } else {
+                    match amount {
+                        super::window::Amount::Exact(value) => {
+                            fsl_eval::probabilistic::Amount::Exact(value.clone())
+                        }
+                        super::window::Amount::AboveBound => {
+                            fsl_eval::probabilistic::Amount::AboveBound
+                        }
+                    }
+                };
+                Some(match &window.measure {
+                    WindowMeasure::Steps { .. } => super::Accumulator::Steps { activated, amount },
+                    WindowMeasure::Accumulate { .. } => {
+                        super::Accumulator::Reward { activated, amount }
+                    }
+                    WindowMeasure::Fraction { .. } => {
+                        return Err(fault("window-interval-control-is-no-fraction").into());
+                    }
+                })
+            }
+            (
+                Form::Window(_),
+                Some(WindowControl::Fraction {
+                    weighted, total, ..
+                }),
+            ) => Some(super::Accumulator::WeightedFraction {
                 true_sum: weighted.clone(),
                 total_sum: total.clone(),
             }),
@@ -2651,14 +2924,32 @@ impl<'c> Builder<'_, '_, 'c> {
                 if self.subdivisions != 1 {
                     return Err(fault("a-window-key-is-digital").into());
                 }
-                let horizon = self.bound_units(&window.horizon)?;
-                let (monitor, accumulator) =
-                    window_members(control, &window.measure, self.window_reward.as_ref())?;
-                Some((monitor, accumulator, (horizon, state.deadline.unwrap_or(0))))
+                let elapsed = window
+                    .horizon
+                    .elapsed()
+                    .map(|horizon| {
+                        self.bound_units(horizon)
+                            .map(|limit| (limit, state.deadline.unwrap_or(0)))
+                    })
+                    .transpose()?;
+                let remaining = window
+                    .horizon
+                    .positions()
+                    .then(|| window.remaining(state.deadline.unwrap_or(0)));
+                let (monitor, accumulator) = window_members(
+                    control,
+                    &window.measure,
+                    self.window_reward.as_ref(),
+                    remaining,
+                )?;
+                Some((monitor, accumulator, elapsed))
             }
             _ => None,
         };
-        let deadline = match state.deadline.filter(|_| measure.is_none()) {
+        let deadline = match state
+            .deadline
+            .filter(|_| measure.is_none() && window_key.is_none())
+        {
             Some(elapsed) => {
                 let limit = self
                     .deadline_bound()?
@@ -2738,7 +3029,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     .map(|(_, accumulator, _)| accumulator.clone()),
                 pending: self.tied_pending(&state.tied)?,
                 elapsed: measure,
-                window: window_key.as_ref().map(|(_, _, clock)| *clock),
+                window: window_key.as_ref().and_then(|(_, _, clock)| *clock),
             })
         } else {
             let boundary_region = matches!(&self.form, Form::MeanTime { .. });
@@ -3074,14 +3365,19 @@ impl<'c> Builder<'_, '_, 'c> {
                     state.window = None;
                     return Ok(None);
                 }
-                let horizon = self.bound_units(&window.horizon)?;
+                let horizon = window
+                    .horizon
+                    .units(self.scale)
+                    .ok_or_else(|| fault("window-horizon-scales"))?;
+                let state_window = window.measure.start(
+                    horizon,
+                    window.horizon.positions(),
+                    window.reading(truths),
+                );
                 state.deadline = Some(0);
-                let control = window
-                    .measure
-                    .start(horizon, window.reading(truths))
-                    .control;
-                let monitor = window_monitor(&control);
-                state.window = Some(control);
+                let monitor =
+                    window_monitor(&state_window.control, window.remaining(state_window.clock));
+                state.window = Some(state_window.control);
                 Ok(Some(monitor))
             }
             Form::MeanTime { .. } | Form::Labels(_) => Ok(None),
@@ -3157,7 +3453,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// then the steps whose post-states read `letters`, each weighed by its
     /// own reward in `weights`, then entry into the idle tail where `reached`
     /// enters it (FR-920's monitor rules). A pure delay reads no position.
-    #[implements("FR-204-AC-27", "FR-204-AC-39", "FR-204-AC-44", "FR-875-AC-11")]
+    #[implements("FR-204-AC-27", "FR-204-AC-39", "FR-204-AC-46", "FR-875-AC-11")]
     fn window_after(
         &self,
         source: &DState,
@@ -3189,8 +3485,14 @@ impl<'c> Builder<'_, '_, 'c> {
             let truths = letters
                 .get(activation)
                 .ok_or_else(|| fault("activation-position-has-window-readings"))?;
-            let horizon = self.bound_units(&window.horizon)?;
-            let mut state = window.measure.start(horizon, window.reading(truths));
+            let horizon = window
+                .horizon
+                .units(self.scale)
+                .ok_or_else(|| fault("window-horizon-scales"))?;
+            let mut state =
+                window
+                    .measure
+                    .start(horizon, window.horizon.positions(), window.reading(truths));
             let weights = weights.unwrap_or(&[]);
             if letters.len() != weights.len() {
                 return Err(fault("each-window-step-has-its-reward").into());
@@ -3205,12 +3507,17 @@ impl<'c> Builder<'_, '_, 'c> {
                     .step(&mut state, weight, window.reading(truths));
             }
             reached.deadline = Some(state.clock);
+            let monitor = window_monitor(&state.control, window.remaining(state.clock));
             reached.window = Some(state.control);
-            return Ok(reached.window.as_ref().map(window_monitor));
+            return Ok(Some(monitor));
         };
         let mut state = WindowState {
-            horizon: self.bound_units(&window.horizon)?,
+            horizon: window
+                .horizon
+                .units(self.scale)
+                .ok_or_else(|| fault("window-horizon-scales"))?,
             clock: source.deadline.unwrap_or(0),
+            positions: window.horizon.positions(),
             control,
         };
         let after = reached.deadline.unwrap_or(0);
@@ -3243,7 +3550,7 @@ impl<'c> Builder<'_, '_, 'c> {
             window.measure.enter_tail(&mut state);
         }
         reached.deadline = Some(state.clock);
-        let monitor = window_monitor(&state.control);
+        let monitor = window_monitor(&state.control, window.remaining(state.clock));
         reached.window = Some(state.control);
         Ok(Some(monitor))
     }
@@ -3256,6 +3563,11 @@ impl<'c> Builder<'_, '_, 'c> {
         self.poll()?;
         let deadline = if matches!(self.form, Form::Elapsed { .. }) {
             None
+        } else if matches!(
+            &self.form,
+            Form::Window(window) if window.horizon.positions()
+        ) {
+            Some(0)
         } else {
             self.deadline_bound()?.map(|_| 0)
         };
@@ -3533,7 +3845,7 @@ impl<'c> Builder<'_, '_, 'c> {
         reason = "each caller states its own delay, letters and edge scope"
     )]
     #[implements("FR-1042-AC-11", "FR-201-AC-81")]
-    #[implements("FR-204-AC-44")]
+    #[implements("FR-204-AC-46")]
     fn arrive(
         &mut self,
         at: usize,
@@ -5954,7 +6266,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// `t/T` (kept in its key) and `Reject` when the time-lock makes it 0. A
     /// zero-weight window has no value: the build stops with its undefined path
     /// [`ProductRefusal::ZeroWeightWindow`] (FSpec FR-407-AC-28, FR-411).
-    #[implements("FR-204-AC-27", "FR-204-AC-39", "FR-204-AC-44", "FSpec-FR-407-AC-27")]
+    #[implements("FR-204-AC-27", "FR-204-AC-39", "FR-204-AC-46", "FSpec-FR-407-AC-27")]
     fn finish_window(
         self,
         initial: Vec<(u32, Option<ModelInstance>, ProbStateId)>,
@@ -5997,12 +6309,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 fairness: Vec::new(),
             });
         }
-        let horizon = self
-            .bound_units(&window.horizon)
-            .map_err(|halt| match halt {
-                Halt::Refusal(refusal) => refusal,
-                Halt::Undefined(_) => fault("window-horizon-scales"),
-            })?;
+        let horizon = window
+            .horizon
+            .units(self.scale)
+            .ok_or_else(|| fault("window-horizon-scales"))?;
         let locked: BTreeSet<usize> = self.time_locked.iter().copied().collect();
         let mut decided = Vec::new();
         for (index, node) in self.nodes.iter().enumerate() {
@@ -6012,6 +6322,7 @@ impl<'c> Builder<'_, '_, 'c> {
             let state = WindowState {
                 horizon,
                 clock: node.state.deadline.unwrap_or(0),
+                positions: window.horizon.positions(),
                 control,
             };
             let payoff = if locked.contains(&index) {

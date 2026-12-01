@@ -141,7 +141,7 @@ struct WireWindowResetPolicy {
 }
 
 /// Write a canonical on-each timed-window envelope.
-#[implements("FR-204-AC-44")]
+#[implements("FR-204-AC-46")]
 pub fn write_on_each_window_document(
     document: &OnEachWindowDocument,
     limits: ProbabilityDocumentLimits,
@@ -1937,7 +1937,7 @@ pub(super) fn admit_on_each_window_subsystem(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-44")]
+#[implements("FR-204-AC-46")]
 fn replay_on_each_window_subsystem(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2269,7 +2269,7 @@ struct DecodedWindowRoot {
 
 type WindowRootIdentity = (u32, Option<String>, String);
 
-#[implements("FR-204-AC-44")]
+#[implements("FR-204-AC-46")]
 fn map_window_roots(
     roots: Vec<DecodedWindowRoot>,
 ) -> Result<BTreeMap<WindowRootIdentity, DecodedWindowRoot>, ()> {
@@ -2998,7 +2998,7 @@ pub(super) fn check(
     ))
 }
 
-#[implements("FR-204-AC-44")]
+#[implements("FR-204-AC-46")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_timed_windows(
     system: &ModelSystem<'_>,
@@ -3013,7 +3013,7 @@ pub(super) fn check_timed_windows(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-44")]
+#[implements("FR-204-AC-46")]
 fn check_timed_windows_mode(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -3283,7 +3283,7 @@ mod window_root_tests {
         }
     }
 
-    #[trace("TC-709", "FR-204-AC-44")]
+    #[trace("TC-709", "FR-204-AC-46")]
     #[test]
     fn timed_window_roots_keep_distinct_instance_values_through_wire_and_checker_mapping() {
         let identity = ObligationIdentity::new(
@@ -3361,7 +3361,7 @@ mod window_root_tests {
         assert_eq!(mapped[&(0, None, d)].reset.value, Some(value(3, 4)));
     }
 
-    #[trace("TC-709", "FR-204-AC-44")]
+    #[trace("TC-709", "FR-204-AC-46")]
     #[test]
     fn timed_window_root_mapping_rejects_duplicate_instance_identity() {
         let instance_c = instance("c");

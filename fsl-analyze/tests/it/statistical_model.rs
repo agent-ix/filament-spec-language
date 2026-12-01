@@ -5500,6 +5500,8 @@ mod time_window_exact {
     const STEPS_5: &str =
         "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]";
 
+    mod time_window_f3;
+
     fn request(
         world: &crate::timed_world::World,
     ) -> fsl_analyze::exact_probabilistic::ProductRequest<'_> {

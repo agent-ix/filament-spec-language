@@ -3325,6 +3325,7 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
         level: Some(ratio(3, 5)),
         optimization: fsl_replay::ProbabilityObjective::Maximum,
         fairness: Vec::new(),
+        timed: None,
     };
     assert_eq!(produced, expected);
     // The satisfied and activated parts write no level; activated no

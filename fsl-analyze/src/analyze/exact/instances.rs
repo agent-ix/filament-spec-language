@@ -313,7 +313,7 @@ struct WindowDocument {
     roots: Vec<WindowWitnessRoot>,
 }
 
-#[implements("FR-196-AC-16", "FR-204-AC-44")]
+#[implements("FR-196-AC-16", "FR-204-AC-46")]
 fn reset_certificate(
     system: &ModelSystem<'_>,
     prefix: &crate::exact_probabilistic::ProbProduct,

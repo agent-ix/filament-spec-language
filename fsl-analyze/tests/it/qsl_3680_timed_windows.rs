@@ -197,10 +197,10 @@ fn refuted(value: Rational) -> (String, Option<Rational>) {
     ("refuted".to_owned(), Some(value))
 }
 
-/// FR-196-AC-16, FR-204-AC-44: one shared workload free-delay action before
+/// FR-196-AC-16, FR-204-AC-46: one shared workload free-delay action before
 /// two activation roots has conditional extrema 0 and 1. The waiting loop and
 /// reset action are improper; both extrema select a proper activation edge.
-#[trace("FR-196-AC-16", "FR-204-AC-44")]
+#[trace("FR-196-AC-16", "FR-204-AC-46")]
 #[test]
 fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
     use filament_exact::{
@@ -307,7 +307,7 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
     }
 }
 
-#[trace("TC-709", "FR-204-AC-44")]
+#[trace("TC-709", "FR-204-AC-46")]
 #[test]
 fn exact_on_each_windows_reset_and_condition_on_activation() {
     for (claim, expected) in [
@@ -337,7 +337,7 @@ fn exact_on_each_windows_reset_and_condition_on_activation() {
     );
 }
 
-#[trace("TC-709", "FR-204-AC-44")]
+#[trace("TC-709", "FR-204-AC-46")]
 #[test]
 fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
     let record = settle(&on_each_multi_instance_world());
