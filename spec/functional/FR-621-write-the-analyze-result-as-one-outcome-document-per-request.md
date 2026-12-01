@@ -190,7 +190,7 @@ original full node order, after all rekeying, and identify the unavailable
 declaration with its original typed refusal. An item whose ids depend on
 that declaration SHALL receive that refusal; an independent item's ids
 SHALL use their original full graph indices. This retained graph authorizes
-only identity conversion and the identity lookups below: it SHALL NOT stand in for admitted package bytes
+only identity conversion, the identity lookups and automatic source replay below: it SHALL NOT stand in for admitted package bytes
 or an `AnalysisView`, and SHALL NOT supply an engine's missing facts. A
 refusal before the complete graph is available, including its byte limit,
 leaves the graph unavailable.
@@ -210,6 +210,17 @@ Byte-package requests and actual strict-reader refusals retain strict
 admission. Cancellation and emission limits retain their original causes.
 A cancellation that stops retained-identity construction SHALL remain a
 cancellation and SHALL NOT become a missing-clock-selection cause.
+
+For an available untimed EN-1 temporal declaration, automatic witness replay
+inside source analysis MAY reconstruct its ordinary bounded witness envelope
+without a byte-package request, validate its exact retained declaration
+identity, and independently re-execute it through FR-128's existing checked
+source replay entry. The fresh model system SHALL use the same immutable
+checked source, subject inputs, proof bounds, evaluation limits and selected
+stutter-closure policy. Identity, fairness, trace, formula and witness checks
+SHALL remain in force. This exception supplies no package bytes or admitted
+evaluation view and changes no ordinary external replay or strict-reader
+refusal. Other emission failures SHALL NOT select this exception.
 
 The same rules apply to a run call's requirement items and each planner
 step. Structural requirement selections need no graph conversion;
