@@ -584,6 +584,7 @@ pub fn validate(
 /// `recommendation` (canonical JSON in the engine's spelling) as the document
 /// the counterexample writes: object identities in FSpec FR-181's lowercase
 /// hexadecimal, by the one shared writer.
+#[implements("FR-741-AC-7")]
 fn written_recommendation(recommendation: &[u8]) -> Result<Vec<u8>, super::AnalyzeDocumentError> {
     let text =
         std::str::from_utf8(recommendation).map_err(|_| super::AnalyzeDocumentError::Fault)?;
