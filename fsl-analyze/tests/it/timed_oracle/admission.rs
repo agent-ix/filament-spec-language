@@ -715,7 +715,7 @@ fn a_strict_subject_takes_the_region_route() {
 /// checker reads the same route from its own formula shape. Given delays also
 /// take that route: the sole send at 3 ms makes the event in [1, 4] true with
 /// probability 1, refuting the bound 1/2.
-#[trace("FSpec-FR-421-AC-8", "FR-921-AC-5", "FR-204-AC-47")]
+#[trace("FR-921-AC-5", "FR-204-AC-47")]
 #[test]
 fn a_single_window_not_opening_at_zero_takes_the_region_route_over_free_and_given_delays() {
     let free = models::two_clocks(

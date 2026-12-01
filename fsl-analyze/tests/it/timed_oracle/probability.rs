@@ -419,7 +419,7 @@ fn row_3324_nested_empty_window_guard_routes() {
     assert_routes(&empty_window(false).only(&["N"]));
 }
 
-#[trace("FSpec-FR-421-AC-8", "FR-204-AC-47")]
+#[trace("FR-204-AC-47")]
 #[test]
 fn row_3324_empty_windows_drawn_routes() {
     assert_routes(&empty_window(true).only(&["E", "A"]));
@@ -1156,7 +1156,7 @@ fn row_3448_empty_horizon_hand() {
     assert_hand(&horizon_without_a_position());
 }
 
-#[trace("FSpec-FR-421-AC-8", "FR-204-AC-47")]
+#[trace("FR-204-AC-47")]
 #[test]
 fn row_3448_empty_horizon_routes() {
     assert_routes(&horizon_without_a_position());
