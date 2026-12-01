@@ -3711,11 +3711,17 @@ fn run(
         }),
         (report, _, _) => report,
     };
-    // An item whose charge saw the cancel was still open when the handle was
-    // cancelled and settles `incomplete` with its cause (FR-276); a handle
-    // cancelled after the item's last charge is not tripped and the verdict
-    // stands.
-    if let Some(source) = cancel.tripped() {
+    // Protocol settlement captures genuine request cancellation before its
+    // diagnostic phase. Later diagnostic work cannot acquire authority over
+    // that settled verdict (FR-226). Other engines keep FR-276's request-trip
+    // rule; a genuine verdict-phase cancellation remains authoritative.
+    let verdict_cancel = match &report {
+        EngineReport::Protocol(record, _) => record
+            .verdict_cancellation()
+            .map_or_else(|| cancel.tripped(), |settled| settled.cause()),
+        _ => cancel.tripped(),
+    };
+    if let Some(source) = verdict_cancel {
         return record(terminal(TerminalRecord::incomplete(
             index,
             backend,

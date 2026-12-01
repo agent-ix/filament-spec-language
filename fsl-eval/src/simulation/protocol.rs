@@ -50,7 +50,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Integer, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
+use filament_exact::{Integer, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::memory::MemoryModelName;
@@ -3218,7 +3218,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 body,
                 frame,
                 &observation.environment,
-                &mut Meter::new(self.model.meter()),
+                &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
         let result = match evaluation.outcome {
@@ -3266,7 +3266,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 body,
                 frame,
                 &observation.environment,
-                &mut Meter::new(self.model.meter()),
+                &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
         Ok(verdict(&evaluation.outcome))
@@ -3286,7 +3286,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 body,
                 frame,
                 &observation.environment,
-                &mut Meter::new(self.model.meter()),
+                &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
         Ok(value_outcome(evaluation.outcome))
@@ -3306,7 +3306,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
         let result = package
-            .evaluate_slot(slot, &supply, &mut Meter::new(self.model.meter()))
+            .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
         match result {
             crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
@@ -3373,7 +3373,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
         let result = package
-            .evaluate_slot(slot, &supply, &mut Meter::new(self.model.meter()))
+            .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
         package_slot_verdict(Some(result))
     }
@@ -3396,7 +3396,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
         let result = package
-            .evaluate_finish(&supply, &mut Meter::new(self.model.meter()))
+            .evaluate_finish(&supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
         result
             .map(|evaluation| package_slot_verdict(Some(evaluation)))
@@ -3583,7 +3583,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                             .evaluate_package_protocol_slot(
                                 slot,
                                 &supply,
-                                &mut Meter::new(self.model.meter()),
+                                &mut self.model.fresh_meter(),
                             )
                             .map_err(|_| broken())?;
                         package_slot_verdict(Some(result))?

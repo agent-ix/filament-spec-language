@@ -146,6 +146,11 @@ impl CandidateCount {
 
     pub(super) fn scoped(max: u64, system: &ModelSystem<'_>) -> Self {
         let mut budget = Self::new(max);
+        if let Some(diagnostic) = &system.diagnostic_budget {
+            budget.work_meter = Some(filament_exact::Meter::clone(&diagnostic.meter()));
+            budget.cancel = Some(diagnostic.cancellation_token());
+            return budget;
+        }
         budget.work_meter = system
             .probability_work
             .as_ref()

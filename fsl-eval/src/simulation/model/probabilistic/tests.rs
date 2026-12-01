@@ -115,6 +115,164 @@ fn probability_work_scope_accumulates_real_expansions_on_source_and_package_rout
     });
 }
 
+#[trace("FR-226-AC-13")]
+#[test]
+fn diagnostic_grants_own_real_native_evaluation_on_both_routes() {
+    use crate::simulation::model::ExpansionLimits;
+    use crate::simulation::ExpansionLimit;
+    use filament_exact::{Cancel, CancelCause, LimitKind};
+    use fsl_foundation::budget::DiagnosticBudget;
+
+    let world = World::new(&probability_link_fixture());
+    let exercise = |route: &str, system: super::ModelSystem<'_>| {
+        let start = initial(&system);
+        let identities = |actions: Vec<super::Action>| {
+            actions
+                .into_iter()
+                .flat_map(|action| action.draws.into_iter().map(|draw| draw.transition))
+                .collect::<Vec<_>>()
+        };
+        let admitted = system.actions(&start).unwrap().unwrap();
+        assert_eq!(
+            admitted.len(),
+            2,
+            "{route}: native admitted operation control"
+        );
+        let expected = identities(admitted);
+        let request = Cancel::new();
+        let _counting = request.count_charges();
+        let mut limits = system.meter_limits();
+        limits.work_units = 0;
+        let denied = DiagnosticBudget::new(0, limits, &request);
+        let expansion = ExpansionLimits {
+            max_candidates: 1_000_000,
+        };
+        let system = system.for_diagnostics(&denied, expansion);
+        let stop = system
+            .actions(&start)
+            .expect_err("the first owed work charge is denied");
+        assert_eq!(
+            stop.limit,
+            Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
+        );
+        assert_eq!(denied.usage().work_units, 0);
+
+        limits.work_units = 1_000_000;
+        let granted = DiagnosticBudget::new(0, limits, &request);
+        let system = system.for_diagnostics(&granted, expansion);
+        assert_eq!(
+            identities(system.actions(&start).unwrap().unwrap()),
+            expected,
+            "{route}"
+        );
+        let first = granted.usage().work_units;
+        assert!(
+            first > 0,
+            "{route}: native work was charged to the diagnostic owner"
+        );
+        assert_eq!(
+            identities(system.actions(&start).unwrap().unwrap()),
+            expected,
+            "{route}"
+        );
+        assert!(
+            granted.usage().work_units > first,
+            "{route}: invocation does not reset work"
+        );
+        assert_eq!(request.charges(), 0);
+        assert_eq!(request.tripped(), None);
+        granted.cancel(CancelCause::Deadline);
+        let _stop = system
+            .actions(&start)
+            .expect_err("native candidate work polls diagnostic cancel");
+        assert_eq!(granted.cancellation_cause(), Some(CancelCause::Deadline));
+        assert_eq!(request.cause(), None);
+        assert_eq!(request.tripped(), None);
+        assert_eq!(request.charges(), 0);
+    };
+    exercise("source", world.system());
+    through_probability_wire(&world, |input| {
+        exercise("package", world.admit_input(input, 1_000_000).unwrap());
+    });
+}
+
+#[trace("FR-226-AC-13")]
+#[test]
+fn diagnostic_candidate_boundary_counts_actual_native_values_without_resetting_shared_work() {
+    use crate::simulation::model::ExpansionLimits;
+    use crate::simulation::ExpansionLimit;
+    use filament_exact::{Cancel, ValueType};
+    use fsl_foundation::budget::DiagnosticBudget;
+
+    let world = World::new(&probability_link_fixture());
+    let exercise = |route: &str, system: super::ModelSystem<'_>, candidates| {
+        let start = initial(&system);
+        let grant = DiagnosticBudget::new(0, system.meter_limits(), &Cancel::new());
+        let system = system.for_diagnostics(
+            &grant,
+            ExpansionLimits {
+                max_candidates: candidates,
+            },
+        );
+        let mut expansion = system.budget();
+        let result = system.values_of(&ValueType::Boolean, &start, &mut expansion);
+        // The native Boolean domain is exactly false/true: two charged values,
+        // independent of the budget's completion flag or implementation counts.
+        if candidates < 2 {
+            assert_eq!(
+                result.unwrap_err().limit,
+                Some(ExpansionLimit::MaxCandidates),
+                "{route}"
+            );
+            assert_eq!(
+                grant.usage().work_units,
+                candidates,
+                "{route}: a denied candidate charges no work"
+            );
+        } else {
+            assert!(super::same_values(
+                &result.unwrap().unwrap(),
+                &[Value::Boolean(false), Value::Boolean(true)]
+            ));
+            assert_eq!(expansion.used(), 2);
+            assert_eq!(grant.usage().work_units, 2);
+            assert_eq!(
+                system
+                    .values_of(&ValueType::Boolean, &start, &mut expansion)
+                    .unwrap_err()
+                    .limit,
+                Some(ExpansionLimit::MaxCandidates),
+                "{route}: another dependency does not get a fresh expansion counter"
+            );
+            let admitted_before = grant.usage().work_units;
+            let mut next_expansion = system.budget();
+            let values = system
+                .values_of(&ValueType::Boolean, &start, &mut next_expansion)
+                .unwrap()
+                .unwrap();
+            assert!(super::same_values(
+                &values,
+                &[Value::Boolean(false), Value::Boolean(true)]
+            ));
+            assert_eq!(
+                grant.usage().work_units,
+                admitted_before + 2,
+                "{route}: a new expansion shares cumulative work"
+            );
+        }
+    };
+    for candidates in [0, 1, 2, 3] {
+        exercise("source", world.system(), candidates);
+        through_probability_wire(&world, |input| {
+            exercise(
+                "package",
+                world.admit_input(input, 1_000_000).unwrap(),
+                candidates,
+            );
+        });
+    }
+}
+
 #[trace("FR-120-AC-35")]
 #[test]
 fn probability_clause_factory_shares_work_but_keeps_other_counters_fresh() {

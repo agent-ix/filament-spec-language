@@ -23,7 +23,7 @@
 //! and thread takes its ordinal.
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Meter, Outcome, Value};
+use filament_exact::{Outcome, Value};
 use fsl_semantics::source::{CheckedBody, ProtocolNodeId};
 
 use super::identity::{ProtocolTransition, StepKind, ThreadPath, WaitCause};
@@ -111,7 +111,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 body,
                 frame,
                 &observation.environment,
-                &mut Meter::new(self.model.meter()),
+                &mut self.model.fresh_meter(),
             )
             .map_err(|_| super::broken())?;
         if let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome {

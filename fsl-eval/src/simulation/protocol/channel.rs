@@ -15,7 +15,7 @@
 //! was appended, `rejected` or `lost` when it was not, and `displaced` the
 //! queued entry a `head` or `tail` selector removed for it.
 
-use filament_exact::{Meter, Value};
+use filament_exact::Value;
 use filament_semantic_value::protocol::{ChannelDelivery, ChannelOverflow, LossSelector};
 use fsl_semantics::source::ProtocolNodeId;
 
@@ -147,7 +147,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         body,
                         vec![Some(payload.clone())],
                         &observation.environment,
-                        &mut Meter::new(self.model.meter()),
+                        &mut self.model.fresh_meter(),
                     )
                     .map_err(|_| broken())?
                     .outcome
@@ -165,11 +165,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .map_err(|_| broken())?;
                 match self
                     .evaluator
-                    .evaluate_package_protocol_slot(
-                        slot,
-                        &supply,
-                        &mut Meter::new(self.model.meter()),
-                    )
+                    .evaluate_package_protocol_slot(slot, &supply, &mut self.model.fresh_meter())
                     .map_err(|_| broken())?
                 {
                     crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {

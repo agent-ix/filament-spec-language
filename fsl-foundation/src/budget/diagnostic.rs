@@ -20,6 +20,31 @@ pub struct DiagnosticUsage {
     pub retained_bytes: u64,
 }
 
+/// Request cancellation observed when semantic verdict settlement finished.
+///
+/// Later diagnostic activity has no authority to change this snapshot. Genuine
+/// request cancellation observed during verdict work remains authoritative.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VerdictCancellation {
+    observed: Option<CancelCause>,
+}
+
+impl VerdictCancellation {
+    /// Capture the request's actual tripped state at the verdict boundary.
+    #[must_use]
+    pub fn capture(request: &Cancel) -> Self {
+        Self {
+            observed: request.tripped(),
+        }
+    }
+
+    /// The genuine verdict-phase cancellation, if any.
+    #[must_use]
+    pub fn cause(self) -> Option<CancelCause> {
+        self.observed
+    }
+}
+
 /// An explicit request-wide diagnostic allowance.
 ///
 /// Construction creates new counters and a new work scope, never clones a
@@ -133,6 +158,15 @@ impl DiagnosticBudget {
         self.cancel.tripped()
     }
 
+    /// The diagnostic-only token for a native evaluator owned by this grant.
+    ///
+    /// This is not the request's token. The evaluator retains the grant while
+    /// using the token, so request-cause forwarding remains live.
+    #[must_use]
+    pub fn cancellation_token(&self) -> Cancel {
+        (*self.cancel).clone()
+    }
+
     /// The actual retained-byte grant, retaining its existing setting name.
     #[must_use]
     pub fn retained_bound(&self) -> u64 {
@@ -151,7 +185,7 @@ impl DiagnosticBudget {
 
 #[cfg(test)]
 mod tests {
-    use super::{DiagnosticBudget, DiagnosticUsage};
+    use super::{DiagnosticBudget, DiagnosticUsage, VerdictCancellation};
     use crate::budget::{Budget, BudgetStop};
     use crate::diagnostic::LimitExceeded;
     use crate::setting::Setting;
@@ -256,5 +290,43 @@ mod tests {
         assert!(meter.charge(work()).is_err());
         assert_eq!(meter.usage().work_units, 0);
         assert_eq!(request.tripped(), None);
+    }
+
+    #[trace("FR-226-AC-13", "FR-276-AC-4")]
+    #[test]
+    fn cancellation_authority_is_captured_before_diagnostics_without_clearing_a_real_verdict_stop()
+    {
+        for source in [CancelCause::Requested, CancelCause::Deadline] {
+            let request = Cancel::new();
+            assert!(!request.poll(), "the actual verdict charge succeeds");
+            let settled = VerdictCancellation::capture(&request);
+            let diagnostic = DiagnosticBudget::new(1, super::super::tests::accounting(2), &request);
+            request.cancel(source);
+            assert_eq!(
+                diagnostic.charge(work()),
+                Err(BudgetStop::Cancelled(source))
+            );
+            assert_eq!(settled.cause(), None);
+            assert_eq!(request.tripped(), None);
+
+            assert!(
+                request.poll(),
+                "a real verdict-phase charge observes the request stop"
+            );
+            let stopped = VerdictCancellation::capture(&request);
+            assert_eq!(stopped.cause(), Some(source));
+            assert_eq!(diagnostic.retain(1), Err(BudgetStop::Cancelled(source)));
+            assert_eq!(
+                request.tripped(),
+                Some(source),
+                "diagnostics never clear genuine authority"
+            );
+            assert_eq!(stopped.cause(), Some(source));
+            assert_eq!(
+                settled.cause(),
+                None,
+                "later charges cannot rewrite the earlier boundary"
+            );
+        }
     }
 }

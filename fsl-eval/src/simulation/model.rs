@@ -1059,6 +1059,7 @@ pub struct ModelSystem<'a> {
     meter: ScalarLimits,
     probability_work: Option<filament_exact::WorkScope>,
     probability_cancel: Option<filament_exact::Cancel>,
+    diagnostic_budget: Option<fsl_foundation::budget::DiagnosticBudget>,
     probability_admission: std::sync::Mutex<Option<filament_exact::WorkScopeAdmission>>,
     shared_meter: std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>,
     shared_accounting: std::sync::atomic::AtomicBool,
@@ -1146,6 +1147,33 @@ impl std::ops::DerefMut for EvaluationMeter<'_> {
     }
 }
 impl ModelSystem<'_> {
+    /// Use this independently owned, already admitted system for diagnostics.
+    ///
+    /// Consumes the system; it cannot change a borrowed verdict evaluator.
+    /// The caller supplies both the request-wide diagnostic grant and the
+    /// per-expansion candidate bound. This neither admits a model nor explores
+    /// states; initial-model admission and retained model storage remain the
+    /// caller's responsibility.
+    #[must_use]
+    pub fn for_diagnostics(
+        mut self,
+        budget: &fsl_foundation::budget::DiagnosticBudget,
+        expansion: ExpansionLimits,
+    ) -> Self {
+        let meter = filament_exact::Meter::clone(&budget.meter());
+        self.meter = *meter.limits();
+        self.limits = expansion;
+        self.shared_meter = std::sync::Arc::new(std::sync::Mutex::new(meter));
+        self.shared_limits = std::sync::Mutex::new(self.meter);
+        self.shared_accounting = std::sync::atomic::AtomicBool::new(true);
+        self.request_cancel = std::sync::Mutex::new(Some(budget.cancellation_token()));
+        self.probability_work = None;
+        self.probability_cancel = None;
+        self.probability_admission = std::sync::Mutex::new(None);
+        self.diagnostic_budget = Some(budget.clone());
+        self
+    }
+
     /// Native receiver identity text and its type-owned canonical reference.
     ///
     /// # Errors
@@ -1265,9 +1293,12 @@ impl ModelSystem<'_> {
             })
     }
 
-    /// A fresh evaluation meter, sharing only the probability item's work
-    /// allowance when this system belongs to such an item.
+    /// A fresh evaluation meter, sharing the diagnostic owner's work when
+    /// installed, otherwise the probability item's work when applicable.
     pub fn fresh_meter(&self) -> filament_exact::Meter {
+        if let Some(budget) = &self.diagnostic_budget {
+            return filament_exact::Meter::clone(&budget.meter());
+        }
         let meter = match &self.probability_work {
             Some(scope) => scope.meter(),
             None => filament_exact::Meter::new(self.meter),
@@ -2427,6 +2458,7 @@ impl<'a> ModelSystem<'a> {
             limits: request.expansion,
             meter: request.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
+            diagnostic_budget: None,
             probability_work,
             probability_admission: std::sync::Mutex::new(None),
             shared_meter: std::sync::Arc::new(std::sync::Mutex::new(filament_exact::Meter::new(

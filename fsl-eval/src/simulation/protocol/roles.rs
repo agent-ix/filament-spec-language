@@ -98,7 +98,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         .evaluate_package_protocol_slot(
                             slot,
                             &supply,
-                            &mut filament_exact::Meter::new(self.model.meter()),
+                            &mut self.model.fresh_meter(),
                         )
                         .map_err(|_| super::broken())?;
                     let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = result

@@ -18,7 +18,7 @@ use filament_exact::{Cancel, CancelCause, Incomplete, Meter, ScalarLimits, WorkS
 use ix_trace_rs::implements;
 
 mod diagnostic;
-pub use diagnostic::{DiagnosticBudget, DiagnosticMeter, DiagnosticUsage};
+pub use diagnostic::{DiagnosticBudget, DiagnosticMeter, DiagnosticUsage, VerdictCancellation};
 
 /// Why a [`Budget`] refused a charge.
 #[derive(Clone, Debug, Eq, PartialEq)]

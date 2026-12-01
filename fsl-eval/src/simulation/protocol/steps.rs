@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use filament_checked::model::protocol::AccessClass;
-use filament_exact::{Meter, Value};
+use filament_exact::Value;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
@@ -1513,7 +1513,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .collect();
             let evaluation = self
                 .evaluator
-                .evaluate_join_predicate(function, arguments, &mut Meter::new(self.model.meter()))
+                .evaluate_join_predicate(function, arguments, &mut self.model.fresh_meter())
                 .map_err(|_| ProtocolRefusal::fault("a-join-predicate-evaluates"))?;
             return match verdict(&evaluation.outcome) {
                 Verdict::True => Ok(true),
