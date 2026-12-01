@@ -126,7 +126,7 @@ pub struct StateGraphRecord {
 /// the outcome's row; a disagreement is
 /// `ReplayParity`; a stopped trap replay is `Incomplete(LimitReached)`; a
 /// refusal is `ReplayRefused`, except an internal fault, which is `Failed`.
-#[implements("FR-169-AC-19")]
+#[implements("FR-169-AC-19", "FR-160-AC-2")]
 pub fn settle_state_graph(
     instance: &StateGraphInstanceOutcome,
     method: &StateGraphMethod,
@@ -234,7 +234,15 @@ pub fn settle_state_graph(
             })
         }),
         StateGraphOutcome::Holds { certificate } => check.row(certificate, || {
-            Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
+            if method.state_constraint {
+                Row::proof(
+                    ProofBasis::Exhaustive,
+                    Certification::Uncertified,
+                    SettlementBasis::ClosedScope,
+                )
+            } else {
+                Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
+            }
         }),
         StateGraphOutcome::HoldsReduced {
             reductions,

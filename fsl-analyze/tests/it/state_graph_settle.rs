@@ -261,7 +261,7 @@ fn the_state_graph_request_constraint_reaches_instance_record_selection() {
         p.value,
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
-            certification: Certification::Uncertified,
+            certification: Certification::Certified,
         }
     );
     assert_eq!(
