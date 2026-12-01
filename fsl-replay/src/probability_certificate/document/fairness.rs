@@ -1268,7 +1268,7 @@ mod tests {
     #[trace("TC-3150", "FR-1041-AC-6")]
     #[test]
     fn fair_checker_mec_refinement_stops_at_its_work_limit() {
-        let nodes = vec![FairGraphState {
+        let nodes: Vec<FairGraphState> = vec![FairGraphState {
             actions: vec![FairGraphAction {
                 identity: None,
                 successors: vec![0],
@@ -1301,7 +1301,7 @@ mod tests {
         use std::sync::atomic::{AtomicU32, Ordering};
         use std::sync::{Arc, OnceLock};
 
-        let nodes = vec![FairGraphState {
+        let nodes: Vec<FairGraphState> = vec![FairGraphState {
             actions: vec![FairGraphAction {
                 identity: None,
                 successors: vec![0],
