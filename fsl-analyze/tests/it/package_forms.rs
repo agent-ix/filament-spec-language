@@ -415,15 +415,24 @@ fn source_tuple_positions_have_source_values_and_charge_logs() {
         let package = bare
             .call(&name, arguments, &objects, &mut package_meter)
             .unwrap();
-        assert_eq!(format!("{:?}", source.outcome), format!("{:?}", package.outcome));
+        assert_eq!(
+            format!("{:?}", source.outcome),
+            format!("{:?}", package.outcome)
+        );
         match (function, source.outcome) {
-            ("sourceFirst", FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))) => {
+            (
+                "sourceFirst",
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))),
+            ) => {
                 assert_eq!(value, Integer::one());
             }
             ("sourceFlag", FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))) => {}
             (_, other) => panic!("{function} returns its selected position: {other:?}"),
         }
-        assert_eq!(source_meter.admitted_charges(), package_meter.admitted_charges());
+        assert_eq!(
+            source_meter.admitted_charges(),
+            package_meter.admitted_charges()
+        );
         assert!(!source_meter.charge_log_truncated() && !package_meter.charge_log_truncated());
     }
 }
