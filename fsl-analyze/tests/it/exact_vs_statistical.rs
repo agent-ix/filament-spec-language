@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! EN-5 exact values fall inside EN-4's fixed-seed statistical intervals on
-//! the same finite Markov chains (TC-624, FR-189-AC-16).
+//! the same finite Markov chains (TC-624).
 
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::selection::DefinitionRef;
@@ -158,7 +158,7 @@ fn cases() -> [Case; 5] {
 /// 13, 23 and 19 keep each value inside its interval on this deterministic
 /// test run. Exact-only claims omit confidence parameters and use threshold
 /// 0.0001 so EN-5 returns values even for refuted 0.5 threshold claims.
-#[trace("TC-624", "FR-189-AC-16")]
+#[trace("TC-624")]
 #[test]
 fn exact_value_is_inside_the_statistical_interval() {
     for case in cases() {
@@ -187,7 +187,7 @@ fn exact_value_is_inside_the_statistical_interval() {
 
 /// Both engines agree on each fixed-seed claim whose exact value is far from
 /// its 0.5 probability threshold.
-#[trace("TC-624", "FR-189-AC-16")]
+#[trace("TC-624")]
 #[test]
 fn exact_and_statistical_agree_on_threshold_claims() {
     for case in cases() {
@@ -216,7 +216,7 @@ fn exact_and_statistical_agree_on_threshold_claims() {
 
 /// The same containment assertion rejects a small error from a test-only
 /// exact engine, so an inaccurate exact answer cannot make the cross-check pass.
-#[trace("TC-624", "FR-189-AC-16")]
+#[trace("TC-624")]
 #[test]
 fn a_small_exact_engine_error_fails_the_interval_containment_check() {
     let lower = ratio(999, 2000);
