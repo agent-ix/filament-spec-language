@@ -2246,6 +2246,7 @@ enum SnapshotProvenance {
     Retain,
 }
 
+#[implements("FR-940-AC-61")]
 fn model_views_retaining<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     packages: &PackageInput,

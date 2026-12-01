@@ -264,7 +264,7 @@ fn the_newly_compiled_forms_are_explored() {
 
 /// FR-125 "Instancing": the reference a protocol's `over (view: M::Base)`
 /// binds at the key `node-1` has the type of the admitted record, `Node`.
-#[trace("TC-520", "FR-125-AC-9")]
+#[trace("TC-520", "FR-125-AC-9", "FR-940-AC-61")]
 #[test]
 fn a_protocol_over_binding_names_the_admitted_member_type() {
     let fixture = base_fixture(SOURCE);
