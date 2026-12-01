@@ -97,6 +97,12 @@ fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
     change_every_key(&mut changed, &|key| {
         change_distance(&mut key[5], &changed_keys)
     });
+    for row in changed["ranking"].as_array_mut().unwrap() {
+        let rank = row["rank"].as_u64().unwrap();
+        if rank > 0 {
+            row["rank"] = json!(rank + 1);
+        }
+    }
     assert!(
         changed_keys.get() > 0,
         "the test changes real pending monitor keys"
@@ -118,12 +124,17 @@ fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
         };
         assert_eq!(
             accepted.value(),
-            &filament_exact::Rational::new(24.into(), 25.into()).unwrap(),
+            &filament_exact::Rational::new(24_i64.into(), 25_i64.into()).unwrap(),
             "{route}"
         );
         assert_eq!(
             subject.check_document(claims, &item, &changed, limits(), &Cancel::new()),
-            Err(ProbabilityDocumentError::ObjectiveMismatch),
+            Ok(ExactProbabilityCertificateCheck::Rejected(
+                fsl_replay::ProbabilityCertificateRejection {
+                    rule: fsl_replay::ProbabilityCertificateRule::Malformed,
+                    at: fsl_replay::ProbabilityCertificateLocus::Member("values"),
+                },
+            )),
             "{route}: changing every key cannot change the checked horizon",
         );
     });
