@@ -118,8 +118,8 @@ pub enum CrossCheckRefusal {
     /// its basis is neither `bounded-complete` nor `inductive`.
     #[error("the proof is not an SMT proof a cross-check applies to")]
     NotAnSmtProof,
-    /// The cross-check table has no row for a verdict beside a result other
-    /// than `proved`, `refuted` or `inconclusive`.
+    /// The cross-check table has no row for a verdict beside a `tested` or
+    /// `measured` result.
     #[error("the cross-check table has no row for this result")]
     NoTableRow,
 }
@@ -260,6 +260,21 @@ impl TerminalRecord {
             if check.verdict != CrossCheckVerdict::Proved {
                 self.cross_check = Some(CrossCheckRun::Ran(check));
             }
+            return Ok(self);
+        }
+        // FSpec FR-349-AC-8: any other cvc5 result keeps its settlement
+        // beside each Z3 verdict, with no `cross_check` and no refusal; a
+        // `replay-parity` the core settled keeps its own cause whatever Z3
+        // says.
+        if matches!(
+            &self.value,
+            TerminalValue::Declined { .. }
+                | TerminalValue::Unsupported(_)
+                | TerminalValue::Incomplete(_)
+                | TerminalValue::Failed
+                | TerminalValue::ToolFailed(_)
+                | TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+        ) {
             return Ok(self);
         }
         let primary = match &self.value {
