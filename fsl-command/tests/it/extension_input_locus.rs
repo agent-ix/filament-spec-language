@@ -114,8 +114,7 @@ fn extension_missing_typed_node_schema_has_input_locus_and_controls_keep_source_
         "{missing_keyword}"
     );
     assert_eq!(
-        missing_keyword["details"]["locus"]["pointer"],
-        "/grammar_schema/productions/0/keyword",
+        missing_keyword["details"]["locus"]["pointer"], "/grammar_schema/productions/0/keyword",
         "{missing_keyword}"
     );
 
@@ -128,15 +127,11 @@ fn extension_missing_typed_node_schema_has_input_locus_and_controls_keep_source_
     assert_eq!(control["cause"], "unsupported-selection", "{control}");
     assert_eq!(control["details"]["path"], "unit.native", "{control}");
     assert_eq!(
-        control["details"]["source"]["identity"],
-        "test:extension-input-locus",
+        control["details"]["source"]["identity"], "test:extension-input-locus",
         "{control}"
     );
     assert!(!control["details"]["span"].is_null(), "{control}");
-    assert!(
-        control["details"].get("locus").is_none(),
-        "{control}"
-    );
+    assert!(control["details"].get("locus").is_none(), "{control}");
 
     let malformed_request = json!({"format":"native-compile/1", "request": {
         "models": [],
@@ -156,8 +151,5 @@ fn extension_missing_typed_node_schema_has_input_locus_and_controls_keep_source_
     let malformed = refusal(&error);
     assert_eq!(malformed["code"], "invalid-request", "{malformed}");
     assert_eq!(malformed["stage"], "request", "{malformed}");
-    assert!(
-        malformed["details"].get("locus").is_none(),
-        "{malformed}"
-    );
+    assert!(malformed["details"].get("locus").is_none(), "{malformed}");
 }

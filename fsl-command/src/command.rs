@@ -3533,8 +3533,7 @@ fn extension_missing_member_locus(
         _ => return None,
     };
     let source = request.extensions.iter().find(|extension| {
-        extension.authority == definition.authority()
-            && extension.identity == definition.identity()
+        extension.authority == definition.authority() && extension.identity == definition.identity()
     })?;
     Some(fsl_replay::OutcomeLocus::Input {
         operand: request_operand.to_owned(),
@@ -4502,9 +4501,9 @@ fn check_sources<T>(
             span: refusal.region().and_then(|region| located.render(region)),
             refusal,
         });
-        match request_operand.and_then(|operand| {
-            extension_missing_member_locus(&failure.refusal, request, operand)
-        }) {
+        match request_operand
+            .and_then(|operand| extension_missing_member_locus(&failure.refusal, request, operand))
+        {
             Some(locus) => RunCause::SpineInputLocus { failure, locus },
             None => RunCause::Spine(failure),
         }

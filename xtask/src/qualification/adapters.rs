@@ -239,10 +239,16 @@ fn compile_native_request(
 ) -> Result<Execution, Failure> {
     let request_relative = safe_input_path(&request_file.path, "/input/files")?;
     let _ = unique_json::read(request_bytes).map_err(|message| {
-        Failure::decode("/input/files", format!("invalid native-compile request: {message}"))
+        Failure::decode(
+            "/input/files",
+            format!("invalid native-compile request: {message}"),
+        )
     })?;
     let request: Value = serde_json::from_slice(request_bytes).map_err(|error| {
-        Failure::decode("/input/files", format!("invalid native-compile request: {error}"))
+        Failure::decode(
+            "/input/files",
+            format!("invalid native-compile request: {error}"),
+        )
     })?;
 
     let mut referenced_files = Vec::new();
@@ -300,8 +306,7 @@ fn compile_native_request(
                 .and_then(Value::as_object_mut)
             {
                 let temporary_operand = request_path.to_string_lossy();
-                if locus.get("operand").and_then(Value::as_str)
-                    == Some(temporary_operand.as_ref())
+                if locus.get("operand").and_then(Value::as_str) == Some(temporary_operand.as_ref())
                 {
                     locus.insert(
                         "operand".to_owned(),
