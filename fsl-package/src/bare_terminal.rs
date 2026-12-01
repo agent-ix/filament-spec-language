@@ -109,7 +109,7 @@ impl BarePackage<'_> {
                     .and_then(|path| {
                         fsl_semantics::check::node_path::node_key(package_name, path, 0)
                     })
-                .map_err(|_| fault("terminal-model-type"))?;
+                    .map_err(|_| fault("terminal-model-type"))?;
                 if root == model_key {
                     declared.push(effective);
                 }

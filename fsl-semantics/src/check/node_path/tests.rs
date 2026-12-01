@@ -299,7 +299,9 @@ fn the_node_owner_producers_key_through_the_forms() {
         source.declaration_key_at(&path, 5).unwrap()
     );
     assert_eq!(
-        model.model_declaration_key("record_value_type", &path).unwrap(),
+        model
+            .model_declaration_key("record_value_type", &path)
+            .unwrap(),
         texts("m", &["model", "record_value_type", "N", "x", "y"], 0)
     );
 }

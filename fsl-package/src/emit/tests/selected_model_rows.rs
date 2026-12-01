@@ -650,9 +650,10 @@ fn the_emitted_builtin_scalar_nodes_have_the_scalar_type_form_path() {
         (BuiltinScalar::Integer, "integer"),
         (BuiltinScalar::Rational, "rational"),
     ] {
-        let Some(node) = nodes(&wire).iter().find(|node| {
-            node["node_tag"] == "scalar_type" && node["semantic_form"] == form
-        }) else {
+        let Some(node) = nodes(&wire)
+            .iter()
+            .find(|node| node["node_tag"] == "scalar_type" && node["semantic_form"] == form)
+        else {
             continue;
         };
         seen += 1;

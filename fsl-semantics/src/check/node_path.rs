@@ -98,7 +98,9 @@ pub fn prefixed_declared_path(
     names: &[String],
 ) -> Result<NodePath, InvalidNodeKey> {
     let mut path = path_of(
-        prefix.into_iter().map(|prefix| PathSegment::Text(prefix.to_owned())),
+        prefix
+            .into_iter()
+            .map(|prefix| PathSegment::Text(prefix.to_owned())),
         names.len(),
     )?;
     path.extend(names.iter().cloned().map(PathSegment::Text));

@@ -1443,7 +1443,12 @@ fn a_clock_binding_is_tag_form_clock_and_unit() {
         clock_binding("p", "c", "model-time", Some("ms")).unwrap(),
         NodeKey::new(
             "p",
-            vec![text("clock-binding"), text("model-time"), text("c"), text("ms")],
+            vec![
+                text("clock-binding"),
+                text("model-time"),
+                text("c"),
+                text("ms")
+            ],
             0
         )
         .unwrap()
