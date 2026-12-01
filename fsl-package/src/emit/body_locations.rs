@@ -73,6 +73,7 @@ fn is_term(node: &CheckedSemanticNodeV2) -> bool {
 }
 
 /// The local nodes followed by FSpec FR-322's function-body location walk.
+#[implements("FSpec-FR-322-AC-539", "FSpec-FR-322-AC-540")]
 pub(crate) fn is_walk_node(node: &CheckedSemanticNodeV2) -> bool {
     has_tag(node, WireTag::Expression)
         || has_form(node, WireTag::Value, WireForm::RecordValue)
@@ -82,6 +83,7 @@ pub(crate) fn is_walk_node(node: &CheckedSemanticNodeV2) -> bool {
 
 /// References encountered in stored member / ascending tuple order. Atomic
 /// values and parameters end a reach; composite values expose their children.
+#[implements("FSpec-FR-322-AC-540")]
 fn references<'a>(
     term: &'a CheckedTerm,
     nodes: &BTreeMap<&CheckedNodeId, &'a CheckedSemanticNodeV2>,

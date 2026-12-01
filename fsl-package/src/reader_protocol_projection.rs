@@ -350,6 +350,7 @@ impl ReaderProtocolProjection {
     /// function, in (occurrence, `term_ordinal`) order. A node the wire
     /// carries no row for keeps no location, and the evaluator faults rather
     /// than invent one (FR-390).
+    #[implements("FR-531-AC-38", "FR-531-AC-39", "FR-940-AC-30")]
     fn locate_function_bodies(&mut self, admitted: &CheckedPackageV2) -> Result<(), InternalFault> {
         let Some(data) = admitted.checked_term_data() else {
             return Ok(());
@@ -2012,10 +2013,12 @@ pub(crate) struct ReaderFunctionResultType {
 
 /// The positions of a slot in FR-383's walk order: pre-order, children in
 /// `NodeKind` operand order.
+#[implements("FR-531-AC-38")]
 fn walk(nodes: &[ReaderProjectedNode], root: usize) -> Vec<usize> {
     walk_following(nodes, root, |_| true)
 }
 
+#[implements("FR-531-AC-38", "FR-940-AC-30")]
 fn walk_following(
     nodes: &[ReaderProjectedNode],
     root: usize,
@@ -2491,6 +2494,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         }
     }
 
+    #[implements("FR-940-AC-30")]
     fn project_fresh(
         &mut self,
         id: &CheckedNodeId,
@@ -5414,6 +5418,7 @@ struct ReaderProjectedNode {
 }
 
 impl ReaderProjectedNode {
+    #[implements("FR-940-AC-30")]
     fn leaf(kind: NodeKind<usize, CheckedLiteral>, value_type: ValueType) -> Self {
         Self {
             kind,
