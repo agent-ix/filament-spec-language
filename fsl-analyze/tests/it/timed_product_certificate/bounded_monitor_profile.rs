@@ -528,7 +528,7 @@ fn rise_and_fall(rise_ms: u64, fall_ms: u64, invariants: &str, claims: &str) -> 
 
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (QSL-3845)"]
+#[ignore = "QSL-3845: an until window over two given (drawn) delays still settles incomplete (route-unavailable, region-mdp) after the given-delay race; remaining work on QSL-3845"]
 fn until_preserves_a_false_left_observation_before_same_time_right_target() {
     let claims = "\
         probabilistic OrderedUntil using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ holds(c.late) until[1 ms, 4 ms] holds(c.inflight) ] }\n";
@@ -824,7 +824,7 @@ fn a_window_claim_over_more_clocks_than_the_walk_holds_settles_without_a_verdict
 /// scheduler and under a workload.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: windows over a given (drawn) delay are not built; the checker's region route has no given-delay race (QSL-3845)"]
+#[ignore = "QSL-3845: a window over a given (drawn) delay under every scheduler still settles incomplete (route-unavailable, region-mdp), and under a workload it is QSL-3495 6.4; remaining work on QSL-3845"]
 fn a_drawn_delay_instant_is_not_a_predicate_position() {
     let delay = "delay M::Call::step ~ discrete { 3 ms: 1 };\n";
     for scheduler in ["under every scheduler", "under One"] {
