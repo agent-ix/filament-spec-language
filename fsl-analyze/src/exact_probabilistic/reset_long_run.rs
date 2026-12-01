@@ -16,6 +16,7 @@ use fsl_eval::simulation::model::{
     ScheduledIdentity, TimedState, TimedStop, TimedSystem, TimedTerminalClass,
 };
 use fsl_replay::{ModelCheckLimit, ProbabilityKeyAdmission};
+use fsl_semantics::source::Written;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive};
@@ -831,10 +832,55 @@ fn scale_and_caps(
         .resets()
         .iter()
         .flat_map(|reset| reset.resets().iter().map(|reset| reset.value()));
+    // Fresh clock components were cut out of the ordinary data literals.
+    // Their checked provenance remains relevant even on disabled writes.
+    let mut pending = Vec::new();
+    let mut fresh_values = Vec::new();
+    for resets in timed.model().resets() {
+        budget.step()?;
+        budget.reserve(
+            resets
+                .writes()
+                .len()
+                .saturating_mul(std::mem::size_of::<&Written>()),
+        )?;
+        pending.extend(resets.writes().iter().map(|write| write.written()));
+    }
+    while let Some(written) = pending.pop() {
+        budget.step()?;
+        match written {
+            Written::Fresh(values) => {
+                budget.reserve(
+                    values
+                        .len()
+                        .saturating_mul(std::mem::size_of::<&Rational>()),
+                )?;
+                fresh_values.extend(values.iter().map(|(_, value)| value));
+            }
+            Written::Literal { occurrences, .. } => {
+                budget.reserve(
+                    occurrences
+                        .len()
+                        .saturating_mul(std::mem::size_of::<&Written>()),
+                )?;
+                pending.extend(occurrences);
+            }
+            Written::Filter(inner) | Written::Flatten(inner) | Written::Convert(inner) => {
+                budget.reserve(std::mem::size_of::<&Written>())?;
+                pending.push(inner);
+            }
+            Written::Map { source, body } => {
+                budget.reserve(2_usize.saturating_mul(std::mem::size_of::<&Written>()))?;
+                pending.extend([&**source, &**body]);
+            }
+            Written::Field { .. } | Written::Element(_) => {}
+        }
+    }
     for value in constants
         .iter()
         .map(|constant| constant.bound())
         .chain(reset_values)
+        .chain(fresh_values)
     {
         budget.step()?;
         budget.scalar(value)?;

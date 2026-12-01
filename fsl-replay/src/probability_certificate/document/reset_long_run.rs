@@ -1052,7 +1052,9 @@ fn source_scale(
         )?;
         values.extend(invariant.bounds().iter().map(|clock| clock.bound()));
     }
+    let mut writes = Vec::new();
     for resets in model.resets() {
+        cx.work(1)?;
         cx.reserve(
             resets
                 .resets()
@@ -1060,6 +1062,49 @@ fn source_scale(
                 .saturating_mul(std::mem::size_of::<&Rational>()),
         )?;
         values.extend(resets.resets().iter().map(|reset| reset.value()));
+        cx.reserve(
+            resets
+                .writes()
+                .len()
+                .saturating_mul(std::mem::size_of::<&fsl_semantics::source::Written>()),
+        )?;
+        writes.extend(resets.writes().iter().map(|write| write.written()));
+    }
+    // Independently read all static provenance, including unreachable and
+    // currently absent fresh slots. Do not use a selected runtime expansion.
+    let mut next_write = 0;
+    while let Some(written) = writes.get(next_write).copied() {
+        use fsl_semantics::source::Written;
+        cx.work(1)?;
+        next_write += 1;
+        match written {
+            Written::Fresh(constants) => {
+                cx.reserve(
+                    constants
+                        .len()
+                        .saturating_mul(std::mem::size_of::<&Rational>()),
+                )?;
+                values.extend(constants.iter().map(|(_, value)| value));
+            }
+            Written::Literal { occurrences, .. } => {
+                cx.reserve(
+                    occurrences
+                        .len()
+                        .saturating_mul(std::mem::size_of::<&Written>()),
+                )?;
+                writes.extend(occurrences);
+            }
+            Written::Map { source, body } => {
+                cx.reserve(2_usize.saturating_mul(std::mem::size_of::<&Written>()))?;
+                writes.push(source.as_ref());
+                writes.push(body.as_ref());
+            }
+            Written::Filter(source) | Written::Flatten(source) | Written::Convert(source) => {
+                cx.reserve(std::mem::size_of::<&Written>())?;
+                writes.push(source.as_ref());
+            }
+            Written::Field { .. } | Written::Element(_) => {}
+        }
     }
     for value in values {
         cx.work(1)?;
