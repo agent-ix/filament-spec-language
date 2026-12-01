@@ -1480,12 +1480,7 @@ pub fn replay_model_trace_from_package(
             expected_key: Box::new(expected),
         }));
     }
-    if payload.fairness != clause.fairness() {
-        return Err(refused(ModelTraceRefusal::FairnessSet {
-            payload: payload.fairness.clone(),
-            recompiled: clause.fairness().to_vec(),
-        }));
-    }
+    admit_replay_fairness(&payload.fairness, clause.fairness())?;
     let (settlement, hints) = settle(
         &system,
         payload,
@@ -1528,14 +1523,7 @@ pub fn replay_model_trace_with_temporal_selections(
                     .map(|settlement| (settlement, Vec::new()));
             }
             let clause = resolve_item(envelope, package.0, DerivedAnchors::Model, |clause| {
-                let payload = envelope.family_payload();
-                if payload.fairness == clause.fairness() {
-                    return Ok(());
-                }
-                Err(refused(ModelTraceRefusal::FairnessSet {
-                    payload: payload.fairness.clone(),
-                    recompiled: clause.fairness().to_vec(),
-                }))
+                admit_replay_fairness(&envelope.family_payload().fairness, clause.fairness())
             })?;
             let system = if resolved_deadlock(envelope.family_payload(), clause.is_none()) {
                 ModelSystem::new_over_read_identities(simulation(subject))
@@ -1602,12 +1590,7 @@ pub fn replay_checked_source_model_trace(
     let clause = node.clause();
     let evaluator_clause = clause.evaluator_view();
     let payload = envelope.family_payload();
-    if payload.fairness != clause.fairness() {
-        return Err(refused(ModelTraceRefusal::FairnessSet {
-            payload: payload.fairness.clone(),
-            recompiled: clause.fairness().to_vec(),
-        }));
-    }
+    admit_replay_fairness(&payload.fairness, clause.fairness())?;
     let formula = Some(FormulaReplay {
         clause: &evaluator_clause,
         letters,
@@ -1762,7 +1745,8 @@ pub fn replay_protocol_trace_with_temporal_selections(
                 subject.max_store_buffer,
                 subject.max_messages,
             ) {
-                SubjectMemory::Sc => replayed.settle(
+                SubjectMemory::Sc => ProtocolReplay::settle(
+                    &replayed,
                     &ProtocolSystem::new_with_loop_proof(
                         model,
                         &protocol_subject,
@@ -1772,7 +1756,8 @@ pub fn replay_protocol_trace_with_temporal_selections(
                     .map_err(built)?
                     .with_max_live_instances(live_instances),
                 )?,
-                SubjectMemory::Tso(tso) => replayed.settle(
+                SubjectMemory::Tso(tso) => ProtocolReplay::settle(
+                    &replayed,
                     &ProtocolSystem::new_with_loop_proof(
                         model,
                         &protocol_subject,
@@ -1782,7 +1767,8 @@ pub fn replay_protocol_trace_with_temporal_selections(
                     .map_err(built)?
                     .with_max_live_instances(live_instances),
                 )?,
-                SubjectMemory::Ra(ra) => replayed.settle(
+                SubjectMemory::Ra(ra) => ProtocolReplay::settle(
+                    &replayed,
                     &ProtocolSystem::new_with_loop_proof(
                         model,
                         &protocol_subject,
@@ -2013,7 +1999,8 @@ pub fn replay_protocol_trace_from_package(
         subject.max_store_buffer,
         subject.max_messages,
     ) {
-        SubjectMemory::Sc => replayed.settle(
+        SubjectMemory::Sc => ProtocolReplay::settle(
+            &replayed,
             &ProtocolSystem::new_package_with_loop_proof(
                 model,
                 &protocol_subject,
@@ -2023,7 +2010,8 @@ pub fn replay_protocol_trace_from_package(
             .map_err(built)?
             .with_max_live_instances(live_instances),
         )?,
-        SubjectMemory::Tso(tso) => replayed.settle(
+        SubjectMemory::Tso(tso) => ProtocolReplay::settle(
+            &replayed,
             &ProtocolSystem::new_package_with_loop_proof(
                 model,
                 &protocol_subject,
@@ -2033,7 +2021,8 @@ pub fn replay_protocol_trace_from_package(
             .map_err(built)?
             .with_max_live_instances(live_instances),
         )?,
-        SubjectMemory::Ra(ra) => replayed.settle(
+        SubjectMemory::Ra(ra) => ProtocolReplay::settle(
+            &replayed,
             &ProtocolSystem::new_package_with_loop_proof(
                 model,
                 &protocol_subject,
@@ -2052,6 +2041,20 @@ pub fn replay_protocol_trace_from_package(
 }
 
 /// What a protocol replay settles over its rebuilt system.
+/// The same authored fairness set must be authenticated on either route.
+fn admit_replay_fairness(
+    payload: &[FairnessConstraint],
+    declared: &[FairnessConstraint],
+) -> Result<(), ReplayRefusal> {
+    if payload != declared {
+        return Err(refused(ModelTraceRefusal::FairnessSet {
+            payload: payload.to_vec(),
+            recompiled: declared.to_vec(),
+        }));
+    }
+    Ok(())
+}
+
 struct ProtocolReplay<'r> {
     payload: &'r TemporalCounterexample<ProtocolTransition>,
     clause: Option<&'r CheckedTemporalClause>,
@@ -2611,12 +2614,7 @@ fn invariant(
     {
         return Err(refused(ModelTraceRefusal::InvariantShape));
     }
-    if !payload.fairness.is_empty() {
-        return Err(refused(ModelTraceRefusal::FairnessSet {
-            payload: payload.fairness.clone(),
-            recompiled: Vec::new(),
-        }));
-    }
+    admit_replay_fairness(&payload.fairness, &[])?;
     let Some((positions, _)) = replay_prefix(system, payload, &MODEL_STEPS)? else {
         return Ok(no_value());
     };

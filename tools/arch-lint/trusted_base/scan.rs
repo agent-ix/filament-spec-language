@@ -37,6 +37,9 @@ struct Scanner<'a> {
     self_type: Option<usize>,
     blocks: Vec<BlockScope>,
     found: Vec<Reference>,
+    collect_calls: bool,
+    local_call: bool,
+    calls: Vec<Reference>,
 }
 
 impl Scanner<'_> {
@@ -84,9 +87,11 @@ impl Scanner<'_> {
         if rest.is_empty() && !leading_colon {
             // A bare name counts only where an import binds it.
             if head != "Self" {
-                if let Some((found, Binding::Imported)) = self.first(head) {
-                    let found = self.index.dealias(found);
-                    self.record(&found, line);
+                if let Some((found, binding)) = self.first(head) {
+                    if self.local_call || matches!(binding, Binding::Imported) {
+                        let found = self.index.dealias(found);
+                        self.record(&found, line);
+                    }
                 }
             }
             return;
@@ -357,6 +362,33 @@ macro_rules! unless_test_only {
 }
 
 impl<'ast> Visit<'ast> for Scanner<'_> {
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        if self.collect_calls {
+            if let syn::Expr::Path(path) = node.func.as_ref() {
+                let saved = std::mem::take(&mut self.found);
+                let local = std::mem::replace(&mut self.local_call, true);
+                let segments: Vec<String> = path
+                    .path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.to_string())
+                    .collect();
+                self.path(
+                    path.path.leading_colon.is_some(),
+                    &segments,
+                    line_of(&path.path),
+                );
+                self.local_call = local;
+                let calls = std::mem::replace(&mut self.found, saved);
+                self.calls.extend(calls.into_iter().filter(|reference| {
+                    matches!(reference.target, Resolved::Value(id)
+                        if self.index.values[id].item.kind == Kind::Function)
+                }));
+            }
+        }
+        syn::visit::visit_expr_call(self, node);
+    }
+
     unless_test_only!(visit_local, syn::Local);
     unless_test_only!(visit_field, syn::Field);
     unless_test_only!(visit_variant, syn::Variant);
@@ -612,6 +644,9 @@ pub(super) fn references(index: &Index, wanted: impl Fn(usize) -> bool) -> Vec<R
             self_type: None,
             blocks: Vec::new(),
             found: Vec::new(),
+            collect_calls: false,
+            local_call: false,
+            calls: Vec::new(),
         };
         for item in &index.files[record.file].syntax.items {
             scanner.visit_item(item);
@@ -619,6 +654,34 @@ pub(super) fn references(index: &Index, wanted: impl Fn(usize) -> bool) -> Vec<R
         found.append(&mut scanner.found);
     }
     found
+}
+
+/// Actual free/associated calls, including local functions and import aliases.
+/// A function imported or mentioned without invocation contributes no edge.
+pub(super) fn calls(index: &Index) -> Vec<Reference> {
+    let mut calls = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (module, record) in index.modules.iter().enumerate() {
+        if !seen.insert(record.file) {
+            continue;
+        }
+        let mut scanner = Scanner {
+            index,
+            module,
+            within: String::new(),
+            self_type: None,
+            blocks: Vec::new(),
+            found: Vec::new(),
+            collect_calls: true,
+            local_call: false,
+            calls: Vec::new(),
+        };
+        for item in &index.files[record.file].syntax.items {
+            scanner.visit_item(item);
+        }
+        calls.append(&mut scanner.calls);
+    }
+    calls
 }
 
 #[cfg(test)]
@@ -654,6 +717,9 @@ mod tests {
                     self_type: None,
                     blocks: Vec::new(),
                     found: Vec::new(),
+                    collect_calls: false,
+                    local_call: false,
+                    calls: Vec::new(),
                 };
                 scanner.serde_paths(&meta);
                 scanner

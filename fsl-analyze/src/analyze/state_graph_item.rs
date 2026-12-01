@@ -1170,16 +1170,9 @@ fn digital_model_steps(
 }
 
 fn digital_closed_refusal(timed: &TimedSystem<'_, '_>) -> Option<Refusal> {
-    let constraint = crate::exact_probabilistic::model_constraints(timed)
-        .into_iter()
-        .find(|constraint| {
-            matches!(
-                constraint.op(),
-                fsl_semantics::check::ClockOp::Less | fsl_semantics::check::ClockOp::Greater
-            )
-        })?;
+    let locus = fsl_replay::digital_closed_constraint(timed)?;
     let mut detail = serde_json::Map::new();
-    match constraint.site() {
+    match locus {
         fsl_semantics::check::TimedSite::Source(span) => {
             detail.insert(
                 "strict_constraint".to_owned(),

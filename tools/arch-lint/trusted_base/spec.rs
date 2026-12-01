@@ -20,6 +20,7 @@ fn section<'a>(text: &'a str, heading: &str) -> &'a str {
 fn rows(section: &str) -> Vec<Vec<&str>> {
     section
         .lines()
+        .map(str::trim_start)
         .filter(|line| line.starts_with('|'))
         .skip(2)
         .map(|line| line.trim_matches('|').split('|').map(str::trim).collect())
@@ -264,6 +265,28 @@ pub(super) fn differences(text: &str, policy: &Policy) -> Vec<String> {
     class_differences(&mut differences, text, policy);
     base_differences(&mut differences, text, policy);
     exception_differences(&mut differences, text, policy);
+    let rule_owners: BTreeSet<String> = rows(section(text, "### Route parity and admission"))
+        .iter()
+        .filter_map(|row| {
+            let [id, owner, _] = row.as_slice() else {
+                return None;
+            };
+            let names = names(owner);
+            let name = names.iter().next()?;
+            Some(format!("{id}:fsl_replay::{name}"))
+        })
+        .collect();
+    let recorded: BTreeSet<String> = policy
+        .route_rules
+        .iter()
+        .map(|rule| format!("{}:{}", rule.id, rule.owner))
+        .collect();
+    compare(
+        &mut differences,
+        "route rule owner",
+        &rule_owners,
+        &recorded,
+    );
     let routes: BTreeSet<String> = rows(section(text, "### Routes"))
         .iter()
         .filter_map(|row| row.first())

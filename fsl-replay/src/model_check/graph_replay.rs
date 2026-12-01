@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-170's state-graph evidence checks over the admitted `ModelSystem`.
 
-use fsl_semantics::check::ClockOp;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -175,16 +174,6 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         }
     }
 
-    // FSL FR-243: the integer-clock graph does not preserve these forms, so
-    // no evidence for one is read under digital-clock timing.
-    if let (Some(claim), Some(timing)) = (claim, subject.timed.as_ref()) {
-        if timing.digital {
-            if let Some(declined) = crate::NotDigitisable::of_state_graph(claim) {
-                return Err(refused(ModelTraceRefusal::NotDigitisable(declined)));
-            }
-        }
-    }
-
     let documents = request.byte_provision().snapshots();
     let simulation = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(package),
@@ -215,6 +204,13 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
                 .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))
         })
         .transpose()?;
+    if let (Some(claim), Some(reading), Some(timed)) =
+        (claim, subject.timed.as_ref(), timed.as_ref())
+    {
+        if reading.digital {
+            admit_digital_state_graph(timed, claim)?;
+        }
+    }
     let model_limits = caller.engines.model_check;
     let state_graph_truth =
         if let (Some(claim), Some(certificate)) = (claim, envelope.zone_certificate()) {
@@ -449,9 +445,6 @@ pub fn replay_model_graph_from_package(
         .timed
         .as_ref()
         .map(|timing| {
-            if timing.digital {
-                return Err(ReplayRefusal::ModelGraphMismatch { member: "timing" });
-            }
             TimedSystem::with_max_clocks(&system, &timing.model, timing.max_clocks).map_err(|_| {
                 ReplayRefusal::ModelGraphMismatch {
                     member: "timed_model",
@@ -459,50 +452,70 @@ pub fn replay_model_graph_from_package(
             })
         })
         .transpose()?;
-    let state_graph_truth = if let Some(timing) = subject.timed.as_ref() {
-        let over = graph_over(&system, &claim, envelope.family_payload())?;
-        let certificate = envelope
-            .zone_certificate()
-            .ok_or(ReplayRefusal::ModelGraphMismatch {
-                member: "zone_certificate",
-            })?;
-        let (_, decision) = check_state_graph_certificate(
-            ZoneCertificateRequest {
-                simulation,
-                model: &timing.model,
-                max_clocks: timing.max_clocks,
-                item: CertifiedItem::StateGraph {
-                    claim: &claim,
-                    over: over.as_ref(),
-                },
-            },
-            &certificate.obligation,
-            |obligation| match &obligation.kind {
-                fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence) => {
-                    CertificateItem::StateGraph(occurrence)
-                }
-                _ => CertificateItem::Other,
-            },
-            certificate,
-            crate::CertificateCheckLimits::default(),
-            &Cancel::new(),
-        )
-        .map_err(|_| ReplayRefusal::ModelGraphMismatch {
-            member: "zone_certificate",
-        })?;
-        match decision {
-            Some(StateGraphCertificateDecision::Holds) => Some(true),
-            Some(StateGraphCertificateDecision::Violated) => Some(false),
-            _ => {
-                return Err(ReplayRefusal::ModelGraphMismatch {
-                    member: "zone_certificate",
-                })
-            }
-        }
-    } else {
-        None
-    };
     let model_limits = caller.engines.model_check;
+    let cancel = Cancel::new();
+    let state_graph_truth =
+        if let (Some(timing), Some(timed)) = (subject.timed.as_ref(), timed.as_ref()) {
+            if timing.digital {
+                admit_digital_state_graph(timed, &claim)?;
+                if matches!(envelope.family_payload(), GraphEvidence::Undefined { .. }) {
+                    None
+                } else {
+                    Some(digital_state_graph_truth(
+                        &system,
+                        timed,
+                        &claim,
+                        envelope.family_payload(),
+                        u64::try_from(model_limits.limits.max_states).unwrap_or(u64::MAX),
+                        u64::try_from(model_limits.limits.max_transitions).unwrap_or(u64::MAX),
+                        &cancel,
+                    )?)
+                }
+            } else {
+                let over = graph_over(&system, &claim, envelope.family_payload())?;
+                let certificate =
+                    envelope
+                        .zone_certificate()
+                        .ok_or(ReplayRefusal::ModelGraphMismatch {
+                            member: "zone_certificate",
+                        })?;
+                let (_, decision) = check_state_graph_certificate(
+                    ZoneCertificateRequest {
+                        simulation,
+                        model: &timing.model,
+                        max_clocks: timing.max_clocks,
+                        item: CertifiedItem::StateGraph {
+                            claim: &claim,
+                            over: over.as_ref(),
+                        },
+                    },
+                    &certificate.obligation,
+                    |obligation| match &obligation.kind {
+                        fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence) => {
+                            CertificateItem::StateGraph(occurrence)
+                        }
+                        _ => CertificateItem::Other,
+                    },
+                    certificate,
+                    crate::CertificateCheckLimits::default(),
+                    &cancel,
+                )
+                .map_err(|_| ReplayRefusal::ModelGraphMismatch {
+                    member: "zone_certificate",
+                })?;
+                match decision {
+                    Some(StateGraphCertificateDecision::Holds) => Some(true),
+                    Some(StateGraphCertificateDecision::Violated) => Some(false),
+                    _ => {
+                        return Err(ReplayRefusal::ModelGraphMismatch {
+                            member: "zone_certificate",
+                        })
+                    }
+                }
+            }
+        } else {
+            None
+        };
     Ok(crate::result::ReplayResult::ModelGraph(replay_evidence(
         &system,
         timed.as_ref(),
@@ -991,6 +1004,21 @@ fn graph_over(
 }
 
 #[implements("FR-170-AC-10")]
+fn admit_digital_state_graph(
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedStateGraphClaim,
+) -> Result<(), ReplayRefusal> {
+    if crate::digital_closed_constraint(timed).is_some() {
+        return Err(ReplayRefusal::ModelGraphMismatch {
+            member: "digital_subject",
+        });
+    }
+    if let Some(declined) = crate::NotDigitisable::of_state_graph(claim) {
+        return Err(refused(ModelTraceRefusal::NotDigitisable(declined)));
+    }
+    Ok(())
+}
+
 fn digital_state_graph_truth(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1000,41 +1028,28 @@ fn digital_state_graph_truth(
     max_transitions: u64,
     cancel: &Cancel,
 ) -> Result<bool, ReplayRefusal> {
-    // The integer grid stands for dense time only over a closed subject.
-    if crate::probability_certificate::clock_constraints(timed)
-        .iter()
-        .any(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
-    {
-        return Err(ReplayRefusal::ModelGraphMismatch {
-            member: "digital_subject",
-        });
-    }
     let graph = crate::explore_digital_state_graph(timed, max_states, max_transitions, cancel)
         .map_err(|_| ReplayRefusal::ModelGraphMismatch {
             member: "digital_state_graph",
         })?;
     let over = graph_over(system, claim, evidence)?;
-    let read_values = |predicate: &fsl_semantics::check::CheckedStatePredicate| {
-        if predicate.is_constant_true() {
-            return Ok(vec![true; graph.nodes.len()]);
-        }
-        let body = predicate
-            .predicate_body()
-            .ok_or(ReplayRefusal::ModelGraphMismatch {
-                member: "digital_state_graph_predicate",
-            })?;
+    let read_values = || {
         graph
             .nodes
             .iter()
             .map(|node| {
-                let readings = system
-                    .state_predicates_with_cancel(node.discrete(), &[(body, over.as_ref())], cancel)
-                    .map_err(|_| ReplayRefusal::ModelGraphMismatch {
-                        member: "digital_state_graph_predicate",
-                    })?;
-                match readings.as_slice() {
-                    [PredicateReading::True] => Ok(true),
-                    [PredicateReading::False] => Ok(false),
+                match read_predicate_in_scope(
+                    system,
+                    Slot {
+                        claim,
+                        role: PredicateRole::Target,
+                    },
+                    node.discrete(),
+                    over.as_ref(),
+                    Some(cancel),
+                )? {
+                    PredicateReading::True => Ok(true),
+                    PredicateReading::False => Ok(false),
                     _ => Err(ReplayRefusal::ModelGraphMismatch {
                         member: "digital_state_graph_predicate",
                     }),
@@ -1043,10 +1058,10 @@ fn digital_state_graph_truth(
             .collect::<Result<Vec<_>, _>>()
     };
     // The only form read here: the others are refused before replay (FR-243).
-    let StateGraphForm::Possible { target } = claim.form() else {
+    let StateGraphForm::Possible { .. } = claim.form() else {
         return Err(ReplayRefusal::ModelGraphMismatch { member: "timing" });
     };
-    let target_values = read_values(target)?;
+    let target_values = read_values()?;
     let reaches_target = digital_predecessors(&graph, &target_values);
     Ok(graph
         .initials
@@ -1122,6 +1137,16 @@ fn read_predicate(
     state: &ModelSimState,
     over: Option<&ObjectReference>,
 ) -> Result<PredicateReading, ReplayRefusal> {
+    read_predicate_in_scope(system, slot, state, over, None)
+}
+
+fn read_predicate_in_scope(
+    system: &ModelSystem<'_>,
+    slot: Slot<'_>,
+    state: &ModelSimState,
+    over: Option<&ObjectReference>,
+    cancel: Option<&Cancel>,
+) -> Result<PredicateReading, ReplayRefusal> {
     let (from, target) = slot.claim.node_predicates();
     let predicate = match slot.role {
         PredicateRole::From => from,
@@ -1130,8 +1155,12 @@ fn read_predicate(
     if predicate.is_none_or(CheckedStatePredicate::is_constant_true) {
         return Ok(PredicateReading::True);
     }
-    system
-        .state_graph_predicates(state, &[(slot.claim, slot.role, over)])
+    let predicates = [(slot.claim, slot.role, over)];
+    let readings = match cancel {
+        Some(cancel) => system.state_graph_predicates_with_cancel(state, &predicates, cancel),
+        None => system.state_graph_predicates(state, &predicates),
+    };
+    readings
         .map_err(|_| fault("state-graph-predicate-reading"))
         .and_then(|mut readings| {
             readings

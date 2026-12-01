@@ -11,6 +11,20 @@ use fsl_semantics::check::{CheckedStateGraphClaim, StateGraphForm};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
+/// The first strict constraint excluded by the digital closed-subject theorem,
+/// in the core's guard, family and invariant order. Timing admission handles a
+/// subject without a timed model separately.
+pub fn digital_closed_constraint(
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+) -> Option<fsl_semantics::check::TimedSite> {
+    use fsl_semantics::check::ClockOp;
+    timed.timed_model()?;
+    crate::timed::clock_constraints(timed)
+        .into_iter()
+        .find(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
+        .map(|constraint| constraint.site().clone())
+}
+
 /// Why digitisation does not preserve an item's verdict: FSL FR-243's closed
 /// set of `rule` spellings.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

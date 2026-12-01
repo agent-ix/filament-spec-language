@@ -11,6 +11,8 @@ use super::{
     Outcome, Policy, Rule, Subject,
 };
 
+mod route_rules;
+
 /// The base rows the fixtures use, with nothing recorded.
 const BASE: &[BaseRow] = &[
     BaseRow {
@@ -52,6 +54,7 @@ const BARE: Policy = Policy {
     entries: &[],
     subjects: &[],
     named_from: &[],
+    route_rules: &[],
 };
 
 const EVAL: &str = "pub mod simulation {
