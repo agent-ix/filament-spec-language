@@ -270,7 +270,7 @@ mod tests {
         assert!(outcome.stdout.contains(&commit), "{}", outcome.stdout);
         for evidence in [
             "step 1 (clone and reject ambient Cargo configuration): passed",
-            "step 2 (empty Cargo home and target): passed",
+            "step 2 (create empty Cargo home and target): passed",
             "step 3 (locked workspace build): passed",
             "step 4 (verify package sources): passed",
             "step 5 (documented examples): skipped for release check",
@@ -526,6 +526,7 @@ mod tests {
             "fn main() { print!(\"{}\", include_str!(\"checked-package.json\")); }\n",
         )
         .expect("emit fixture example");
+        std::fs::create_dir_all(repository.join("tests")).expect("tests directory");
         std::fs::write(
             repository.join("tests/it.rs"),
             "#[test]\nfn walkthrough_requests_reproduce_the_documented_exit_codes() {}\n",
