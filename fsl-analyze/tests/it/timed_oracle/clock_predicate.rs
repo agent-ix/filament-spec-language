@@ -431,6 +431,135 @@ fn an_over_claim_reading_a_clock_other_than_its_own_is_refused() {
     }
 }
 
+/// `Wake`'s document whose `Call` also holds the union `p: Phase` (`Armed`
+/// carrying a `Clock`, and `Idle`), a case clock place.
+fn case_clock_document() -> Vec<u8> {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&timed_world::document(&["x"], &[("go", &["phase"])]))
+            .expect("JSON");
+    let union = timed_world::ident("Stage");
+    let variant = |name: &str, payload: Option<&str>| {
+        let identity = timed_world::ident(&format!("variant/Stage-{name}"));
+        let mut variant = serde_json::json!({
+            "identity": identity, "name": name,
+            "origin": {"source": {"sourceIdentity": identity, "path": "stage.fspec",
+                "startLine": 1, "startColumn": 1}},
+        });
+        if let Some(payload) = payload {
+            variant["payloadType"] = serde_json::json!(payload);
+        }
+        variant
+    };
+    document["constructs"]
+        .as_array_mut()
+        .expect("constructs")
+        .push(serde_json::json!({
+            "kind": {"module": timed_world::PACKAGE, "name": "variant_type"},
+            "moduleVersion": "1.0.0",
+            "construct": {"identity": "none", "shape": "enumeration",
+                "members": {"variants": "required"},
+                "meaning": fsl_semantics::model::intake::meaning::VARIANT_TYPE}
+        }));
+    let types = document["types"].as_array_mut().expect("types");
+    types.push(timed_world::wire_type(
+        &union,
+        "variant_type",
+        serde_json::json!({"variants": [
+            variant("Armed", Some("ix://filament/native/Clock")),
+            variant("Idle", None),
+        ]}),
+    ));
+    types[1]["fields"]
+        .as_array_mut()
+        .expect("Call fields")
+        .push(timed_world::wire_field("p", &union));
+    document.to_string().into_bytes()
+}
+
+/// `Wake`'s document whose `Call` also holds `v: Option<Clock>`, a bit clock
+/// place.
+fn bit_clock_document() -> Vec<u8> {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&timed_world::document(&["x"], &[("go", &["phase"])]))
+            .expect("JSON");
+    let mut v = timed_world::wire_field("v", "ix://filament/native/Clock");
+    v["presence"] = serde_json::json!("optional");
+    document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Call fields")
+        .push(v);
+    document.to_string().into_bytes()
+}
+
+/// FR-254-AC-19: a claim predicate reads only the clock places of its own
+/// object that carry no presence: a bit place (`Option<Clock>`) and a case
+/// place (a union case's `Clock` payload) are refused, each at its read.
+#[trace("TC-709", "FR-254-AC-19")]
+#[test]
+fn a_claim_reading_a_bit_or_case_clock_place_is_refused() {
+    let mean = |predicate: &str| {
+        body(&claim_on(
+            "on origin",
+            &format!("mean of (fraction holds({predicate}) over [0, 4 ms]) <= 0.25"),
+        ))
+    };
+    for (predicate, read) in [
+        ("present(c.v) and value(c.v) >= 1 ms", "present(c.v)"),
+        ("present(c.v) and c.x >= 1 ms", "present(c.v)"),
+    ] {
+        refused_at(&bit_clock_document(), &mean(predicate), read);
+    }
+    for (predicate, read) in [(
+        "present(c.p.Armed) and value(c.p.Armed) >= 1 ms",
+        "present(c.p.Armed)",
+    )] {
+        refused_at(&case_clock_document(), &mean(predicate), read);
+    }
+}
+
+/// FR-254-AC-19: a claim over a `time tick` model that reads a clock is
+/// refused at the clock field (FR-230), not at the read.
+#[trace("TC-709", "FR-254-AC-19")]
+#[test]
+fn a_claim_reading_a_clock_over_a_tick_model_is_refused() {
+    let tick = "dimension Time;\nunit s : Time = rational(1, 1);\n\
+         unit ms : Time = rational(1, 1000) * s;\n\
+         time M tick M::Call::tick period 5 ms unit ms;\n";
+    let document = timed_world::document(&["x"], &[("go", &["phase"]), ("tick", &["phase"])]);
+    let claim = claim_on(
+        "on origin",
+        "mean of (fraction holds(c.x >= 2 ms) over [0, 4 ms]) <= 0.25",
+    );
+    let body = format!(
+        "{tick}pre Tick using v on M::Call::tick {{ self.phase = 1 }}\n\
+         post Ticked using v on M::Call::tick {{ self.phase = 0 }}\n{claim}"
+    );
+    let refusals = timed_world::try_refusals(&document, PROFILES, &body)
+        .expect_err("a clock over a tick model must be refused");
+    let refusal = refusals
+        .iter()
+        .find(|refusal| {
+            matches!(
+                refusal.cause.as_ref(),
+                CheckCause::Temporal(cause)
+                    if matches!(cause.as_ref(), TemporalCause::ClockWithoutDenseTime { .. })
+            )
+        })
+        .unwrap_or_else(|| panic!("{body}: {refusals:?}"));
+    assert_eq!(
+        (refusal.cause.code(), refusal.cause.cause()),
+        (
+            fsl_foundation::diagnostic::Code::InvalidTimedModel,
+            Some("clock-without-dense-time")
+        ),
+        "{refusal:?}"
+    );
+    assert!(
+        !refusals.iter().any(is_clock_predicate_refusal),
+        "the claim has no read to refuse: {refusals:?}"
+    );
+}
+
 /// A traversal over data beside an own-clock constraint remains the data
 /// predicate of that part; no traversal body reads another object's clock.
 #[trace("TC-709", "FR-254-AC-14", "FR-254-AC-18")]
