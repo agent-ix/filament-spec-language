@@ -520,7 +520,7 @@ impl ClauseState<'_> {
     /// which its reading stopped, read again; and a `Finite` trace's report.
     pub(super) fn restore_snapshot(
         &mut self,
-        carried: &serde_json::Value,
+        carried: &str,
         stop: Option<u64>,
         meter: &mut Meter,
     ) -> Result<(), ClauseRefusal> {
@@ -551,11 +551,12 @@ impl ClauseState<'_> {
             }
         }
         if self.stream.is_some() && self.exhausted.is_none() {
-            let mut stream = super::stream_bytes(carried)
-                .and_then(|bytes| {
-                    ClauseStream::from_state(&self.node.clause().evaluator_view(), &bytes, meter)
-                })
-                .ok_or_else(mismatch)?;
+            let mut stream = ClauseStream::from_state(
+                &self.node.clause().evaluator_view(),
+                carried.as_bytes(),
+                meter,
+            )
+            .ok_or_else(mismatch)?;
             if let (Some(at), Some(Ok(over))) = (stop, self.objects.over.as_ref()) {
                 if let Some(TapeEntry::Object(environment)) = self.tape.entry(at) {
                     let read =
