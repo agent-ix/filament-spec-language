@@ -2943,26 +2943,39 @@ impl arch_lint::walk::ModuleVisitor for ModuleWalkVisitor<'_, '_> {
 /// The top-level modules of the binary rooted at `root` that hold a test, each
 /// with its tests.
 #[ix_trace_rs::string_edge]
+#[implements("FR-356-AC-10")]
 fn modules_in_root(
     workspace_root: &Path,
     package: &str,
     target: &str,
     root: &str,
 ) -> Result<Vec<(String, Vec<String>)>> {
-    let modules = integration_module_files(workspace_root, root)?
+    let root_walk = root_walk(workspace_root, root)?;
+    let mut modules = root_walk
+        .files
         .iter()
         .filter(|module| !module.name.contains("::") && !module.tests.is_empty())
         .map(|module| (module.name.clone(), module.tests.clone()))
         .collect::<Vec<_>>();
+    let root_tests = root_walk
+        .tests
+        .iter()
+        .filter(|test| !test.contains("::"))
+        .cloned()
+        .collect::<Vec<_>>();
+    if !root_tests.is_empty() {
+        modules.push((String::new(), root_tests));
+    }
     if modules.is_empty() {
         return Err(Error::MergeGateRecipe(format!(
-            "no named integration modules found in {} ({package} --test {target})",
+            "no selectable integration tests found in {} ({package} --test {target})",
             workspace_root.join(root).display()
         )));
     }
     Ok(modules)
 }
 
+#[implements("FR-356-AC-10")]
 fn add_target_modules(
     workspace_root: &Path,
     recipe: &mut Recipe,
@@ -2970,7 +2983,12 @@ fn add_target_modules(
     target: &str,
     root: &str,
 ) -> Result<()> {
-    for (module, _) in modules_in_root(workspace_root, package, target, root)? {
+    let modules = modules_in_root(workspace_root, package, target, root)?;
+    if modules.iter().any(|(module, _)| module.is_empty()) {
+        add_unfiltered_target(recipe, package, target);
+        return Ok(());
+    }
+    for (module, _) in modules {
         add_integration_target(recipe, package, target, module);
     }
     Ok(())
@@ -3505,6 +3523,7 @@ fn add_exact_integration(
     Ok(())
 }
 
+#[implements("FR-356-AC-10")]
 fn integration_targets_for_filter(
     workspace_root: &Path,
     package: &str,
@@ -3515,9 +3534,14 @@ fn integration_targets_for_filter(
         if !workspace_root.join(&root).is_file() {
             continue;
         }
-        if modules_in_root(workspace_root, package, &target, &root)?
-            .into_iter()
-            .any(|(_, tests)| tests.iter().any(|test| test.contains(filter)))
+        let root_tests_match = root_walk(workspace_root, &root)?
+            .tests
+            .iter()
+            .any(|test| !test.contains("::") && test.contains(filter));
+        if root_tests_match
+            || modules_in_root(workspace_root, package, &target, &root)?
+                .into_iter()
+                .any(|(_, tests)| tests.iter().any(|test| test.contains(filter)))
         {
             targets.insert(target);
         }
@@ -6566,6 +6590,27 @@ mod tests {
             selector.package != "fsl-semantics"
                 || matches!(&selector.target, TestTarget::Integration(_))
                 || !selector.command(false).contains(&"--features".to_owned())
+        }));
+    }
+
+    #[test]
+    #[trace("FR-356-AC-10")]
+    fn semantics_model_dispatch_root_tests_are_selected_without_named_modules() {
+        let root = "fsl-semantics/tests/it/model_dispatch.rs";
+        let modules = modules_in_root(workspace_root(), "fsl-semantics", "it_model_dispatch", root)
+            .expect("root-level integration tests are a selectable scope");
+        assert!(modules.iter().any(|(module, tests)| {
+            module.is_empty()
+                && tests.iter().any(|test| {
+                    test == "d01_a_closed_diamond_links_every_subtype_to_its_unique_undominated_candidate"
+                })
+        }));
+
+        let recipe = plan(workspace_root(), &[root]);
+        assert!(recipe.selectors.iter().any(|selector| {
+            selector.package == "fsl-semantics"
+                && selector.target == TestTarget::Integration("it_model_dispatch".to_owned())
+                && selector.filter.is_none()
         }));
     }
 

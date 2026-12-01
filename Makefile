@@ -93,6 +93,8 @@ checked-input:
 	cargo run --package xtask -- checked-input
 
 # NFR-017: prove the documented build works without host Cargo caches or patches.
+# Run this and the release targets below with TMPDIR outside $HOME; the gate
+# refuses Cargo config inherited from any ancestor of its clean clone.
 clean-clone-check:
 	cargo run --locked --package xtask -- clean-clone-check
 

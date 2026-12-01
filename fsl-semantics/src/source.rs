@@ -9,6 +9,7 @@ pub use crate::check::footprint;
 pub use crate::check::ir::CheckedBody;
 pub use crate::check::NodeId;
 pub use crate::check::{operation_text, OperationKey};
+pub use crate::check::{AbstractionKey, CheckedPredicate, ModelSubjectRef, NodeTag};
 pub use crate::check::{Activation, ClockOp, TemporalProfile};
 pub use crate::check::{
     AggregateComparison, AggregateKind, AggregateWindow, ApplicationTerm, AssemblyRefusal,

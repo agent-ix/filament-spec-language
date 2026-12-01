@@ -52,10 +52,10 @@ where
     F: FnOnce(&Path, &str) -> Outcome,
 {
     let tag_ref = format!("refs/tags/{tag}");
-    let valid = match git(workspace_root, &["check-ref-format", &tag_ref]) {
-        Ok(output) if output.status.success() => true,
-        _ => false,
-    };
+    let valid = matches!(
+        git(workspace_root, &["check-ref-format", &tag_ref]),
+        Ok(output) if output.status.success()
+    );
     if !valid {
         return failed(
             2,
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     #[trace("TC-1399", "NFR-018-AC-1")]
     fn release_check_builds_the_tagged_commit_without_running_examples() {
-        let root = tempfile::tempdir().expect("fixture root");
+        let root = clean_clone::test_tempdir();
         let repository = scratch_repo(root.path(), BASE_MANIFEST, BASE_LOCK);
         let commit = tag(&repository, "v9.9.9");
 
@@ -267,7 +267,7 @@ mod tests {
         assert!(outcome.stdout.contains(&commit), "{}", outcome.stdout);
         for evidence in [
             "step 1 (clone and reject ambient Cargo configuration): passed",
-            "step 2 (empty Cargo home and target): passed",
+            "step 2 (create empty Cargo home and target): passed",
             "step 3 (locked workspace build): passed",
             "step 4 (verify package sources): passed",
             "step 5 (documented examples): skipped for release check",
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     #[trace("TC-1399", "NFR-018-AC-2")]
     fn missing_release_tag_refuses_without_starting_a_clone() {
-        let root = tempfile::tempdir().expect("fixture root");
+        let root = clean_clone::test_tempdir();
         let repository = scratch_repo(root.path(), BASE_MANIFEST, BASE_LOCK);
         let clone_started = std::cell::Cell::new(false);
 
@@ -313,7 +313,7 @@ mod tests {
     #[test]
     #[trace("TC-1399", "NFR-018-AC-2")]
     fn vanished_locked_revision_fails_at_the_tagged_commit() {
-        let root = tempfile::tempdir().expect("fixture root");
+        let root = clean_clone::test_tempdir();
         let bare = root.path().join("dependency.git");
         let source = root.path().join("dependency-source");
         std::fs::create_dir_all(source.join("src")).expect("dependency source");
@@ -374,7 +374,10 @@ mod tests {
         git_ok(&bare, &["reflog", "expire", "--expire=now", "--all"]);
         git_ok(&bare, &["gc", "--prune=now"]);
 
-        let outcome = release_check(&repository, "v9.9.9");
+        let outcome = release_check_with(&repository, "v9.9.9", |repository, commit| {
+            let temp = clean_clone::test_tempdir();
+            clean_clone::run_at_in_for_test(repository.as_os_str(), commit, false, temp.path())
+        });
 
         assert_eq!(outcome.code, 1, "{}", outcome.stdout);
         assert!(
@@ -395,7 +398,7 @@ mod tests {
     #[test]
     #[trace("TC-1399", "NFR-018-AC-3")]
     fn failed_clean_clone_gate_does_not_create_a_release_tag() {
-        let root = tempfile::tempdir().expect("fixture root");
+        let root = clean_clone::test_tempdir();
         let outside = root.path().join("outside");
         std::fs::create_dir_all(outside.join("src")).expect("path dependency");
         std::fs::write(
@@ -411,7 +414,10 @@ mod tests {
         );
         let repository = scratch_repo(root.path(), &manifest, BASE_LOCK);
 
-        let outcome = tag_release(&repository, "v9.9.9");
+        let outcome = tag_release_with(&repository, "v9.9.9", |repository, commit| {
+            let temp = clean_clone::test_tempdir();
+            clean_clone::run_at_in_for_test(repository.as_os_str(), commit, true, temp.path())
+        });
 
         assert_ne!(outcome.code, 0, "{}", outcome.stdout);
         assert!(outcome.stdout.contains("--locked"), "{}", outcome.stdout);
@@ -426,7 +432,7 @@ mod tests {
     #[test]
     #[trace("TC-1399", "NFR-018-AC-3")]
     fn production_tag_release_runs_full_gate_before_creating_annotated_tag() {
-        let root = tempfile::tempdir().expect("fixture root");
+        let root = clean_clone::test_tempdir();
         let repository = scratch_repo(root.path(), BASE_MANIFEST, BASE_LOCK);
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -514,6 +520,7 @@ mod tests {
             "fn main() { print!(\"{}\", include_str!(\"checked-package.json\")); }\n",
         )
         .expect("emit fixture example");
+        std::fs::create_dir_all(repository.join("tests")).expect("tests directory");
         std::fs::write(
             repository.join("tests/it.rs"),
             "#[test]\nfn walkthrough_requests_reproduce_the_documented_exit_codes() {}\n",

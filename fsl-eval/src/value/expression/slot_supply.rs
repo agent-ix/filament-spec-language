@@ -339,7 +339,7 @@ fn admit_slot_supply_with(
                             clock_seeds.push((
                                 filament_exact::ObjectReference::new(
                                     reference.universe().clone(),
-                                    fsl_semantics::check::clock_reference_target(),
+                                    fsl_semantics::clock_reference_target(),
                                     object,
                                 ),
                                 node.clone(),

@@ -85,7 +85,12 @@ fn refuse(code: Code, pointer: &str, cause: &'static str, reason: impl Into<Stri
 /// # Errors
 ///
 /// A refusal at the member's pointer, or the compile's refusal.
-#[implements("FR-480-AC-2", "FR-1038-AC-2", "FSpec-FR-824-AC-2")]
+#[implements(
+    "FR-480-AC-2",
+    "FR-1038-AC-2",
+    "FR-1052-AC-17",
+    "FSpec-FR-824-AC-2"
+)]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -126,7 +131,8 @@ pub(super) fn run_bytes(
         });
     }
     let integer_division = request_integer_division(request.integer_division.take())?;
-    let certification = super::analyze::read_certification(request.require_certified.take())?;
+    let certification =
+        super::analyze::read_certification_override(request.require_certified.take())?;
     let program = super::required_program(&request)?;
     let mut intake = intake_with_bytes(
         directory,
@@ -209,7 +215,10 @@ pub(super) fn run_bytes(
                 seed: plan_request.seed,
                 max_trace_length: plan_request.max_trace_length,
                 max_value_bits: plan_request.max_value_bits,
-                certification,
+                certification: super::analyze::certification_for_profile(
+                    certification,
+                    package.graph().assurance_profile_selected(),
+                ),
             };
             // The native-run request carries no analysis limits or deadline member
             // (FSpec FR-824 "no member sets a step's limits"), so the limits are
