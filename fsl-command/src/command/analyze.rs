@@ -1062,6 +1062,69 @@ pub(super) fn certification_for_profile(
     })
 }
 
+#[cfg(test)]
+mod assurance_profile_policy_tests {
+    use super::{certification_for_profile, certification_from_profile_selections};
+    use filament_contract_model::{CheckedArtifactRef, CheckedSelection, CheckedSelectionRole};
+    use fsl_replay::CertificationPolicy;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-3240", "FR-1052-AC-17")]
+    fn profile_default_respects_explicit_overrides_and_exact_lock_identity() {
+        let selected = CheckedSelection {
+            role: CheckedSelectionRole::AssuranceProfile,
+            definition: CheckedArtifactRef {
+                authority: "agent-ix".into(),
+                identity: "filament.assurance.certified/v1".into(),
+            },
+        };
+        let other_authority = CheckedSelection {
+            definition: CheckedArtifactRef {
+                authority: "other".into(),
+                identity: "filament.assurance.certified/v1".into(),
+            },
+            ..selected.clone()
+        };
+        let other_identity = CheckedSelection {
+            definition: CheckedArtifactRef {
+                authority: "agent-ix".into(),
+                identity: "filament.assurance.other/v1".into(),
+            },
+            ..selected.clone()
+        };
+
+        assert_eq!(
+            certification_from_profile_selections(None, std::slice::from_ref(&selected)),
+            CertificationPolicy::RequireCertified
+        );
+        assert_eq!(
+            certification_from_profile_selections(
+                Some(CertificationPolicy::AdmitAny),
+                std::slice::from_ref(&selected)
+            ),
+            CertificationPolicy::AdmitAny
+        );
+        assert_eq!(
+            certification_from_profile_selections(
+                Some(CertificationPolicy::RequireCertified),
+                std::slice::from_ref(&selected)
+            ),
+            CertificationPolicy::RequireCertified
+        );
+        for non_profile in [&other_authority, &other_identity] {
+            assert_eq!(
+                certification_from_profile_selections(None, std::slice::from_ref(non_profile)),
+                CertificationPolicy::AdmitAny
+            );
+        }
+        assert_eq!(
+            certification_for_profile(None, false),
+            CertificationPolicy::AdmitAny
+        );
+    }
+}
+
 /// Read the `native-analyze/1` request at `path`, compile its program,
 /// resolve its items, have `negotiate` settle them, run them under `cancel`
 /// and its deadline, and return FR-621's document with its FR-285 exit code.
