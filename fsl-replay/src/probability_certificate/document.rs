@@ -856,17 +856,37 @@ struct WireDocument {
     objective: WireObjective,
     kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    conditional: Option<WireConditional>,
+    conditional: Option<ProbabilityConditional>,
     values: Vec<WireValue>,
     ranking: Vec<WireRank>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     policy: Option<Vec<WirePolicy>>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireConditional {
-    mode: String,
+/// The shared closed conditioning payload. Each enclosing certificate family
+/// still admits only the roles its original checked claim establishes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", deny_unknown_fields)]
+pub enum ProbabilityConditional<D = Box<serde_json::value::RawValue>> {
+    /// A conditional quotient with exact numerator and denominator parts.
+    #[serde(rename = "ratio")]
+    Ratio {
+        /// Evidence for the joint activated numerator.
+        numerator: D,
+        /// Evidence for activation probability.
+        denominator: D,
+    },
+    /// An exact post-activation envelope and original reset/activation proof.
+    #[serde(rename = "optimum")]
+    Optimum {
+        /// Evidence rebuilt in the original first-activation role.
+        post: D,
+        /// Evidence establishing the original activation premise.
+        reset: D,
+    },
+    /// Independent enumeration established that activation is unreachable.
+    #[serde(rename = "vacuous")]
+    Vacuous,
 }
 
 fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
@@ -1477,7 +1497,7 @@ fn read_document_profile(
     let timed_fair_profile = timed_fair_profile && !wire.objective.fairness.is_empty();
     let vacuous_kind = wire.kind == "conditional"
         && wire.conditional.as_ref().is_some_and(|conditional| {
-            conditional.mode == "vacuous"
+            matches!(conditional, ProbabilityConditional::Vacuous)
                 && wire.values.is_empty()
                 && wire.ranking.is_empty()
                 && wire.objective.targets.is_empty()
