@@ -347,8 +347,10 @@ pub(super) fn protocol_clause_item<'a>(
                 settle_protocol_item(
                     ProtocolItem {
                         request: ProtocolCheckRequest {
-                            fingerprint: None,
-                            spill_memory_ceiling_bytes: None,
+                            fingerprint: limits.model_check_search.fingerprint,
+                            spill_memory_ceiling_bytes: limits
+                                .model_check_search
+                                .spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &[],
                             subject: run_subject,

@@ -185,8 +185,11 @@ impl<'a> PackageHyperSubject<'a> {
         let retained = limits.engines.item_budget(limits.accounting, cancel);
         let outcome = match check_hyper(
             HyperCheckRequest {
-                fingerprint: None,
-                spill_memory_ceiling_bytes: None,
+                fingerprint: self.limits.model_check_search.fingerprint,
+                spill_memory_ceiling_bytes: self
+                    .limits
+                    .model_check_search
+                    .spill_memory_ceiling_bytes,
                 clause: source_clause,
                 evaluator_clause: &evaluator_clause,
                 subjects: subjects
@@ -303,8 +306,8 @@ impl<'a> PackageHyperSubject<'a> {
         };
         let run = match crate::model_check::check_single_existential(
             crate::model_check::SingleExistentialRequest {
-                fingerprint: None,
-                spill_memory_ceiling_bytes: None,
+                fingerprint: limits.model_check_search.fingerprint,
+                spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
                 clause: source_clause,
                 evaluator_clause,
                 subject,

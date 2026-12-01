@@ -210,8 +210,8 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         .engines
         .item_budget(read.limits.accounting, cancel);
     let request = StateGraphRequest {
-        fingerprint: None,
-        spill_memory_ceiling_bytes: None,
+        fingerprint: read.limits.model_check_search.fingerprint,
+        spill_memory_ceiling_bytes: read.limits.model_check_search.spill_memory_ceiling_bytes,
         subject: ModelSubject {
             simulation: read.simulation(),
             proof_bounds: form.proof_bounds.clone(),
