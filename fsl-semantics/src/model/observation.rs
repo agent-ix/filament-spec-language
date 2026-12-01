@@ -2187,6 +2187,7 @@ pub(crate) fn model_views<'a>(
 
 /// Retain the owners produced by ordinary model preparation, without
 /// manufacturing an observation document or normalizing a second time.
+#[implements("FR-940-AC-61")]
 pub(crate) fn normalized_model_owners<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     packages: &PackageInput,
@@ -2200,6 +2201,7 @@ pub(crate) fn normalized_model_owners<'a>(
     )?)
 }
 
+#[implements("FR-940-AC-61")]
 fn owners_from_views(views: Vec<ModelView>) -> Result<Vec<NormalizedModel>, AdmissionFailure> {
     let mut models = Vec::new();
     models
@@ -2698,6 +2700,7 @@ pub fn admit_current_snapshot_with_views<'a>(
 /// provenance is produced during that same admission, without aliases or a
 /// second normalization. Identity inspection consumes the existing model's
 /// normalization work budget in addition to ordinary snapshot admission.
+#[implements("FR-940-AC-61")]
 pub fn admit_current_snapshot_with_provenance<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &TypeEnvironment,

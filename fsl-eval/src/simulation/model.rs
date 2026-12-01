@@ -1423,6 +1423,7 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// The genuine normalization owners retained by this actual runtime.
+    #[implements("FR-940-AC-61")]
     pub fn reference_normalized_models(&self) -> &[fsl_semantics::model::intake::NormalizedModel] {
         self.model.normalized_models().unwrap_or_default()
     }
@@ -1878,6 +1879,7 @@ impl<'a> ModelSystem<'a> {
     /// another selected model owns when `skip_other_models` (a hyper clause's
     /// universes name the populations of every model its aliases range over).
     /// A universe of no selected model's population is refused either way.
+    #[implements("FR-940-AC-61")]
     fn over_model_of(
         mut request: ModelSimulationRequest<'a>,
         model: &str,
@@ -1939,7 +1941,7 @@ impl<'a> ModelSystem<'a> {
         Ok(system)
     }
 
-    #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38")]
+    #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38", "FR-940-AC-61")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,

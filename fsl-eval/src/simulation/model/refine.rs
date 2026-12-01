@@ -61,6 +61,7 @@ impl ModelSystem<'_> {
     /// Borrow an observation's admitted environment only when this runtime
     /// produced it. Each system constructs its own evaluation-meter Arc;
     /// shared probability work and prepared model owners do not share it.
+    #[implements("FR-940-AC-61")]
     pub fn observation_environment<'observation>(
         &self,
         observation: &'observation StateObservation,
@@ -538,6 +539,7 @@ impl ModelSystem<'_> {
     /// # Errors
     ///
     /// As [`Self::observe`].
+    #[implements("FR-940-AC-61")]
     pub fn observe_with_history(
         &self,
         state: &ModelState,

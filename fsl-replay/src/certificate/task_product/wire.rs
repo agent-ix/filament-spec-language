@@ -10,6 +10,7 @@
 
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
+use ix_trace_rs::implements;
 use quire_canonical::Limits;
 use serde_json::{json, Map, Value};
 
@@ -472,6 +473,7 @@ impl TaskTransitionTemplate {
     ///
     /// # Errors
     /// Preserves typed reference, resource and cancellation failures.
+    #[implements("FR-277-AC-14")]
     pub fn to_wire_with_references(
         &self,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
@@ -630,6 +632,7 @@ impl TaskProductCertificate {
     ///
     /// # Errors
     /// Retains typed conversion, resource and cancellation failures.
+    #[implements("FR-277-AC-14")]
     pub fn to_wire_with_references(
         &self,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,

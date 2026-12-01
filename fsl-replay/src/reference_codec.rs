@@ -128,6 +128,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     /// Finish only the outer carrier through the caller's canonical writer.
     /// Nested builders retain the original work/storage budget without emitting
     /// a second root. Reusing the scope starts another independent byte check.
+    #[implements("FR-277-AC-14")]
     pub(crate) fn carrier<E: From<ReferenceCodecError>>(
         &mut self,
         build: impl FnOnce(&mut Self) -> Result<Value, E>,
@@ -165,6 +166,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     ///
     /// # Errors
     /// Retains reference failures, resource denial and cancellation.
+    #[implements("FR-277-AC-14")]
     pub fn encode_task_template(
         &mut self,
         template: &crate::TaskTransitionTemplate,
@@ -172,6 +174,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
         self.carrier(|references| references.encode_task_template_in(template))
     }
 
+    #[implements("FR-277-AC-14")]
     fn encode_task_template_in(
         &mut self,
         template: &crate::TaskTransitionTemplate,
@@ -319,6 +322,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     ///
     /// # Errors
     /// Retains the codec's typed identity, resource and cancellation failures.
+    #[implements("FR-277-AC-14")]
     pub fn encode_transition(
         &mut self,
         value: &ModelTransition,
@@ -1009,6 +1013,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     ///
     /// # Errors
     /// Refuses a foreign package/model even if its printed identities match.
+    #[implements("FR-940-AC-61")]
     pub fn new(
         catalog: &'c ReferenceCatalog<'m>,
         system: &'c ModelSystem<'r>,

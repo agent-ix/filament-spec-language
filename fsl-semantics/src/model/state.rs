@@ -897,6 +897,7 @@ impl StateModel {
     /// Refuses absent or repeated selections, incompatible original structural
     /// policies, original normalization denials, native wrapper denials, and
     /// failed vector reservation distinctly.
+    #[implements("FR-940-AC-61")]
     pub fn from_normalized_models(
         selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: TypeEnvironment,
@@ -918,6 +919,7 @@ impl StateModel {
     ///
     /// # Errors
     /// The same typed refusals as [`Self::from_normalized_models`].
+    #[implements("FR-940-AC-61")]
     pub fn from_normalized_models_shared_types(
         selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: &Arc<TypeEnvironment>,
@@ -954,6 +956,7 @@ impl StateModel {
         )
     }
 
+    #[implements("FR-940-AC-61")]
     fn from_retained_parts(
         selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: StateTypes,
@@ -1061,6 +1064,7 @@ impl StateModel {
     ///
     /// # Errors
     /// Preserves ordinary model admission and original normalization denials.
+    #[implements("FR-940-AC-61")]
     pub fn prepare_normalized_models<'a>(
         selections: impl Into<ModelSelections<'a>>,
         packages: &PackageInput,
@@ -1090,6 +1094,7 @@ impl StateModel {
     /// # Errors
     /// Refuses missing or ambiguous selections, allocation failure and the
     /// original owner's normalization denial without resetting its policy.
+    #[implements("FR-940-AC-61")]
     pub fn from_prepared_models<'a>(
         selections: impl Into<ModelSelections<'a>>,
         types: &TypeEnvironment,
@@ -1182,6 +1187,7 @@ impl StateModel {
     ///
     /// # Errors
     /// The ordinary model-admission, allocation and original meter refusals.
+    #[implements("FR-940-AC-61")]
     pub fn new_retaining<'a>(
         selections: impl Into<ModelSelections<'a>>,
         types: &TypeEnvironment,
@@ -1194,11 +1200,13 @@ impl StateModel {
     }
 
     /// Borrow the genuine owners retained by this runtime model.
+    #[implements("FR-940-AC-61")]
     pub fn normalized_models(&self) -> Option<&[NormalizedModel]> {
         self.normalized_models.as_deref().map(Vec::as_slice)
     }
 
     /// Share the existing owner container without cloning normalized payloads.
+    #[implements("FR-940-AC-61")]
     pub fn shared_normalized_models(&self) -> Option<&Arc<Vec<NormalizedModel>>> {
         self.normalized_models.as_ref()
     }

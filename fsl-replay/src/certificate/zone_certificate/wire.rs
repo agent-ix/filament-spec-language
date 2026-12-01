@@ -24,6 +24,7 @@ use filament_checked::model::task::ClockOp;
 use filament_exact::Integer;
 use fsl_eval::simulation::model::{PlaceConstraint, TimedSystem};
 use fsl_eval::simulation::StateKey;
+use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
 use super::{CertEdge, CertNode, DivergenceWitness, DivergentTarget, ZoneCertificate};
@@ -234,6 +235,7 @@ impl<O> ZoneCertificate<O> {
     ///
     /// # Errors
     /// Retains certificate shape, reference, resource and cancellation failures.
+    #[implements("FR-277-AC-14")]
     pub fn to_wire_with_references(
         &self,
         identity: Value,
@@ -243,6 +245,7 @@ impl<O> ZoneCertificate<O> {
         references.carrier(|references| self.write_references(identity, source, references))
     }
 
+    #[implements("FR-277-AC-14")]
     fn write_references(
         &self,
         identity: Value,

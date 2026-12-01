@@ -12,6 +12,7 @@ use filament_exact::EffectiveId;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::normalize::ObjectUniverse;
 use fsl_semantics::model::state::StateModel;
+use ix_trace_rs::implements;
 
 use crate::{AdmittedPackageRead, CheckedPackage};
 
@@ -351,6 +352,7 @@ impl<'a> ReferenceCatalog<'a> {
     /// # Errors
     /// Refuses foreign runtime payloads, conflicting mappings and the original
     /// normalization or caller-native allowance denial.
+    #[implements("FR-940-AC-61", "FR-621-AC-31")]
     pub fn from_checked_model(
         source: &'a CheckedPackage,
         model: &'a StateModel,
@@ -414,6 +416,7 @@ impl<'a> ReferenceCatalog<'a> {
     ///
     /// # Errors
     /// Preserves structural, owner-normalization and native allowance refusals.
+    #[implements("FR-940-AC-61")]
     pub fn from_admitted_model(
         package: &'a CheckedPackageV2,
         model: &'a StateModel,
@@ -425,6 +428,7 @@ impl<'a> ReferenceCatalog<'a> {
         Self::from_admitted_call(package, owners, budget)?.bind_runtime(model, budget)
     }
 
+    #[implements("FR-940-AC-61")]
     fn bind_runtime(
         mut self,
         model: &'a StateModel,
@@ -649,6 +653,7 @@ impl<'a> ReferenceCatalog<'a> {
     ///
     /// # Errors
     /// Preserves structural admission, work/storage and mapping refusals.
+    #[implements("FR-940-AC-61")]
     pub fn from_source(
         read: &'a AdmittedPackageRead<'_>,
         model: &'a StateModel,
@@ -674,6 +679,7 @@ impl<'a> ReferenceCatalog<'a> {
     ///
     /// # Errors
     /// Preserves structural admission, work/storage and mapping refusals.
+    #[implements("FR-940-AC-61")]
     pub fn from_admitted(
         package: &'a CheckedPackageV2,
         models: &'a SelectedModels,

@@ -256,6 +256,7 @@ impl<'a> ModelCheckInput<'a> {
 
     /// The source route's input (FR-531): every table read from the source
     /// package's `CheckedGraph`, and the package itself as the evaluator.
+    #[implements("FR-940-AC-61")]
     pub fn source(package: &'a CheckedPackage) -> Self {
         let graph = package.graph();
         let scope = graph.scope();
@@ -392,6 +393,7 @@ impl<'a> ModelCheckInput<'a> {
 
     /// The packages an admission of this package's observations
     /// re-normalizes: [`Self::model_selections`] and [`Self::source_packages`].
+    #[implements("FR-940-AC-61")]
     pub fn model_inputs(&self) -> ModelSelections<'a> {
         let selections = ModelSelections::new(self.model_selections, self.source_packages)
             .with_clock_places(self.timed_models);
@@ -406,6 +408,7 @@ impl<'a> ModelCheckInput<'a> {
     ///
     /// # Errors
     /// Preserves the ordinary normalization and original owner-meter refusal.
+    #[implements("FR-940-AC-61")]
     pub fn prepare_normalized_models(
         &mut self,
         packages: &fsl_semantics::model::intake::PackageInput,
@@ -422,6 +425,7 @@ impl<'a> ModelCheckInput<'a> {
     }
 
     /// The same original owners shared by systems built from this input.
+    #[implements("FR-940-AC-61")]
     pub fn normalized_models(
         &self,
     ) -> Option<&std::sync::Arc<Vec<fsl_semantics::model::intake::NormalizedModel>>> {
@@ -444,6 +448,7 @@ impl<'a> ModelCheckInput<'a> {
     /// The checked-source owner while this input's model/type authority and
     /// evaluator still borrow its genuine tables. This checks authority for
     /// reference conversion; it does not admit a byte package or a snapshot.
+    #[implements("FR-940-AC-61")]
     pub fn reference_source_owner(&self) -> Option<&'a CheckedPackage> {
         self.source.filter(|source| {
             let graph = source.graph();
@@ -583,6 +588,7 @@ impl ProbabilisticParts {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
     /// the domain packages (FSL FR-740 "Source objects").
+    #[implements("FR-940-AC-61")]
     fn read(
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::PackageInput,
@@ -1241,6 +1247,7 @@ impl<'p> PackageModelInput<'p> {
         self.package
     }
 
+    #[implements("FR-940-AC-61")]
     fn owns_input(&self, input: &ModelCheckInput<'_>) -> bool {
         input.source.is_none()
             && input.source_read.is_none()
@@ -1297,6 +1304,7 @@ impl<'p> PackageModelInput<'p> {
     }
 
     /// The input this package lends.
+    #[implements("FR-940-AC-61")]
     pub fn input(&self) -> ModelCheckInput<'_> {
         ModelCheckInput {
             types: self.world.types(),
