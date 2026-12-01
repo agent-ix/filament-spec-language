@@ -20,46 +20,46 @@ use sha2::{Digest, Sha256};
 const STORM_MEMORY: &str = "4g";
 
 #[derive(Deserialize)]
-pub(super) struct Pins {
-    pub(super) storm: StormPin,
-    pub(super) tchecker: TcheckerPin,
+pub(crate) struct Pins {
+    pub(crate) storm: StormPin,
+    pub(crate) tchecker: TcheckerPin,
 }
 
 #[derive(Deserialize)]
-pub(super) struct StormPin {
-    pub(super) version: String,
-    pub(super) image: String,
+pub(crate) struct StormPin {
+    pub(crate) version: String,
+    pub(crate) image: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(super) struct TcheckerPin {
-    pub(super) commit: String,
-    pub(super) tck_reach_sha256: String,
+pub(crate) struct TcheckerPin {
+    pub(crate) commit: String,
+    pub(crate) tck_reach_sha256: String,
 }
 
-pub(super) fn pins() -> Pins {
+pub(crate) fn pins() -> Pins {
     toml::from_str(include_str!("pins.toml")).expect("pins.toml states every pin")
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Tool {
+pub(crate) enum Tool {
     Storm,
     TckReach,
 }
 
 /// The exact Storm result and the model counts reported by its text output.
 #[derive(Debug, Eq, PartialEq)]
-pub(super) struct StormOutput {
-    pub(super) value: String,
-    pub(super) states: usize,
-    pub(super) transitions: usize,
+pub(crate) struct StormOutput {
+    pub(crate) value: String,
+    pub(crate) states: usize,
+    pub(crate) transitions: usize,
 }
 
 /// Parse the stable exact-mode summary emitted by the pinned Storm release.
 /// Duplicate or missing summary fields are refused rather than guessed.
 #[implements("FR-1051-AC-31")]
-pub(super) fn parse_storm_output(output: &[u8]) -> Result<StormOutput, Failure> {
+pub(crate) fn parse_storm_output(output: &[u8]) -> Result<StormOutput, Failure> {
     let text = std::str::from_utf8(output)
         .map_err(|_| Failure::Exit(Tool::Storm, "output is not UTF-8".to_owned()))?;
     let mut states = None;
@@ -111,7 +111,7 @@ pub(super) fn parse_storm_output(output: &[u8]) -> Result<StormOutput, Failure> 
 
 /// Parse TChecker's one-line target reachability verdict.
 #[implements("FR-1051-AC-31")]
-pub(super) fn parse_tck_reach_output(output: &[u8]) -> Result<bool, Failure> {
+pub(crate) fn parse_tck_reach_output(output: &[u8]) -> Result<bool, Failure> {
     let text = std::str::from_utf8(output)
         .map_err(|_| Failure::Exit(Tool::TckReach, "output is not UTF-8".to_owned()))?;
     let mut reachable = None;
@@ -253,7 +253,7 @@ impl fmt::Display for Tool {
 
 /// Why a tool gave no answer. None of these is a skip.
 #[derive(Debug)]
-pub(super) enum Failure {
+pub(crate) enum Failure {
     /// No program at the path, or none that can be started.
     Absent(Tool, PathBuf),
     /// `pins.toml` holds no digest to compare with.
@@ -286,15 +286,15 @@ impl fmt::Display for Failure {
 
 /// One run of a tool: the command, and for a container the command that stops
 /// it, which killing the client alone does not.
-pub(super) struct Invocation {
-    pub(super) tool: Tool,
-    pub(super) command: Command,
-    pub(super) stop: Option<Command>,
+pub(crate) struct Invocation {
+    pub(crate) tool: Tool,
+    pub(crate) command: Command,
+    pub(crate) stop: Option<Command>,
 }
 
 /// The run of `program` as `tck-reach`, once its bytes have the pinned digest.
 #[implements("FR-1051-AC-30")]
-pub(super) fn tck_reach(pin: &TcheckerPin, program: &Path) -> Result<Invocation, Failure> {
+pub(crate) fn tck_reach(pin: &TcheckerPin, program: &Path) -> Result<Invocation, Failure> {
     let tool = Tool::TckReach;
     let bytes = std::fs::read(program).map_err(|_| Failure::Absent(tool, program.to_owned()))?;
     if pin.tck_reach_sha256.is_empty() {
@@ -318,7 +318,7 @@ pub(super) fn tck_reach(pin: &TcheckerPin, program: &Path) -> Result<Invocation,
 /// image: no pull, no network, the owner of `models` as its user, `models`
 /// mounted read-only at `/model` under the name `container`.
 #[implements("FR-1051-AC-30")]
-pub(super) fn storm(
+pub(crate) fn storm(
     pin: &StormPin,
     docker: &Path,
     models: &Path,
@@ -371,7 +371,7 @@ fn stop(child: &mut Child, stop: Option<Command>) {
 
 /// Runs `invocation` and returns its standard output, or why there is none.
 #[implements("FR-1051-AC-30")]
-pub(super) fn run(mut invocation: Invocation, limit: Duration) -> Result<Vec<u8>, Failure> {
+pub(crate) fn run(mut invocation: Invocation, limit: Duration) -> Result<Vec<u8>, Failure> {
     let tool = invocation.tool;
     let program = PathBuf::from(invocation.command.get_program());
     let mut child = invocation

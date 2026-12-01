@@ -24,6 +24,10 @@ mod external_oracle_timed;
 mod long_run_certificate;
 #[path = "it/long_run_support.rs"]
 mod long_run_support;
+#[path = "it/letters.rs"]
+mod letters;
+#[path = "it/litmus.rs"]
+mod litmus;
 #[path = "it/prob_world.rs"]
 mod prob_world;
 #[path = "it/probability_forgery_support.rs"]
@@ -32,6 +36,8 @@ mod probability_forgery_support;
 mod timed_world;
 #[path = "it/zone_search.rs"]
 mod zone_search;
+#[path = "it/zone_replay.rs"]
+mod zone_replay;
 #[path = "it/zone_support.rs"]
 mod zone_support;
 
