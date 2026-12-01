@@ -596,6 +596,7 @@ impl World {
             deadlock_freedom: false,
             max_depth: None,
             limits,
+            workers: 1,
             seed: None,
             retained: None,
         }

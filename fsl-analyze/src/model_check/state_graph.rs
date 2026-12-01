@@ -110,6 +110,9 @@ pub struct StateGraphRequest<'a> {
     pub max_depth: Option<usize>,
     /// The run's caller-raisable budgets.
     pub limits: ModelCheckLimits,
+    /// The maximum number of workers used for one breadth-first level.
+    /// `1` expands on the calling thread. Zero is refused.
+    pub workers: usize,
     /// Phase 0's seed; `None` runs under [`DEFAULT_WITNESS_SEED`].
     pub seed: Option<u64>,
     /// The item's `analysis.retained_bytes` allowance (FR-255 "Retained
@@ -580,11 +583,14 @@ pub(super) fn cancelled(cancel: &Cancel) -> Option<Halt> {
 ///
 /// [`ModelCheckRefusal`] when the subject does not admit, a root is
 /// unbounded, or an identity cannot be encoded; nothing is decided then.
-#[implements("FR-167-AC-7")]
+#[implements("FR-167-AC-7", "FR-167-AC-8")]
 pub fn check_state_graph(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
+    if request.workers == 0 {
+        return Err(ModelCheckRefusal::Workers);
+    }
     let seed = request.seed.unwrap_or(DEFAULT_WITNESS_SEED);
     let budgets = Budgets {
         meter: request.subject.simulation.meter,
@@ -772,6 +778,7 @@ pub fn check_state_graph(
         declared_symmetry: &declared_symmetry,
         symmetry: &symmetry_group,
         retained: &retained,
+        workers: request.workers,
     }
     .run(initial)?;
     let items = views
