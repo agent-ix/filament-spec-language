@@ -942,6 +942,7 @@ dependencies = [
  "num-integer",
  "num-traits",
  "once_cell",
+ "serde_json",
  "spin",
  "thiserror",
  "triomphe",
@@ -965,9 +966,9 @@ dependencies = [
 [[package]]
 name = "filament-observation"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-observation?rev=0e7e8909307b962549fbe92b7f0cf7f78d118c18#99a4e0d9ef34283cbafa309103eadb9ddebd9a9d"
+source = "git+https://github.com/agent-ix/filament-observation?rev=0e7e8909307b962549fbe92b7f0cf7f78d118c18#0e7e8909307b962549fbe92b7f0cf7f78d118c18"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=13159a2df16631f659f60b1e0b841000902d49df)",
+ "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=804138f0845ac16a1740a6315cd8bd57289c1e3f)",
  "quire-canonical",
  "serde",
  "serde_json",
