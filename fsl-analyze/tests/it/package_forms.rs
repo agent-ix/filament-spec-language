@@ -1996,5 +1996,9 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
             guards += 1;
         }
     }
-    assert_eq!((atoms, guards), (2, 1), "both atoms and the called guard read");
+    assert_eq!(
+        (atoms, guards),
+        (2, 1),
+        "both atoms and the called guard read"
+    );
 }
