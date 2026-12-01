@@ -2904,6 +2904,7 @@ pub(crate) struct ClaimClockInput<'a> {
 /// disjunct that constrains no clock has no package form.
 #[implements("FR-254-AC-14", "FR-254-AC-15")]
 #[implements("FR-254-AC-18")]
+#[implements("FR-254-AC-19")]
 pub(crate) fn claim_clock_parts(
     input: &ClaimClockInput<'_>,
     meter: &mut Meter,
