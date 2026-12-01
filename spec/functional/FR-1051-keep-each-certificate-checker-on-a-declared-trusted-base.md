@@ -287,6 +287,8 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   | state-graph-evidence | `model_check::graph_replay::replay_evidence` | state-graph replay |
   | state-graph-subject | `model_check::graph_replay::admit_subject_part` | state-graph replay |
   | state-graph-reading | `model_check::graph_replay::admit_graph_reading` | state-graph replay |
+  | state-graph-timed-model | `model_check::graph_replay::open_graph_timing` | state-graph replay |
+  | state-graph-truth | `model_check::graph_replay::state_graph_truth` | state-graph replay |
   | digital-closed-subject | `not_digitisable::digital_closed_constraint` (B-12) | digital state-graph replay; producer `state_graph_item::run_digital` |
 
   Canonical paths in this table are relative to `fsl_replay`, except the

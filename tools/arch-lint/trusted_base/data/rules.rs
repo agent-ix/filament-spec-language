@@ -77,6 +77,20 @@ pub(super) const RULES: &[RouteRule] = &[
         producer: &[],
     },
     RouteRule {
+        id: "state-graph-timed-model",
+        owner: "fsl_replay::model_check::graph_replay::open_graph_timing",
+        source: GRAPH_SOURCE,
+        package: GRAPH_PACKAGE,
+        producer: &[],
+    },
+    RouteRule {
+        id: "state-graph-truth",
+        owner: "fsl_replay::model_check::graph_replay::state_graph_truth",
+        source: GRAPH_SOURCE,
+        package: GRAPH_PACKAGE,
+        producer: &[],
+    },
+    RouteRule {
         id: "digital-closed-subject",
         owner: "fsl_replay::not_digitisable::digital_closed_constraint",
         source: GRAPH_SOURCE,

@@ -470,6 +470,16 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
     }
 
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        if self.collect_calls {
+            self.blocks.push(BlockScope::default());
+        }
+        syn::visit::visit_trait_item_fn(self, node);
+        if self.collect_calls {
+            self.blocks.pop();
+        }
+    }
+
     fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
         if self.collect_calls {
             if let syn::Expr::Path(path) = node.func.as_ref() {

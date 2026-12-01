@@ -62,6 +62,10 @@ fn actual_aliased_and_transitive_calls_share_one_rule() {
         pub fn source(n:i32)->bool{hop(n)}
         pub fn package(n:i32)->bool{use self::closed as alias; alias(n)}");
     assert!(outcome.passed(), "{}", outcome.report());
+    let outcome = run("pub fn closed(n:i32)->bool{n>=0}
+        pub fn source(n:i32)->bool{let closed=closed(n); closed}
+        pub fn package(n:i32)->bool{let closed=closed(n); closed}");
+    assert!(outcome.passed(), "{}", outcome.report());
 }
 
 #[trace("FR-1051-AC-20")]

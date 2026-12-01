@@ -254,7 +254,14 @@ fn from_package(
     evidence: &Evidence,
     timing: Option<TimedReplay>,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    let (mut wire, subject) = request(world, evidence, timing);
+    let (mut wire, mut subject) = request(world, evidence, timing);
+    // This fixture declares M as the test/timed package; package input uses
+    // that declaration's identity instead of the source-local alias.
+    if let Some(reading) = subject.timed.as_mut() {
+        if reading.model == "M" {
+            reading.model = timed_world::PACKAGE.to_owned();
+        }
+    }
     let (identities, equality) = handoff(world);
     wire.byte_provision.clear();
     fsl_replay::replay_model_graph_from_package(
@@ -328,6 +335,28 @@ fn a_digital_replay_of_a_strict_subject_is_refused() {
                 "package: {guard}"
             );
         }
+    }
+}
+
+#[trace("FR-1051-AC-20", "FR-1051-AC-21", "FR-170-AC-9")]
+#[test]
+fn an_unknown_timed_model_has_the_same_typed_refusal_on_both_routes() {
+    let world = guarded("self.x >= 1 ms");
+    let mut reading = timing(true).expect("timed reading");
+    reading.model = "unknown".to_owned();
+    for result in [
+        from_source(&world, &Evidence::IdleWitness, Some(reading.clone())),
+        from_package(&world, &Evidence::IdleWitness, Some(reading.clone())),
+    ] {
+        let Err(ReplayRefusal::ModelTrace(refusal)) = result else {
+            panic!("expected the shared typed timed-model refusal: {result:?}");
+        };
+        assert!(matches!(
+            *refusal,
+            fsl_replay::ModelTraceRefusal::TimedSubject(
+                fsl_eval::simulation::model::TimedSubjectRefusal::NoTimedModel { .. }
+            )
+        ));
     }
 }
 
