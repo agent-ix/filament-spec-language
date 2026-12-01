@@ -2415,6 +2415,35 @@ fn process_subtype_generalization_schema_diagnostic(
     })
 }
 
+/// FSpec FR-142-AC-20 and TC-187 U35: a selected package's second dimension
+/// row repeating an earlier identity is a conflicting binding at the later
+/// `Dimension.identity`. The semantic-IR reader reports it at
+/// `/ir/dimensions/<n>/identity`.
+#[implements("FSpec-FR-142-AC-20")]
+#[ix_trace_rs::string_edge]
+fn duplicate_dimension_identity_refusal<'a>(
+    document: &PackageDocument,
+    mut segments: impl Iterator<Item = &'a str>,
+) -> Option<ModelRefusal> {
+    let position = segments.next()?.parse::<usize>().ok()?;
+    if segments.next()? != "identity" || segments.next().is_some() {
+        return None;
+    }
+    let row = document.tree.get("dimensions")?.as_array()?.get(position)?;
+    let identity = row.get("identity")?.as_str()?;
+    let package = document.tree.get("package")?.get("identity")?.as_str()?;
+    Some(ModelRefusal {
+        code: Code::InvalidModelBinding,
+        cause: ModelRefusalCause::ConflictingBinding {
+            key: declaration_key(package, identity),
+            member: Some(MemberPath::new(MemberRoot::Dimension).name("identity")),
+        },
+        detail: format!(
+            "$.dimensions[{position}].identity: duplicate dimension identity {identity:?}"
+        ),
+    })
+}
+
 /// FR-208 and FR-154 own duplicate step, state, transition, clause, field,
 /// operation, parameter and variant case identities. The semantic-IR reader
 /// reports each as its package-wide `DUPLICATE_IDENTITY` schema diagnostic
@@ -2432,8 +2461,10 @@ fn duplicate_member_identity_refusal(
     }
     let pointer = located.pointer.strip_prefix("/ir")?;
     let mut segments = pointer.strip_prefix('/')?.split('/');
-    if segments.next()? != "types" {
-        return None;
+    match segments.next()? {
+        "types" => {}
+        "dimensions" => return duplicate_dimension_identity_refusal(document, segments),
+        _ => return None,
     }
     let type_position = segments.next()?.parse::<usize>().ok()?;
     // FR-208-AC-5: a state machine's duplicate state or transition identity
