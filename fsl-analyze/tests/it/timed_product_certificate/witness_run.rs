@@ -184,7 +184,7 @@ fn steps_late_activation() -> World {
            on each (q: M::Call) when (q.phase = 1) {{ probability >= 0.5 [ steps from \
            holds(c.phase = 1) until holds(c.phase = 3) within 5 ms <= 1 ] }}\n\
          probabilistic LateActivationFits using ev on M over (c: M::Call) under every scheduler \
-           on each (q: M::Call) when (q.phase = 1) {{ probability >= 0.5 [ steps from \
+           on each (q: M::Call) when (q.phase = 1) {{ probability <= 0.5 [ steps from \
            holds(c.phase = 1) until holds(c.phase = 3) within 5 ms <= 2 ] }}\n",
         timed_world::DENSE,
     );
@@ -206,16 +206,17 @@ fn steps_late_activation() -> World {
 /// A random transition with a clocked guard: replay must keep its random draw
 /// paired with the transition selected at that clock valuation.
 fn clocked_random() -> World {
-    let mut document: serde_json::Value = serde_json::from_slice(&timed_world::document(
-        &["x"],
-        &[("send", &["late", "x"])],
-    ))
-    .expect("the timed fixture is JSON");
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&timed_world::document(&["x"], &[("send", &["late", "x"])]))
+            .expect("the timed fixture is JSON");
     let operation = document["types"]
         .as_array_mut()
         .expect("types")
         .iter_mut()
-        .filter_map(|ty| ty.get_mut("operations").and_then(|operations| operations.as_array_mut()))
+        .filter_map(|ty| {
+            ty.get_mut("operations")
+                .and_then(|operations| operations.as_array_mut())
+        })
         .flatten()
         .find(|operation| operation["name"] == "send")
         .expect("the send operation");
@@ -852,20 +853,17 @@ fn timed_steps_replay_starts_when_a_per_instance_guard_becomes_true() {
 
 /// SR-002 FND-001: the step that activates the instance (`arm`) and the prefix
 /// before it do not count toward the bounded Steps measure. `send` and `reply`
-/// are the two counted steps, so a bound of 2 holds where a bound of 1 is
-/// refused; replay still validates the prefix from the instance's initial key.
+/// are the two counted steps, so the event `steps <= 2` has probability 1 and
+/// the claim `probability <= 0.5` of it is refuted; were `arm` counted the
+/// event would have probability 0 and the claim would not be refuted.
 #[trace("FR-204-AC-41", "FR-875-AC-11")]
 #[test]
 fn timed_steps_do_not_count_the_steps_before_a_per_instance_activation() {
-    let world = steps_late_activation();
-    let record = settle(&world, "LateActivationFits");
-    assert!(
-        matches!(
-            record.terminal().map(|terminal| terminal.value()),
-            Some(TerminalValue::Proved { .. })
-        ),
-        "{record:#?}"
-    );
+    let (counterexample, probability) =
+        refuted_probability(&steps_late_activation(), "LateActivationFits", false);
+    assert_eq!(probability, ratio(1, 1));
+    assert!(has_operation(&counterexample, "arm"));
+    assert!(has_operation(&counterexample, "reply"));
 }
 
 #[trace("TC-639", "FR-204-AC-38")]
