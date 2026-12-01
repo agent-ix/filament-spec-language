@@ -3049,7 +3049,7 @@ mod tests {
     #[test]
     fn a_scheduled_receiver_is_written_as_the_hex_reference() {
         let scheduled = fsl_eval::simulation::model::ScheduledIdentity {
-            operation: "tick".to_owned(),
+            operation: r#""tick""#.to_owned(),
             receiver: filament_exact::ObjectReference::new(
                 crate::fixture_universe(1),
                 crate::fixture_effective(2),
