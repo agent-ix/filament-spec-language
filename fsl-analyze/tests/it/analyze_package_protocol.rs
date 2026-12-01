@@ -730,20 +730,114 @@ fn package_scope_roles_retire_in_the_last_owned_step() {
 #[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-1", "FR-208-AC-6")]
 #[test]
 fn package_until_roles_preserve_predicate_enabledness() {
-    use fsl_eval::simulation::protocol::StepKind;
-    for (predicate, expected) in [("Worker.v >= 0", "refuted"), ("Worker.v < 0", "proved")] {
-        let ws = Workspace::new(&format!("package-until-role-{expected}"));
-        let controls =
-            repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker");
+    use std::collections::BTreeSet;
+
+    use fsl_eval::simulation::protocol::{Sc, StepKind};
+
+    for (predicate, expected, changes) in [
+        ("Worker.v >= 0", "refuted", false),
+        ("Worker.v < 0", "proved", false),
+        ("Worker.v = 0", "refuted", true),
+    ] {
+        let ws = Workspace::new(&format!("package-until-role-{expected}-{changes}"));
+        let controls = if changes {
+            crate::fill::attempt("Work", "inc", "WorkerChanged", "worked", "true")
+                .replace("by w", "by Worker")
+        } else {
+            repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker")
+        };
         let path = workflow_roles_request(
             &ws,
-            1,
+            2,
             &format!("until({predicate})"),
             false,
             &controls,
             "closing",
         );
-        let graph = workflow_role_graph(&ws, &path);
+        if changes {
+            let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("source");
+            ws.write(
+                "program.fsl",
+                unit.replace(
+                    "protocol Flow",
+                    "post WorkerChanged using v on M::Cell::inc { self.v = 1 } protocol Flow",
+                )
+                .as_bytes(),
+            );
+        }
+        let graph = package_protocol_graph(
+            &ws,
+            &path,
+            Sc,
+            &["Planning"],
+            false,
+            false,
+            |source, package| {
+                if !changes {
+                    return;
+                }
+                for system in [source, package] {
+                    let graph = crate::fill::reachable(system);
+                    let mut saw_enabled = false;
+                    let mut saw_disabled = false;
+                    let mut saw_distinct_live_values = false;
+                    for state in &graph {
+                        let key: Value =
+                            serde_json::from_slice(state.key.as_bytes()).expect("state key");
+                        let live: BTreeSet<_> = key["roles"]["entries"]
+                            .as_array()
+                            .expect("role map")
+                            .iter()
+                            .filter(|entry| entry["key"]["role"] == "Worker")
+                            .flat_map(|entry| {
+                                entry["value"]["entries"].as_array().expect("instances")
+                            })
+                            .filter(|entry| entry["value"]["value"] == "live")
+                            .map(|entry| entry["key"]["identity"].as_str().expect("object key"))
+                            .collect();
+                        let actual: BTreeSet<_> = state
+                            .steps
+                            .iter()
+                            .filter(|(step, _)| step.kind() == StepKind::Retire)
+                            .map(|(step, _)| {
+                                step.role_instance().expect("retiring instance").1.clone()
+                            })
+                            .collect();
+                        let mut expected = BTreeSet::new();
+                        let mut live_values = BTreeSet::new();
+                        for object in live {
+                            let value = crate::fill::v(state.state.model(), object);
+                            live_values.insert(value);
+                            let enabled = value == 0;
+                            saw_enabled |= enabled;
+                            saw_disabled |= !enabled;
+                            if enabled {
+                                expected.insert(
+                                    system
+                                        .model()
+                                        .reference_model()
+                                        .object_reference(&crate::fill::key("Cell"), object)
+                                        .expect("worker reference"),
+                                );
+                            }
+                        }
+                        saw_distinct_live_values |= live_values.len() > 1;
+                        assert_eq!(
+                            actual, expected,
+                            "retire is enabled exactly for live workers at v=0"
+                        );
+                    }
+                    assert!(
+                        saw_enabled && saw_disabled,
+                        "Work changes the predicate's truth"
+                    );
+                    assert!(
+                        saw_distinct_live_values,
+                        "live workers with different values test binder identity"
+                    );
+                }
+            },
+        );
         let retires = graph
             .iter()
             .flat_map(|state| &state.steps)
