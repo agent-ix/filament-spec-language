@@ -665,7 +665,7 @@ pub(super) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision,
-        documents: binding.replay_documents()?,
+        documents: super::replay_documents(binding)?,
     };
     let envelope = WitnessEnvelope::reconstruct(
         WitnessPacket {
@@ -748,7 +748,7 @@ pub(crate) fn replay_protocol_over(
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision: inputs.provision.wire_entries(),
-        documents: inputs.binding.replay_documents()?,
+        documents: super::replay_documents(&inputs.binding)?,
     };
     let envelope = WitnessEnvelope::reconstruct(
         WitnessPacket {

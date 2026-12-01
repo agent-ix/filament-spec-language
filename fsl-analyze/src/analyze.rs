@@ -67,7 +67,7 @@ pub use request::{
 use filament_exact::{Cancel, ObjectReference, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
+use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_foundation::budget::Budget;
 use fsl_foundation::diagnostic::exit_category_of;
@@ -87,9 +87,7 @@ use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registration
 use fsl_route::{NegotiationCause, NegotiationOutcome};
 use fsl_semantics::check::{Capability, DeclarationFamily};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::observation::{
-    AdmissionFailure, DocumentProvision, DocumentRef, ObservationLimits,
-};
+use fsl_semantics::model::observation::{AdmissionFailure, ObservationLimits};
 use ix_trace_rs::implements;
 
 pub use crate::contract_check::contract_item;
@@ -674,36 +672,77 @@ impl<'a> RunInput<'a> {
     }
 }
 
-/// FR-120's caller-supplied subject members other than the checked package.
-///
-/// The provider and analyze operations combine this value with the package
-/// and [`AnalyzeLimits`] to admit one model system before running any item.
-#[derive(Clone)]
-pub struct SubjectBinding<'a> {
-    /// FR-056's domain package input.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
-    /// The snapshot documents selected by `initial`.
-    pub snapshots: &'a DocumentProvision,
-    /// Initial states selected from `snapshots`, in request order.
-    pub initial: Vec<DocumentRef>,
-    /// The finite key sets for the subject's populations.
-    pub universes: Vec<PopulationUniverse>,
+/// FR-120's caller-supplied subject members other than the checked package,
+/// one type with the checker's (QSL-3501): the provider and analyze
+/// operations combine it with the package and [`AnalyzeLimits`] to admit one
+/// model system before running any item.
+pub use fsl_replay::SubjectBinding;
+
+/// The binding `simulation` carries: its provisions, initial states and
+/// universes, as plain data.
+pub fn subject_binding<'a>(
+    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>,
+) -> SubjectBinding<'a> {
+    SubjectBinding {
+        packages: simulation.packages,
+        snapshots: simulation.snapshots,
+        initial: simulation.initial.clone(),
+        universes: simulation.universes.clone(),
+    }
 }
 
-impl SubjectBinding<'_> {
-    /// Formal replay premises exclude descriptive effect-decision receipts.
-    /// The original provision remains available for item-local receipt binding.
-    fn replay_documents(&self) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
-        let mut documents: Vec<_> = self.packages.values().cloned().collect();
-        for bytes in self.snapshots.values() {
-            if !document::effect_decision::is_receipt(bytes)
-                .map_err(document::effect_decision::ReceiptError::into_replay_error)?
-            {
-                documents.push(bytes.clone());
-            }
-        }
-        Ok(documents)
+/// The limits `simulation` runs under, as plain data.
+pub fn subject_run_limits(
+    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>,
+) -> fsl_replay::SubjectRunLimits {
+    fsl_replay::SubjectRunLimits {
+        normalization: simulation.normalization,
+        observation: simulation.observation,
+        expansion: simulation.expansion,
+        meter: simulation.meter,
+        emit: simulation.emit,
     }
+}
+
+/// The checker's subject for a producer's `simulation` (FR-1051 "No
+/// producer objects", QSL-3501): the package its input names (the source
+/// package with the run's held read, or the package route's owner), its
+/// binding, its limits and `proof_bounds`. The input itself, with its
+/// evaluator and tables, is not passed: the checker reads its own from the
+/// package. `None` when the input names no package.
+pub fn checked_subject<'a>(
+    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>,
+    proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
+) -> Option<fsl_replay::CheckedSubject<'a>> {
+    let package = match simulation.input.source {
+        Some(package) => fsl_replay::SubjectPackage::Source {
+            package,
+            read: simulation.input.source_read,
+        },
+        None => fsl_replay::SubjectPackage::Package(simulation.input.package_owner()?),
+    };
+    Some(fsl_replay::CheckedSubject {
+        package,
+        binding: subject_binding(simulation),
+        limits: subject_run_limits(simulation),
+        proof_bounds,
+    })
+}
+
+/// Formal replay premises exclude descriptive effect-decision receipts.
+/// The original provision remains available for item-local receipt binding.
+fn replay_documents(
+    binding: &SubjectBinding<'_>,
+) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
+    let mut documents: Vec<_> = binding.packages.values().cloned().collect();
+    for bytes in binding.snapshots.values() {
+        if !document::effect_decision::is_receipt(bytes)
+            .map_err(document::effect_decision::ReceiptError::into_replay_error)?
+        {
+            documents.push(bytes.clone());
+        }
+    }
+    Ok(documents)
 }
 
 /// The analysis-item engine settings a caller can pass to `analyze`, and to
