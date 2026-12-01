@@ -6222,6 +6222,20 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
 }
 
 #[cfg(test)]
+mod graph_failure_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-621-AC-32")]
+    #[test]
+    fn a_cause_less_emission_failure_keeps_its_original_typed_representation() {
+        let cause = super::super::GraphUnavailable::EmitRefused(Box::new(fsl_package::EmitRefusal::SourceMapInvariant));
+        let error = unavailable_graph_record(RequestIndex::new(0), &cause).expect_err("there is no published item catalog cause to invent");
+        assert!(matches!(error, AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(original)) if original == cause));
+    }
+}
+
+#[cfg(test)]
 mod verdict_locus_tests {
     use ix_trace_rs::trace;
     use serde_json::json;
