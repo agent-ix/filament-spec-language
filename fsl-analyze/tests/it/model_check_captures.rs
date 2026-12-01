@@ -636,7 +636,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                 } else {
                     assert!(matches!(&source_read, Ok(CaptureReading::Undefined {
                         cause: UndefinedCause::Family(record), ..
-                    }) if record.reason == filament_exact::UndefinedReason::AbsentKey),
+                    }) if record.reason == filament_semantic_value::catalog::UndefinedReason::AbsentKey),
                         "an admitted universe key with no object is absent-key undefined: {source_read:?}");
                 }
             }
