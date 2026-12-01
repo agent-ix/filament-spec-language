@@ -490,3 +490,49 @@ impl Statement {
         }
     }
 }
+
+#[cfg(test)]
+mod key_tests {
+    use filament_exact::{NodeKey, PathSegment};
+
+    use super::key;
+
+    /// A `probabilistic` node is `["probabilistic", form, operand...]` at
+    /// ordinal 0: the one constructor every producer in this module calls,
+    /// compared with a hand-written key for each form it keys.
+    #[test]
+    fn a_probabilistic_key_is_the_tag_form_and_operands() {
+        let operand = NodeKey::new("p", vec![PathSegment::Text("T".to_owned())], 0).unwrap();
+        for form in [
+            "random_parameter",
+            "workload",
+            "delay_distribution",
+            "reward",
+            "weight",
+        ] {
+            let expected = NodeKey::new(
+                "p",
+                vec![
+                    PathSegment::Text("probabilistic".to_owned()),
+                    PathSegment::Text(form.to_owned()),
+                    PathSegment::Node(operand.clone()),
+                    PathSegment::Text("x".to_owned()),
+                ],
+                0,
+            )
+            .unwrap();
+            assert_eq!(
+                key(
+                    "p",
+                    form,
+                    vec![
+                        PathSegment::Node(operand.clone()),
+                        PathSegment::Text("x".to_owned())
+                    ]
+                ),
+                Some(expected),
+                "{form}"
+            );
+        }
+    }
+}

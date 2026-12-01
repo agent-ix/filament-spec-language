@@ -17,7 +17,8 @@ use super::node_key::NodeTag;
 /// The segments of a node path.
 pub type NodePath = Vec<PathSegment>;
 
-/// The built-in scalar types whose nodes carry no declaration (FSpec FR-092).
+/// The built-in scalar types whose nodes carry no declaration (FSpec FR-322,
+/// path `["scalar_type", form]`; FSL FR-092 builds the nodes).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BuiltinScalar {
     /// `Boolean`.
@@ -83,6 +84,25 @@ pub fn declared_path(
     names: impl IntoIterator<IntoIter: ExactSizeIterator, Item = String>,
 ) -> Result<NodePath, InvalidNodeKey> {
     path_of(names.into_iter().map(PathSegment::Text), 0)
+}
+
+/// A declared node's path under an optional leading `prefix` segment: the
+/// prefix, then `names`, with the storage reserved before any segment is
+/// built.
+///
+/// # Errors
+///
+/// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
+pub fn prefixed_declared_path(
+    prefix: Option<&str>,
+    names: &[String],
+) -> Result<NodePath, InvalidNodeKey> {
+    let mut path = path_of(
+        prefix.into_iter().map(|prefix| PathSegment::Text(prefix.to_owned())),
+        names.len(),
+    )?;
+    path.extend(names.iter().cloned().map(PathSegment::Text));
+    Ok(path)
 }
 
 /// A protocol clause's path (FSpec FR-322 "Protocol clause owner identity"):
@@ -156,12 +176,17 @@ pub fn model_member_path(
     node: &str,
     path: &[String],
 ) -> Result<NodePath, InvalidNodeKey> {
-    declared_path(
-        ["model".to_owned(), form.to_owned(), node.to_owned()]
-            .into_iter()
-            .chain(path.iter().cloned())
-            .collect::<Vec<_>>(),
-    )
+    let mut member = path_of(
+        [
+            PathSegment::Text("model".to_owned()),
+            PathSegment::Text(form.to_owned()),
+            PathSegment::Text(node.to_owned()),
+        ]
+        .into_iter(),
+        path.len(),
+    )?;
+    member.extend(path.iter().cloned().map(PathSegment::Text));
+    Ok(member)
 }
 
 /// The path of the generated node that holds a model's correspondence
@@ -206,14 +231,22 @@ pub fn source_object_node_key(package: &str, name: &str) -> Option<NodeKey> {
     node_key(package, source_object_path(name).ok()?, 0).ok()
 }
 
-/// The path of a built-in scalar type node (FSpec FR-092):
-/// `["scalar_type", form]`.
+/// The names of a built-in scalar type node's path (FSpec FR-322 "Nominal
+/// nodes"): `["scalar_type", form]`. A checked-package id writes them as name
+/// segments; [`builtin_scalar_path`] writes them as text segments.
+#[must_use]
+pub const fn builtin_scalar_names(scalar: BuiltinScalar) -> [&'static str; 2] {
+    ["scalar_type", scalar.form()]
+}
+
+/// The path of a built-in scalar type node: [`builtin_scalar_names`] as text
+/// segments.
 ///
 /// # Errors
 ///
 /// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
 pub fn builtin_scalar_path(scalar: BuiltinScalar) -> Result<NodePath, InvalidNodeKey> {
-    declared_path(["scalar_type".to_owned(), scalar.form().to_owned()])
+    declared_path(builtin_scalar_names(scalar).map(str::to_owned))
 }
 
 /// The path of a clock-place template (FSpec FR-322 "Timed-model nodes").
@@ -258,7 +291,7 @@ pub fn union_member_path(declaration: &NodeKey, member: &str) -> Result<NodePath
 }
 
 /// The path of the enum value `case` of the enum declared at `declaration`
-/// (FSL FR-441).
+/// (FSpec FR-141: `["value", "enum_value", declaration, case]`).
 ///
 /// # Errors
 ///

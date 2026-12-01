@@ -97,15 +97,15 @@ impl NodeOwner {
         path: &[String],
         ordinal: u64,
     ) -> Result<NodeKey, InvalidNodeKey> {
-        let (package, prefix): (&String, Vec<&String>) = match self {
-            Self::Source(subject) | Self::Definition(subject) => {
-                (&subject.package_name, Vec::new())
-            }
-            Self::Model(subject) => (&subject.identity, vec![&subject.node]),
+        let (package, prefix): (&String, Option<&str>) = match self {
+            Self::Source(subject) | Self::Definition(subject) => (&subject.package_name, None),
+            Self::Model(subject) => (&subject.identity, Some(subject.node.as_str())),
         };
-        let names = prefix.into_iter().chain(path).cloned();
-        let names: Vec<String> = names.collect();
-        node_path::node_key(package, node_path::declared_path(names)?, ordinal)
+        node_path::node_key(
+            package,
+            node_path::prefixed_declared_path(prefix, path)?,
+            ordinal,
+        )
     }
 
     /// The structural key of a `scalar_type` nominal node of `form`
@@ -129,11 +129,7 @@ impl NodeOwner {
         };
         node_path::node_key(
             &subject.identity,
-            node_path::declared_path([
-                "scalar_type".to_owned(),
-                form.to_owned(),
-                subject.node.clone(),
-            ])?,
+            node_path::model_declaration_path("scalar_type", form, &subject.node)?,
             0,
         )
     }

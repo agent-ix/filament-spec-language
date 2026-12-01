@@ -5889,3 +5889,31 @@ mod order_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod declared_unit_tests {
+    use super::declared_unit_of;
+    use filament_contract_model::SelectedExactIdentities;
+    use filament_exact::{NodeKey, PathSegment, UnitId};
+
+    /// The one rule that names a declared unit: with no selected identity row
+    /// the unit is the one its own key declares, and no key (a node that is not
+    /// a unit) names none.
+    #[test]
+    fn a_declared_unit_without_a_row_is_its_own_key_or_none() {
+        let identities = SelectedExactIdentities::default();
+        let declaration = filament_contract_model::CheckedNodeId {
+            package: "p".into(),
+            path: vec![filament_contract_model::CheckedNodePathSegment::Name(
+                "ms".into(),
+            )],
+            ordinal: 0,
+        };
+        let key = NodeKey::new("p", vec![PathSegment::Text("ms".to_owned())], 0).unwrap();
+        assert_eq!(
+            declared_unit_of(&identities, &declaration, || Some(key.clone())),
+            Some(UnitId::declared(key))
+        );
+        assert_eq!(declared_unit_of(&identities, &declaration, || None), None);
+    }
+}

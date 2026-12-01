@@ -1157,3 +1157,25 @@ impl Reader<'_> {
         }))
     }
 }
+
+#[cfg(test)]
+mod type_form_tests {
+    use super::{type_refusal, HybridReadError, SHAPE};
+    use crate::reader_protocol_projection::TypeError;
+
+    /// The shared type readers' refusal set, as the hybrid route reports it:
+    /// a shape the readers do not read is the hybrid shape fault, and a fault
+    /// they name stays that fault.
+    #[test]
+    fn the_shared_type_readers_refuse_as_the_hybrid_shape_fault() {
+        assert_eq!(
+            type_refusal(TypeError::Unsupported),
+            HybridReadError::Fault(SHAPE)
+        );
+        let named = || filament_semantic_value::catalog::InternalFault::new("I2", "named");
+        assert_eq!(
+            type_refusal(TypeError::Fault(named())),
+            HybridReadError::Fault(named())
+        );
+    }
+}

@@ -646,8 +646,14 @@ pub fn structural_key(id: &CheckedNodeId) -> Result<NodeKey, WireIdError> {
 }
 
 /// The refusal of [`resolve_held_id`] on `id`, as the wire error that names
-/// the segment `refusal` points at. `len` is the holding graph's node count.
-fn held_error(id: &CheckedNodeId, refusal: HeldIdRefusal, len: usize) -> WireIdError {
+/// the segment `refusal` points at. `len` is the holding graph's node count and
+/// `row` the holding node's operand row when the id is node-held.
+fn held_error(
+    id: &CheckedNodeId,
+    refusal: HeldIdRefusal,
+    len: usize,
+    row: Option<&[CheckedOperandEntry]>,
+) -> WireIdError {
     let at = |slot: usize| id.path.get(slot);
     match refusal {
         HeldIdRefusal::Foreign { package, node } => WireIdError::DependencyPosition {
@@ -659,8 +665,15 @@ fn held_error(id: &CheckedNodeId, refusal: HeldIdRefusal, len: usize) -> WireIdE
                 Some(CheckedNodePathSegment::Index(index)) => {
                     WireIdError::IndexOutOfRange { index: *index, len }
                 }
-                Some(CheckedNodePathSegment::Operand(slot)) => {
-                    WireIdError::OperandSlot { slot: *slot }
+                Some(CheckedNodePathSegment::Operand(operand)) => {
+                    match row
+                        .and_then(|row| usize::try_from(*operand).ok().and_then(|at| row.get(at)))
+                    {
+                        Some(CheckedOperandEntry::Node(index)) => {
+                            WireIdError::IndexOutOfRange { index: *index, len }
+                        }
+                        _ => WireIdError::OperandSlot { slot: *operand },
+                    }
                 }
                 _ => WireIdError::OperandSlot { slot: slot as u64 },
             }
@@ -1269,6 +1282,12 @@ enum IdentityView {
     Document,
 }
 
+/// `id` with each operand slot replaced by what `row` names: an index segment
+/// or a dependency position. The document view and
+/// [`WireGraph::with_operand_rows`] keep both forms, which the contract
+/// model's `resolve_held_id` refuses or never writes, so they stay on this
+/// reader until the contract-model resolver can keep dependency positions
+/// (QSL-3921); a key goes through `resolve_held_id`.
 fn resolve_slots(id: &mut CheckedNodeId, row: &[CheckedOperandEntry]) -> Result<(), WireIdError> {
     for segment in &mut id.path {
         if let CheckedNodePathSegment::Operand(slot) = segment {
@@ -1362,7 +1381,7 @@ impl WireGraph {
                 // Every operand is resolved before its holder, so the keys the
                 // holder names are in `resolved`.
                 let held = resolve_held_id(ids[node], HeldIn::Document { keys: &resolved })
-                    .map_err(|refusal| held_error(ids[node], refusal, len))?;
+                    .map_err(|refusal| held_error(ids[node], refusal, len, None))?;
                 let key = cache.key(&held)?;
                 resolved[node] = Arc::new(held);
                 keys[node] = Some(key);
@@ -1428,11 +1447,28 @@ impl WireGraph {
     ///
     /// Refuses a missing holder, an invalid slot or an invalid graph index.
     pub fn key_in_row(&self, holder: usize, id: &CheckedNodeId) -> Result<NodeKey, WireIdError> {
-        self.key(&self.resolved_in_row(holder, id)?)
+        if self.rows.is_empty() {
+            return self.key(id);
+        }
+        let row = self.rows.get(holder).ok_or(WireIdError::IndexOutOfRange {
+            index: holder as u64,
+            len: self.rows.len(),
+        })?;
+        let held = resolve_held_id(
+            id,
+            HeldIn::Node {
+                row,
+                keys: &self.resolved,
+            },
+        )
+        .map_err(|refusal| held_error(id, refusal, self.keys.len(), Some(row)))?;
+        self.key_of_held(id, &held, Some(row))
     }
 
     /// `id`, held by the node at `holder`, with each operand slot replaced by
     /// what that node's row names: an index segment, or a dependency position.
+    /// The document view keeps the dependency position as written, which
+    /// `resolve_held_id` refuses (QSL-3921).
     fn resolved_in_row(
         &self,
         holder: usize,
@@ -1694,22 +1730,41 @@ impl WireGraph {
                 keys: &self.resolved,
             },
         )
-        .map_err(|refusal| held_error(id, refusal, self.keys.len()))?;
-        // The operands the graph holds are keyed already; seed them so only
-        // this id's own path is converted.
+        .map_err(|refusal| held_error(id, refusal, self.keys.len(), None))?;
+        self.key_of_held(id, &held, None)
+    }
+
+    /// The key of `held`, `id` resolved. The operands the graph holds are
+    /// keyed already; seed them so only this id's own path is converted. `row`
+    /// is the holding node's operand row when `id` is node-held.
+    fn key_of_held(
+        &self,
+        id: &CheckedNodeId,
+        held: &CheckedNodeId,
+        row: Option<&[CheckedOperandEntry]>,
+    ) -> Result<NodeKey, WireIdError> {
         let mut cache = StructuralKeys::default();
         for (segment, key) in id.path.iter().zip(held.path.iter()) {
-            if let (CheckedNodePathSegment::Index(at), CheckedNodePathSegment::Node(operand)) =
-                (segment, key)
-            {
-                if let Some(key) = usize::try_from(*at).ok().and_then(|at| self.keys.get(at)) {
+            let at = match (segment, row) {
+                (CheckedNodePathSegment::Index(at), _) => Some(*at),
+                (CheckedNodePathSegment::Operand(slot), Some(row)) => usize::try_from(*slot)
+                    .ok()
+                    .and_then(|slot| row.get(slot))
+                    .and_then(|entry| match entry {
+                        CheckedOperandEntry::Node(index) => Some(*index),
+                        CheckedOperandEntry::Dependency(_) => None,
+                    }),
+                _ => None,
+            };
+            if let (Some(at), CheckedNodePathSegment::Node(operand)) = (at, key) {
+                if let Some(key) = usize::try_from(at).ok().and_then(|at| self.keys.get(at)) {
                     cache
                         .by_operand
                         .insert(Arc::as_ptr(operand), (Arc::clone(operand), key.clone()));
                 }
             }
         }
-        cache.key(&held)
+        cache.key(held)
     }
 
     /// The wire id of `key` in this document: its own path, each operand
@@ -2106,7 +2161,6 @@ mod tests {
 
     /// The one structural-id conversion accepts name and node segments and
     /// refuses every segment a holder resolves first.
-    #[ix_trace_rs::trace("FSpec-TC-233", "FSpec-FR-322-AC-280")]
     #[test]
     fn the_structural_key_accepts_names_and_nodes_only() {
         let keys = chain(1);

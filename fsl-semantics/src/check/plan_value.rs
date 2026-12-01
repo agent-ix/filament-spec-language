@@ -617,3 +617,26 @@ fn operation_enum(
         members,
     })
 }
+
+#[cfg(test)]
+mod key_tests {
+    use filament_exact::{NodeKey, PathSegment};
+
+    use super::{key, PLAN_PACKAGE};
+
+    /// A plan node keys as its text segments under the plan package, ordinal
+    /// 0; the producer's own output is compared with a hand-written key.
+    #[test]
+    fn a_plan_key_is_its_text_segments() {
+        let expected = NodeKey::new(
+            PLAN_PACKAGE,
+            vec![
+                PathSegment::Text("a".to_owned()),
+                PathSegment::Text("b".to_owned()),
+            ],
+            0,
+        )
+        .unwrap();
+        assert_eq!(key(&["a", "b"]), Some(expected));
+    }
+}

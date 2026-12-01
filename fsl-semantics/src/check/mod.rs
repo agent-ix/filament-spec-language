@@ -395,7 +395,7 @@ pub fn derived_node_key(
     )
 }
 
-/// The structural key of the built-in `scalar` type (FSpec FR-092), ordinal 0.
+/// The structural key of the built-in `scalar` type (FSpec FR-322), ordinal 0.
 pub fn builtin_scalar_type_key(
     package_name: &str,
     scalar: BuiltinScalar,
@@ -474,7 +474,7 @@ pub fn push_timed_literal(
     operands.push(filament_exact::PathSegment::Text(text.to_owned()));
 }
 
-/// The structural key of FSpec's built-in Rational scalar type (FR-092).
+/// The structural key of FSpec's built-in Rational scalar type (FSpec FR-322).
 /// Timed tick sources use this primitive literal type even when the checked
 /// unit contains no other rational expression from which S4 could discover it.
 pub fn builtin_rational_type_key(
@@ -483,7 +483,7 @@ pub fn builtin_rational_type_key(
     builtin_scalar_type_key(package_name, BuiltinScalar::Rational)
 }
 
-/// The structural key of FSpec's built-in Integer scalar type (FR-092): the
+/// The structural key of FSpec's built-in Integer scalar type (FSpec FR-322): the
 /// symbolic element selector of a `clock_place` slot step (FSpec FR-322
 /// "Timed-model nodes") references it.
 pub fn builtin_integer_type_key(
@@ -492,7 +492,7 @@ pub fn builtin_integer_type_key(
     builtin_scalar_type_key(package_name, BuiltinScalar::Integer)
 }
 
-/// The structural key of FSpec's built-in Boolean scalar type (FR-092): the
+/// The structural key of FSpec's built-in Boolean scalar type (FSpec FR-322): the
 /// result bound of a task-set claim's requirement record (FSL FR-246-AC-4),
 /// whose claim node sits beside the semantic graph.
 pub fn builtin_boolean_type_key(
@@ -509,7 +509,7 @@ pub fn builtin_string_type_key(
     builtin_scalar_type_key(package_name, BuiltinScalar::String)
 }
 
-/// The structural key of FSpec's built-in Text scalar type (FR-092).
+/// The structural key of FSpec's built-in Text scalar type (FSpec FR-322).
 /// Timed source metadata uses this primitive even when no source expression
 /// already caused its scalar node to enter the checked graph.
 pub fn builtin_text_type_key(
