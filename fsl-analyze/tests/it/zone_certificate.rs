@@ -1061,26 +1061,11 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
         .collect();
     assert_eq!(members.len(), names.len(), "no duplicate schema member");
     fn property_names<'a>(
-        root: &'a serde_json::Value,
         schema: &'a serde_json::Value,
         names: &mut std::collections::BTreeSet<&'a str>,
-        visited: &mut std::collections::BTreeSet<&'a str>,
     ) {
         match schema {
             serde_json::Value::Object(members) => {
-                if let Some(reference) = members.get("$ref").and_then(serde_json::Value::as_str) {
-                    let pointer = reference
-                        .strip_prefix('#')
-                        .expect("a local schema reference");
-                    if visited.insert(pointer) {
-                        property_names(
-                            root,
-                            root.pointer(pointer).expect("an owned schema target"),
-                            names,
-                            visited,
-                        );
-                    }
-                }
                 if let Some(properties) = members
                     .get("properties")
                     .and_then(serde_json::Value::as_object)
@@ -1088,32 +1073,43 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
                     names.extend(properties.keys().map(String::as_str));
                 }
                 for member in members.values() {
-                    property_names(root, member, names, visited);
+                    property_names(member, names);
                 }
             }
             serde_json::Value::Array(members) => {
                 for member in members {
-                    property_names(root, member, names, visited);
+                    property_names(member, names);
                 }
             }
             _ => {}
         }
     }
     let mut owned = std::collections::BTreeSet::new();
-    let mut visited = std::collections::BTreeSet::new();
+    // Only certificate-owned definitions contribute member loci. References
+    // into identities and domain values retain their own closed vocabularies.
     for definition in [
         "ProbabilityCertificate",
+        "LegacyProbabilityCertificate",
         "ZoneCertificate",
         "CertificateIdentity",
         "DbmBound",
         "ComponentReason",
         "RefinementPart",
         "ProbabilityProductKey",
+        "DelayLongRunRawKey",
+        "DelayLongRunPostState",
+        "DelayLongRunAction",
+        "DelayLongRunValueRow",
+        "DelayLongRunPolicyRow",
+        "DelayLongRunAnchor",
+        "DelayLongRunRealization",
+        "DelayLongRunObjective",
+        "DelayLongRunCertificate",
     ] {
         let definition = schema["$defs"]
             .get(definition)
             .expect("a certificate-owned schema definition");
-        property_names(&schema, definition, &mut owned, &mut visited);
+        property_names(definition, &mut owned);
     }
     assert_eq!(
         names, owned,

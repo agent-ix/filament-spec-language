@@ -196,6 +196,176 @@ pub enum ProofBasis {
     },
 }
 
+impl ProofBasis {
+    /// Construct the exact basis from the checker's accepted native values and
+    /// original covered binding/instance rows. Rejected checks yield no basis.
+    pub fn from_exact_probability(
+        check: &crate::ExactProbabilityCertificateCheck,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self> {
+        if matches!(
+            check,
+            crate::ExactProbabilityCertificateCheck::AcceptedVacuous(_)
+                | crate::ExactProbabilityCertificateCheck::AcceptedInfinite(_)
+        ) {
+            return Some(Self::Exhaustive);
+        }
+        let crate::ExactProbabilityCertificateCheck::Accepted(accepted) = check else {
+            return None;
+        };
+        let value = ExactRational::new(accepted.value().clone());
+        let entries = match accepted.initial_values() {
+            Some(coverage) => {
+                if coverage.is_empty()
+                    || coverage.first().map(|(initial, _)| *initial) != Some(0)
+                    || coverage
+                        .windows(2)
+                        .any(|pair| pair[1].0 != pair[0].0 && pair[1].0 != pair[0].0 + 1)
+                {
+                    return None;
+                }
+                let entries = coverage
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(position, (initial, value))| {
+                        value.as_ref().map(|value| ExactEntry {
+                            initial: *initial,
+                            binding: accepted
+                                .initial_bindings()
+                                .and_then(|bindings| bindings.get(position))
+                                .cloned()
+                                .flatten(),
+                            instance: accepted
+                                .initial_instances()
+                                .and_then(|instances| instances.get(position))
+                                .cloned()
+                                .flatten(),
+                            value: ExactOrBounds::Exact {
+                                value: ExactRational::new(value.clone()),
+                            },
+                            extremum,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                if entries.is_empty() {
+                    return None;
+                }
+                entries
+            }
+            None => vec![ExactEntry {
+                initial: 0,
+                binding,
+                instance: None,
+                value: ExactOrBounds::Exact {
+                    value: value.clone(),
+                },
+                extremum,
+            }],
+        };
+        if !accepted.initial_entries_match(&entries) {
+            return None;
+        }
+        Some(Self::ExactValue {
+            value,
+            entries,
+            reductions: Vec::new(),
+        })
+    }
+
+    /// Construct a complete interval from accepted opposite-side documents.
+    pub fn from_probability_bounds(
+        claim: &crate::ExactProbabilityCertificateCheck,
+        counterpart: &crate::ExactProbabilityCertificateCheck,
+        method: BoundsMethod,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self> {
+        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
+        let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
+            return None;
+        };
+        if claim.initial_values().is_some() || counterpart.initial_values().is_some() {
+            return None;
+        }
+        let (lower, upper) = match (claim.bound()?, counterpart.bound()?) {
+            (SubsystemBoundKind::Lower, SubsystemBoundKind::Upper) => (claim, counterpart),
+            (SubsystemBoundKind::Upper, SubsystemBoundKind::Lower) => (counterpart, claim),
+            _ => return None,
+        };
+        let side_kind = match claim.side() {
+            crate::ProbabilityBoundSide::AtLeast => SubsystemBoundKind::Lower,
+            crate::ProbabilityBoundSide::AtMost => SubsystemBoundKind::Upper,
+        };
+        if claim.bound()? != side_kind || lower.value() > upper.value() {
+            return None;
+        }
+        let (lower_value, upper_value) = (
+            ExactRational::new(lower.value().clone()),
+            ExactBound::Finite(ExactRational::new(upper.value().clone())),
+        );
+        Some(Self::ValueBounds {
+            lower: lower_value.clone(),
+            upper: upper_value.clone(),
+            method,
+            exploration: BoundsExploration::Complete,
+            entries: vec![ExactEntry {
+                initial: 0,
+                binding,
+                instance: None,
+                value: ExactOrBounds::Bounds {
+                    lower: lower_value,
+                    upper: upper_value,
+                },
+                extremum,
+            }],
+            reductions: Vec::new(),
+        })
+    }
+
+    /// Construct a partial interval from an accepted lower document and the
+    /// objective's original least upper bound.
+    pub fn from_partial_probability_bounds(
+        claim: &crate::ExactProbabilityCertificateCheck,
+        upper: ExactBound,
+        method: BoundsMethod,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self> {
+        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
+        let Accepted(claim) = claim else {
+            return None;
+        };
+        if claim.bound()? != SubsystemBoundKind::Lower {
+            return None;
+        }
+        if let ExactBound::Finite(upper) = &upper {
+            if claim.value() > upper.value() {
+                return None;
+            }
+        }
+        let lower = ExactRational::new(claim.value().clone());
+        let entry_upper = upper.clone();
+        Some(Self::ValueBounds {
+            lower: lower.clone(),
+            upper,
+            method,
+            exploration: BoundsExploration::Partial,
+            entries: vec![ExactEntry {
+                initial: 0,
+                binding,
+                instance: None,
+                value: ExactOrBounds::Bounds {
+                    lower,
+                    upper: entry_upper,
+                },
+                extremum,
+            }],
+            reductions: Vec::new(),
+        })
+    }
+}
+
 /// The extremum an exact probabilistic item computes over scheduler choices.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -1708,6 +1878,7 @@ pub struct TerminalRecord {
     /// The original native cause remains in `value` for settlement and replay.
     backend_transition: Option<crate::ReferenceOutput>,
     backend_verdict: Option<crate::ReferenceOutput>,
+    backend_basis: Option<crate::ReferenceOutput>,
 }
 
 impl PartialEq for TerminalRecord {
@@ -1755,6 +1926,18 @@ impl TerminalRecord {
     /// Borrow the complete backend verdict without rebuilding its references.
     pub fn backend_verdict(&self) -> Option<&crate::ReferenceOutput> {
         self.backend_verdict.as_ref()
+    }
+
+    /// Retain the complete basis spelling prepared against its actual runtime.
+    #[must_use]
+    pub fn with_backend_basis(mut self, basis: crate::ReferenceOutput) -> Self {
+        self.backend_basis = Some(basis);
+        self
+    }
+
+    /// Borrow the backend basis without changing the native proof value.
+    pub fn backend_basis(&self) -> Option<&crate::ReferenceOutput> {
+        self.backend_basis.as_ref()
     }
 
     /// Preserve a backend output refusal's existing catalog diagnostic and
@@ -1853,6 +2036,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             backend_transition: None,
             backend_verdict: None,
+            backend_basis: None,
             disposed: false,
             cross_check: None,
         })
@@ -1944,67 +2128,12 @@ impl TerminalRecord {
         else {
             return None;
         };
-        let value = ExactRational::new(accepted.value().clone());
-        let entries = match accepted.initial_values() {
-            Some(coverage) => {
-                if coverage.is_empty()
-                    || coverage.first().map(|(initial, _)| *initial) != Some(0)
-                    || coverage
-                        .windows(2)
-                        .any(|pair| pair[1].0 != pair[0].0 && pair[1].0 != pair[0].0 + 1)
-                {
-                    return None;
-                }
-                let entries = coverage
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(position, (initial, value))| {
-                        value.as_ref().map(|value| ExactEntry {
-                            initial: *initial,
-                            binding: accepted
-                                .initial_bindings()
-                                .and_then(|bindings| bindings.get(position))
-                                .cloned()
-                                .flatten(),
-                            instance: accepted
-                                .initial_instances()
-                                .and_then(|instances| instances.get(position))
-                                .cloned()
-                                .flatten(),
-                            value: ExactOrBounds::Exact {
-                                value: ExactRational::new(value.clone()),
-                            },
-                            extremum,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                if entries.is_empty() {
-                    return None;
-                }
-                entries
-            }
-            None => vec![ExactEntry {
-                initial: 0,
-                binding,
-                instance: None,
-                value: ExactOrBounds::Exact {
-                    value: value.clone(),
-                },
-                extremum,
-            }],
-        };
-        if !accepted.initial_entries_match(&entries) {
-            return None;
-        }
+        let basis = ProofBasis::from_exact_probability(check, extremum, binding)?;
         let mut record = Self::with_backend(
             request_index,
             backend,
             TerminalValue::Proved {
-                basis: ProofBasis::ExactValue {
-                    value: value.clone(),
-                    entries,
-                    reductions: Vec::new(),
-                },
+                basis,
                 certification: Certification::Certified,
             },
         );
@@ -2029,50 +2158,20 @@ impl TerminalRecord {
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
-        let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
+        let basis =
+            ProofBasis::from_probability_bounds(claim, counterpart, method, extremum, binding)?;
+        let (
+            crate::ExactProbabilityCertificateCheck::Accepted(claim),
+            crate::ExactProbabilityCertificateCheck::Accepted(counterpart),
+        ) = (claim, counterpart)
+        else {
             return None;
         };
-        if claim.initial_values().is_some() || counterpart.initial_values().is_some() {
-            return None;
-        }
-        let (lower, upper) = match (claim.bound()?, counterpart.bound()?) {
-            (SubsystemBoundKind::Lower, SubsystemBoundKind::Upper) => (claim, counterpart),
-            (SubsystemBoundKind::Upper, SubsystemBoundKind::Lower) => (counterpart, claim),
-            _ => return None,
-        };
-        let side_kind = match claim.side() {
-            crate::ProbabilityBoundSide::AtLeast => SubsystemBoundKind::Lower,
-            crate::ProbabilityBoundSide::AtMost => SubsystemBoundKind::Upper,
-        };
-        if claim.bound()? != side_kind || lower.value() > upper.value() {
-            return None;
-        }
-        let (lower_value, upper_value) = (
-            ExactRational::new(lower.value().clone()),
-            ExactBound::Finite(ExactRational::new(upper.value().clone())),
-        );
         let mut record = Self::with_backend(
             request_index,
             backend,
             TerminalValue::Proved {
-                basis: ProofBasis::ValueBounds {
-                    lower: lower_value.clone(),
-                    upper: upper_value.clone(),
-                    method,
-                    exploration: BoundsExploration::Complete,
-                    entries: vec![ExactEntry {
-                        initial: 0,
-                        binding,
-                        instance: None,
-                        value: ExactOrBounds::Bounds {
-                            lower: lower_value,
-                            upper: upper_value,
-                        },
-                        extremum,
-                    }],
-                    reductions: Vec::new(),
-                },
+                basis,
                 certification: Certification::Certified,
             },
         );
@@ -2092,41 +2191,16 @@ impl TerminalRecord {
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
-        let Accepted(claim) = claim else {
+        let basis =
+            ProofBasis::from_partial_probability_bounds(claim, upper, method, extremum, binding)?;
+        let crate::ExactProbabilityCertificateCheck::Accepted(claim) = claim else {
             return None;
         };
-        if claim.bound()? != SubsystemBoundKind::Lower {
-            return None;
-        }
-        if let ExactBound::Finite(upper) = &upper {
-            if claim.value() > upper.value() {
-                return None;
-            }
-        }
-        let lower = ExactRational::new(claim.value().clone());
-        let entry_upper = upper.clone();
         let mut record = Self::with_backend(
             request_index,
             backend,
             TerminalValue::Proved {
-                basis: ProofBasis::ValueBounds {
-                    lower: lower.clone(),
-                    upper,
-                    method,
-                    exploration: BoundsExploration::Partial,
-                    entries: vec![ExactEntry {
-                        initial: 0,
-                        binding,
-                        instance: None,
-                        value: ExactOrBounds::Bounds {
-                            lower,
-                            upper: entry_upper,
-                        },
-                        extremum,
-                    }],
-                    reductions: Vec::new(),
-                },
+                basis,
                 certification: Certification::Certified,
             },
         );
@@ -2331,6 +2405,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             backend_transition: None,
             backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
         }
@@ -2382,6 +2457,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             backend_transition: None,
             backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
         }
@@ -2414,6 +2490,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             backend_transition: None,
             backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
         }
@@ -2460,6 +2537,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             backend_transition: None,
             backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
         }
@@ -2640,6 +2718,7 @@ impl TerminalRecord {
             diagnostic_detail: Some(detail),
             backend_transition: None,
             backend_verdict: None,
+            backend_basis: None,
             disposed: false,
             cross_check: None,
         }
@@ -2672,6 +2751,7 @@ impl TerminalRecord {
             diagnostic_detail: Some(detail),
             backend_transition: None,
             backend_verdict: None,
+            backend_basis: None,
             disposed: false,
             cross_check: None,
         }
@@ -2702,6 +2782,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             backend_transition: None,
             backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
         }
@@ -2745,6 +2826,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             backend_transition: None,
             backend_verdict: None,
+            backend_basis: None,
             disposed,
             cross_check: None,
             exact_certificate: None,
@@ -2782,6 +2864,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             backend_transition: None,
             backend_verdict: None,
+            backend_basis: None,
             disposed: false,
             cross_check: None,
         }

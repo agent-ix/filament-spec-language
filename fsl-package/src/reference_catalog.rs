@@ -17,7 +17,7 @@ use ix_trace_rs::implements;
 use crate::{AdmittedPackageRead, CheckedPackage};
 
 /// A catalog could not establish a complete authoritative reference mapping.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReferenceCatalogError {
     /// The actual normalized model owner's cumulative allowance stopped.
     #[error("reference normalization stopped: {0:?}")]

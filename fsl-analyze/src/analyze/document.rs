@@ -4388,6 +4388,9 @@ pub enum AnalyzeDocumentError {
     /// ran (FR-624).
     #[error(transparent)]
     Refused(#[from] super::AnalyzeRefusal),
+    /// The actual runtime's reference catalog or output policy refused.
+    #[error(transparent)]
+    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// An internal fault stopped the run.
     #[error("the analyze run faulted")]
     Fault,
@@ -4697,8 +4700,18 @@ pub fn settle_run_with_temporal_smt_outcomes(
                 .ok_or_else(|| AnalyzeDocumentError::Fault)
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
+    // The engines, later SMT replay and simulations share the original
+    // operation's normalization owners and native-join allowance.
+    let mut analysis = super::RunInput::source(package);
+    analysis.model.prepare_normalized_models(binding.packages, limits.normalization)
+        .map_err(|failure| AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure)))?;
+    analysis.model = analysis.model.with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+        super::reference_output::identity_limits(&limits),
+    );
+    let source_input = analysis.model.clone();
     let mut outcome = super::request::analyze_bound(
-        super::RunInput::source(package),
+        analysis,
         &binding,
         &provision,
         &negotiated,
@@ -4990,6 +5003,9 @@ pub fn settle_run_with_temporal_smt_outcomes(
                 return Err(AnalyzeDocumentError::Refused(
                     super::AnalyzeRefusal::Binding(failure),
                 ));
+            }
+            Err(super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
+                return Err(AnalyzeDocumentError::ReferenceOutput(cause));
             }
             Err(super::simulation_item::SimulationFault::Fault) => {
                 return Err(AnalyzeDocumentError::Fault);

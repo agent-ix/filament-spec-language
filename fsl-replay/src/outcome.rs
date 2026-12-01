@@ -667,6 +667,13 @@ enum VerdictOutput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
+enum ProofBasisOutput {
+    Native(ProofBasis),
+    Backend(crate::ReferenceOutput),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
 enum ItemCauseStates {
     Count(u64),
     Cycle(Vec<String>),
@@ -1156,7 +1163,7 @@ pub struct OutcomeItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     diagnostic: Option<ItemDiagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    basis: Option<ProofBasis>,
+    basis: Option<ProofBasisOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     certification: Option<Certification>,
     /// A `proved` item's FSpec FR-331 `cross_check`: the SMT backend's
@@ -1602,7 +1609,13 @@ impl OutcomeItem {
                 certification,
             } => {
                 if result == ItemLabel::Proved {
-                    (Some(basis.clone()), Some(*certification))
+                    (
+                        Some(record.backend_basis().map_or_else(
+                            || ProofBasisOutput::Native(basis.clone()),
+                            |basis| ProofBasisOutput::Backend(basis.clone()),
+                        )),
+                        Some(*certification),
+                    )
                 } else {
                     (None, None)
                 }

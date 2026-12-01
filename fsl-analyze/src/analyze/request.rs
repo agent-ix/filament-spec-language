@@ -636,9 +636,13 @@ pub(crate) fn analyze_bound<'a>(
         .model
         .prepare_normalized_models(binding.packages, limits.normalization)
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
-    let reference_budget =
-        std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget()));
-    let reference_identity = super::reference_output::identity_limits(limits);
+    let (reference_budget, reference_identity) = match analysis.model.reference_budget() {
+        Some((budget, identity)) => (std::sync::Arc::clone(budget), identity),
+        None => (
+            std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+            super::reference_output::identity_limits(limits),
+        ),
+    };
     analysis.model = analysis
         .model
         .with_reference_budget(reference_budget.clone(), reference_identity);

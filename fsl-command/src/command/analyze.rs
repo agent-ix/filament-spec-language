@@ -34,11 +34,23 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
     }
 }
 
+fn reference_output_cause(error: Box<fsl_replay::ReferenceOutputError>) -> RunCause {
+    let catalog = error.catalog_code();
+    RunCause::AnalyzePackage {
+        code: fsl_foundation::Code::from_code(catalog.code())
+            .unwrap_or(fsl_foundation::Code::RuntimeInvariant),
+        cause: (!catalog.cause().is_empty()).then(|| catalog.cause().to_owned()),
+        pointer: (!error.pointer().is_empty()).then(|| error.pointer().to_owned()),
+        message: error.to_string(),
+    }
+}
+
 fn receipt_failure(
     error: fsl_analyze::analyze::document::effect_decision::ReceiptError,
 ) -> RunCause {
     match error.into_analyze_error() {
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
+        AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
         AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
@@ -532,6 +544,7 @@ fn run_package(
         PackageRunError::Document(AnalyzeDocumentError::Refused(refusal)) => {
             admission_cause(refusal)
         }
+        PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(error)) => reference_output_cause(error),
         PackageRunError::Document(AnalyzeDocumentError::Fault) => RunCause::AnalyzeFault,
         PackageRunError::Document(AnalyzeDocumentError::TemporalSmtOutcome(_)) => {
             RunCause::AnalyzeFault
@@ -547,7 +560,8 @@ fn run_package(
         .bind_effect_decisions(items.as_deref().unwrap_or_default(), &documents)
         .map_err(|failure| match failure {
             AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
-            AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
+            AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
+        AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
             AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
             AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
         })?;
@@ -1333,6 +1347,7 @@ pub(super) fn settle_items<'u>(
     })
     .map_err(|error| match error {
         AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
+        AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
         AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
@@ -1344,7 +1359,8 @@ pub(super) fn settle_items<'u>(
         )
         .map_err(|error| match error {
             AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
-            AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
+            AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
+        AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
             AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
             AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
         })?;

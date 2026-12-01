@@ -1111,6 +1111,9 @@ fn settle_package_run_inner(
                     )
                     .into());
                 }
+                Err(super::super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
+                    return Err(AnalyzeDocumentError::ReferenceOutput(cause).into());
+                }
                 Err(super::super::simulation_item::SimulationFault::Fault) => {
                     return Err(AnalyzeDocumentError::Fault.into());
                 }

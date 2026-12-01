@@ -38,6 +38,25 @@ impl<'a> UseEmissionBudget<'a> {
         (consumed.work, consumed.storage)
     }
 
+    pub(super) fn copy_term_data(
+        &mut self,
+        data: &filament_contract_model::CheckedTermDataV2,
+    ) -> Result<filament_contract_model::CheckedTermDataV2, EmitRefusal> {
+        let use_locations = data
+            .use_locations
+            .as_deref()
+            .map(|rows| self.copy_use_rows(rows))
+            .transpose()?;
+        Ok(filament_contract_model::CheckedTermDataV2 {
+            equality_decisions: data.equality_decisions.clone(),
+            protocol_locations: data.protocol_locations.clone(),
+            dispatch_tables: data.dispatch_tables.clone(),
+            probabilistic_claims: data.probabilistic_claims.clone(),
+            body_locations: data.body_locations.clone(),
+            use_locations,
+        })
+    }
+
     #[implements("FR-531-AC-68")]
 
     pub(super) fn copy_use_rows(
@@ -79,7 +98,10 @@ impl<'a> UseEmissionBudget<'a> {
                 .map_err(|_| EmitRefusal::UseLocationAllocation { requested, locus })?;
             for step in &row.location.down {
                 self.charge(NativeJoinChargeKind::Work, 1, locus)?;
-                down.push(*step);
+                if let filament_contract_model::CheckedKeyOrdinal::BeyondSafe(text) = step {
+                    self.text_copy(text, locus)?;
+                }
+                down.push(step.clone());
             }
             copied.push(filament_contract_model::CheckedUseSemanticLocation {
                 root: row.root.clone(),

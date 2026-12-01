@@ -1065,7 +1065,7 @@ fn enumerate(
                                 fsl_eval::simulation::model::Unsteppable::UndecidedSuccessor(_) => {
                                     crate::ExactProbBuildIssue::UndecidedSuccessor
                                 }
-                            }))
+                            })).retain_reference_output(system, cancel)
                         })?;
                     action_labels.push(None);
                     vec![steps
@@ -1126,7 +1126,7 @@ fn enumerate(
                                                 post_state_examples: Vec::new(),
                                             },
                                         )),
-                                    )));
+                                    )).retain_reference_output(system, cancel));
                                 }
                                 if draw.successors.len() == 1 {
                                     let (_, post) = draw

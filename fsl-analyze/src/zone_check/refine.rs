@@ -260,7 +260,7 @@ pub fn check_timed_refinement<S>(
     request: TimedRefinementRequest<'_, S>,
     cancel: &Cancel,
 ) -> Result<TimedRefinementOutcome<S>, TimedRefinementRefusal> {
-    check_refinement_with_time_source(request, cancel, false)
+    check_refinement_with_time_source(request, cancel, false).map(|run| run.outcome)
 }
 
 /// EN-6's refinement product for an untimed concrete model with arbitrary
@@ -271,7 +271,7 @@ pub fn check_free_delay_refinement<S>(
     request: TimedRefinementRequest<'_, S>,
     cancel: &Cancel,
 ) -> Result<TimedRefinementOutcome<S>, TimedRefinementRefusal> {
-    check_refinement_with_time_source(request, cancel, true)
+    check_refinement_with_time_source(request, cancel, true).map(|run| run.outcome)
 }
 
 fn timed_subject_refusal(refusal: TimedSubjectRefusal) -> TimedRefinementRefusal {
@@ -283,11 +283,26 @@ fn timed_subject_refusal(refusal: TimedSubjectRefusal) -> TimedRefinementRefusal
     }
 }
 
-fn check_refinement_with_time_source<S>(
-    request: TimedRefinementRequest<'_, S>,
+/// The native outcome and the two actual runtimes that produced it.
+pub(crate) struct TimedRefinementRun<'a, S> {
+    pub(crate) outcome: TimedRefinementOutcome<S>,
+    pub(crate) concrete: ModelSystem<'a>,
+    pub(crate) abstract_system: ModelSystem<'a>,
+}
+
+/// Keep original runtime authority through the immediate output adapter.
+pub(crate) fn check_timed_refinement_retaining_systems<'a, S>(
+    request: TimedRefinementRequest<'a, S>,
+    cancel: &Cancel,
+) -> Result<TimedRefinementRun<'a, S>, TimedRefinementRefusal> {
+    check_refinement_with_time_source(request, cancel, false)
+}
+
+fn check_refinement_with_time_source<'a, S>(
+    request: TimedRefinementRequest<'a, S>,
     cancel: &Cancel,
     free_delay: bool,
-) -> Result<TimedRefinementOutcome<S>, TimedRefinementRefusal> {
+) -> Result<TimedRefinementRun<'a, S>, TimedRefinementRefusal> {
     let refinement = request.refinement;
     let RefinementSystems {
         concrete,
@@ -300,6 +315,7 @@ fn check_refinement_with_time_source<S>(
         request.abstract_initial.clone(),
     )
     .map_err(TimedRefinementRefusal::Subject)?;
+    let outcome = (|| {
     // Timed constructors classify data domains with their actual clock
     // profile bound. An untimed abstract subject keeps the generic preflight.
     let timed = if free_delay {
@@ -405,6 +421,8 @@ fn check_refinement_with_time_source<S>(
         None
     };
     Ok(TimedRefinementOutcome { safety, liveness })
+    })();
+    outcome.map(|outcome| TimedRefinementRun { outcome, concrete, abstract_system })
 }
 
 /// The liveness half over the product of a holding safety half; its

@@ -6,7 +6,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::Setting;
 use fsl_replay::{
-    NormalizationReferenceBudget, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
+    ReferenceCodecError, ReferenceFailure,
     ReferenceOutputError, ReferenceScope,
 };
 use ix_trace_rs::implements;
@@ -30,48 +30,23 @@ pub(super) fn identity_limits(limits: &super::AnalyzeLimits) -> IdentityLimits {
     }
 }
 
-/// Direct native engine APIs carry no backend output policy. An analysis
-/// operation supplies its original ledger before it creates any runtime.
+/// Borrow the one shared context while preserving a writer's typed result.
+pub(crate) fn with_system_context<T>(
+    system: &ModelSystem<'_>,
+    cancel: &Cancel,
+    action: impl FnOnce(&mut ReferenceScope<'_, '_, '_, '_>) -> T,
+) -> Result<Option<T>, ReferenceOutputError> {
+    fsl_replay::with_model_output_context(system, cancel, action)
+}
+
 #[implements("FR-940-AC-61", "FR-277-AC-14")]
 pub(crate) fn with_system<T>(
     system: &ModelSystem<'_>,
     cancel: &Cancel,
     action: impl FnOnce(&mut ReferenceScope<'_, '_, '_, '_>) -> Result<T, ReferenceCodecError>,
 ) -> Result<Option<T>, ReferenceOutputError> {
-    let Some((budget, identity)) = system.input().reference_budget() else {
-        return Ok(None);
-    };
-    // Admission is one native phase. Do not hold its lock while a codec or
-    // a caller callback is running under the retained normalization owners.
-    let catalog = {
-        let mut budget = budget.lock().expect("invocation native-join ledger lock");
-        let model = system.reference_model();
-        match system.input().reference_source_owner() {
-            Some(source) => {
-                fsl_package::ReferenceCatalog::from_checked_model(source, model, &mut budget)?
-            }
-            None => {
-                let package = system.input().admitted_package().ok_or_else(|| {
-                    ReferenceCodecError::Refused {
-                        reason: ReferenceFailure::ForeignCatalog,
-                        pointer: String::new(),
-                    }
-                })?;
-                fsl_package::ReferenceCatalog::from_admitted_model(package, model, &mut budget)?
-            }
-        }
-    };
-    let codec = ReferenceCodec::new(&catalog, system)?;
-    let mut budget = NormalizationReferenceBudget::snapshot(&catalog);
-    let mut scope = codec.scope(
-        &mut budget,
-        cancel,
-        usize::MAX,
-        quire_canonical::Limits::new(identity.input_bytes),
-    );
-    action(&mut scope)
-        .map(Some)
-        .map_err(ReferenceOutputError::Codec)
+    with_system_context(system, cancel, action)?
+        .transpose().map_err(ReferenceOutputError::Codec)
 }
 
 #[implements("FR-940-AC-61")]
@@ -273,8 +248,23 @@ pub(super) fn refinement(
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     cancel: &Cancel,
 ) -> Result<Option<fsl_replay::ReferenceOutput>, super::Refusal> {
+    refinement_for_systems(&systems.concrete, &systems.abstract_system, payload, mapped, Some(claim), cancel)
+}
+
+pub(super) fn refinement_for_systems(
+    concrete_system: &ModelSystem<'_>,
+    abstract_system: &ModelSystem<'_>,
+    payload: &fsl_replay::TemporalCounterexample,
+    mapped: Option<&serde_json::Value>,
+    claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
+    cancel: &Cancel,
+) -> Result<Option<fsl_replay::ReferenceOutput>, super::Refusal> {
+    if concrete_system.input().reference_budget().is_none()
+        && abstract_system.input().reference_budget().is_none() {
+        return Ok(None);
+    }
     use fsl_replay::ReferenceOutputKind;
-    let mut wire = fsl_replay::temporal_wire(payload, None, Some(claim))
+    let mut wire = fsl_replay::temporal_wire(payload, None, claim)
         .map_err(|_| super::Refusal::Failed(super::items::BROKEN))?;
     if let (Some(serde_json::Value::Object(mapped)), Some(members)) = (mapped, wire.as_object_mut())
     {
@@ -284,7 +274,7 @@ pub(super) fn refinement(
         .get("refinement_failure")
         .and_then(|failure| failure.get("transition"))
         .is_some_and(|transition| !transition.is_null());
-    let concrete = with_system(&systems.concrete, cancel, |scope| {
+    let concrete = with_system(concrete_system, cancel, |scope| {
         wire = scope.convert_output_at(&wire, ReferenceOutputKind::RefinementTrace, "")?;
         if abstract_guard {
             Ok(None)
@@ -299,7 +289,7 @@ pub(super) fn refinement(
     if !abstract_guard {
         return Ok(output);
     }
-    let output = with_system(&systems.abstract_system, cancel, |scope| {
+    let output = with_system(abstract_system, cancel, |scope| {
         if let Some(failure) = wire.get_mut("refinement_failure") {
             *failure = scope.convert_output_at(
                 failure,

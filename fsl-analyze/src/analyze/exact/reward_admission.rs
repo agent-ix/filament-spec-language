@@ -602,7 +602,7 @@ impl Costs<'_, '_> {
                         cancel,
                     )
                     .map_err(|error| admission.expansion_refusal(error))?
-                    .map_err(model_graph::unsteppable)?
+                    .map_err(|stop| model_graph::unsteppable(self.system, stop, cancel))?
             };
             poll(cancel)?;
             if steps.iter().any(|step| {

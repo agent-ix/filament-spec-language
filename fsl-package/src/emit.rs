@@ -7746,20 +7746,7 @@ pub fn emit_timed_models(
     let mut use_budget = UseEmissionBudget::new(limits, &use_cancel);
     let mut checked_term_data = base
         .checked_term_data()
-        .map(|data| {
-            Ok::<_, EmitRefusal>(filament_contract_model::CheckedTermDataV2 {
-                equality_decisions: data.equality_decisions.clone(),
-                protocol_locations: data.protocol_locations.clone(),
-                dispatch_tables: data.dispatch_tables.clone(),
-                probabilistic_claims: data.probabilistic_claims.clone(),
-                body_locations: data.body_locations.clone(),
-                use_locations: data
-                    .use_locations
-                    .as_deref()
-                    .map(|rows| use_budget.copy_use_rows(rows))
-                    .transpose()?,
-            })
-        })
+        .map(|data| use_budget.copy_term_data(data))
         .transpose()?;
     rekey_timed_model_nodes(ids, &mut nodes, &mut source_map, &mut checked_term_data)?;
     let inspection_source_map = inspection_source_map(ids, &source_map)?;

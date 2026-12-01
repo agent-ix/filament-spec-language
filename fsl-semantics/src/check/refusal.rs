@@ -2856,6 +2856,8 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::I2WorkUnits
             | Setting::I2NativeJoinStorage
             | Setting::EmitOutputBytes
+            | Setting::EmitUseLocationWorkUnits
+            | Setting::EmitUseLocationStorage
             | Setting::ExportOutputBytes
             | Setting::ExportNodes
             | Setting::ExportWorkUnits
@@ -4490,6 +4492,7 @@ mod tests {
     /// The four settings a checking limit names convert back; every other
     /// setting names a limit of another stage, refuses, and names the
     /// `KeyFault` `check::mod` raises for it.
+    #[trace("FR-255-AC-50")]
     #[test]
     fn only_checking_settings_convert_from_a_setting() {
         for setting in Setting::ALL.iter().copied() {

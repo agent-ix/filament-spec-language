@@ -186,8 +186,16 @@ pub struct SimulationItem {
 pub(crate) enum SimulationFault {
     /// The subject does not admit: the whole request refuses (FR-624).
     Binding(AdmissionFailure),
+    /// The original reference owner or output policy refused conversion.
+    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// An internal invariant broke.
     Fault,
+}
+
+impl From<fsl_replay::ReferenceCodecError> for SimulationFault {
+    fn from(cause: fsl_replay::ReferenceCodecError) -> Self {
+        Self::ReferenceOutput(Box::new(fsl_replay::ReferenceOutputError::Codec(cause)))
+    }
 }
 
 /// The `{category, cause}` of a run that ended at `end`.
@@ -323,16 +331,37 @@ pub(crate) fn simulate(
         effective.max_steps = NonZeroU64::new(bound);
     }
     let settings = &effective;
+    match super::reference_output::with_system_context(&system, cancel, |scope| {
+        write_simulation(&system, settings, limits, item.index, cancel, Some(scope))
+    }) {
+        Ok(Some(result)) => result,
+        Ok(None) => write_simulation(&system, settings, limits, item.index, cancel, None),
+        Err(cause) => Err(SimulationFault::ReferenceOutput(Box::new(cause))),
+    }
+}
+
+fn write_simulation(
+    system: &ModelSystem<'_>,
+    settings: &SimulationSelection,
+    limits: &AnalyzeLimits,
+    index: fsl_foundation::RequestIndex,
+    cancel: &Cancel,
+    mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
+) -> Result<(Value, Category), SimulationFault> {
     let mut document = Map::new();
-    document.insert("request_index".to_owned(), json!(item.index.get()));
+    document.insert("request_index".to_owned(), json!(index.get()));
     document.insert("kind".to_owned(), json!("simulation"));
     document.insert("simulation".to_owned(), settings.echo());
     let category = match settings.mode {
-        SimulationMode::Enumerate => enumerate(&system, settings, limits, cancel, &mut document)?,
-        SimulationMode::Sample => sample(&system, settings, limits, cancel, &mut document)?,
+        SimulationMode::Enumerate => enumerate(&system, settings, limits, cancel, &mut document, scope.as_deref_mut())?,
+        SimulationMode::Sample => sample(&system, settings, limits, cancel, &mut document, scope.as_deref_mut())?,
     };
     document.insert("category".to_owned(), json!(category.as_str()));
-    Ok((Value::Object(document), category))
+    let mut document = Value::Object(document);
+    if let Some(scope) = scope {
+        document = scope.encode_output(&document, fsl_replay::ReferenceOutputKind::Simulation)?;
+    }
+    Ok((document, category))
 }
 
 /// A refusal of the requires-bound pre-check or an encoding: the run's
@@ -397,6 +426,7 @@ fn enumerate(
     limits: &AnalyzeLimits,
     cancel: &Cancel,
     document: &mut Map<String, Value>,
+    mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
 ) -> Result<Category, SimulationFault> {
     let bounds = EnumerationBounds {
         max_states: settings.max_states(),
@@ -450,7 +480,11 @@ fn enumerate(
             .iter()
             .map(|transition| Ok(json!({"transition": transition_value(transition)?})))
             .collect::<Result<Vec<_>, SimulationFault>>()?;
-        let trace = json!({"states": states, "steps": choices});
+        let mut trace = json!({"states": states, "steps": choices});
+        if let Some(scope) = scope.as_deref_mut() {
+            trace = scope.convert_output_at(&trace, fsl_replay::ReferenceOutputKind::SimulationTrace,
+                &format!("/traces/{}", traces.len()))?;
+        }
         if let Err(cause) = emission.account(&trace) {
             cut = Some(cause);
             break;
@@ -571,6 +605,7 @@ fn sample(
     limits: &AnalyzeLimits,
     cancel: &Cancel,
     document: &mut Map<String, Value>,
+    mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
 ) -> Result<Category, SimulationFault> {
     let seed = settings.seed.unwrap_or_default();
     document.insert("seed".to_owned(), json!(seed.to_string()));
@@ -629,8 +664,12 @@ fn sample(
                 }
             }
         }
-        let trace = json!({"seed": seed.to_string(), "trace_index": index.to_string(),
+        let mut trace = json!({"seed": seed.to_string(), "trace_index": index.to_string(),
             "states": states, "steps": steps});
+        if let Some(scope) = scope.as_deref_mut() {
+            trace = scope.convert_output_at(&trace, fsl_replay::ReferenceOutputKind::SimulationTrace,
+                &format!("/traces/{}", written.len()))?;
+        }
         if let Err(cause) = emission.account(&trace) {
             cut = Some(cause);
             break;

@@ -719,7 +719,9 @@ impl CompileRefusal {
                         "format, render, export and prepare limits are not compile refusals"
                     )
                 }
-                Setting::EmitOutputBytes => SpineStage::Emit,
+                Setting::EmitOutputBytes
+                | Setting::EmitUseLocationWorkUnits
+                | Setting::EmitUseLocationStorage => SpineStage::Emit,
                 Setting::S1InputBytes
                 | Setting::S1Tokens
                 | Setting::S1Nodes

@@ -9,7 +9,7 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ClockConfiguration, TemporalForm,
 };
 
-use super::temporal_clause::{compile, compile_with, declared, declared_on, evidence, unit, EVENT};
+use super::temporal_clause::{check_graph, fixture_clock, compile, compile_with, declared, declared_on, evidence, unit, EVENT};
 use super::*;
 use crate::checked_views::{instance_bound_atoms, temporal_subject};
 
@@ -684,4 +684,65 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
         defaults.use_location_storage,
         fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE
     );
+}
+
+#[trace("FR-531-AC-69")]
+#[test]
+fn consuming_use_source_preserves_current_setup_accounting_boundary() {
+    use crate::occurrence_source::{use_source, UseSourceCoordinate, UseSourceRefusal};
+    use filament_contract_model::{
+        CheckedUseLocationRoot, CheckedUseLocationSlot, NativeJoinBudget,
+    };
+    let compiled = compile(&unit(
+        EVENT,
+        &declared("ExactUse", "holds(c.versionNumber = 2)"),
+    ));
+    let admitted = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
+    let row = compiled.wire["checked_term_data"]["use_locations"][0].clone();
+    let root: CheckedUseLocationRoot = serde_json::from_value(row["root"].clone()).unwrap();
+    let mut original = NativeJoinBudget::new(10_000_000, 10_000_000);
+    let source = use_source(
+        &admitted,
+        UseSourceCoordinate {
+            root: &root,
+            visit: 0,
+        },
+        &mut original,
+    )
+    .expect("successfully constructed cursor uses original allowance");
+    assert_eq!(
+        source.region.start() as u64,
+        row["region"]["start"].as_u64().unwrap()
+    );
+    let before = original.consumed();
+    let again = use_source(
+        &admitted,
+        UseSourceCoordinate {
+            root: &root,
+            visit: 0,
+        },
+        &mut original,
+    )
+    .unwrap();
+    assert_eq!(source, again);
+    assert!(
+        original.consumed().work > before.work,
+        "same original ledger retains cumulative work"
+    );
+    let mut missing = root;
+    missing.slot = CheckedUseLocationSlot::Capture { index: u64::MAX };
+    assert!(matches!(
+        use_source(
+            &admitted,
+            UseSourceCoordinate {
+                root: &missing,
+                visit: 0
+            },
+            &mut original
+        ),
+        Err(UseSourceRefusal::SetupAccountingUnavailable {
+            original: filament_contract_model::CheckedUseLocationReadError::MissingRoot,
+            followup: "QSL-3930",
+        })
+    ));
 }

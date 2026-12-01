@@ -438,7 +438,15 @@ pub(super) fn run(
             &work,
         )
     });
-    checked_report(checked, certificate, binding, None, subject)
+    checked_report_in(
+        checked,
+        certificate,
+        binding,
+        None,
+        subject,
+        &system,
+        cancel,
+    )
 }
 
 /// What an every-scheduler long-run solve reads (FR-411 "Long-run fractions").
@@ -624,7 +632,15 @@ fn every_scheduler(
                 candidate.work_scope(),
             )
         });
-        return checked_report(checked, certificate, claim_binding, None, subject);
+        return checked_report_in(
+            checked,
+            certificate,
+            claim_binding,
+            None,
+            subject,
+            &system,
+            cancel,
+        );
     }
     let Some(policy) = policy else {
         return broken();

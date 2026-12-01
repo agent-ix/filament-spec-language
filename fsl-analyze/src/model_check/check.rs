@@ -719,7 +719,7 @@ pub fn check_model(
         &retained,
         #[cfg(feature = "engine-probe")]
         None,
-    )
+    ).map(|run| run.outcome)
 }
 
 /// Decide a model item while recording engine work in `probe`.
@@ -730,7 +730,7 @@ pub fn check_model_with_probe_counters(
     probe: &super::ModelCheckProbe,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let retained = published_budget(&request.subject, cancel);
-    check_model_with_probe(request, cancel, false, &retained, Some(probe))
+    check_model_with_probe(request, cancel, false, &retained, Some(probe)).map(|run| run.outcome)
 }
 
 /// The allowance of a run whose caller set no engine setting.
@@ -753,16 +753,42 @@ pub(crate) fn check_model_with_stutter_closure(
         retained,
         #[cfg(feature = "engine-probe")]
         None,
+    ).map(|run| run.outcome)
+}
+
+/// A model outcome paired with the actual runtime selected by the instance
+/// fold. An earlier retry that does not replace a refutation retains its owner.
+pub(crate) struct ModelCheckRun<'a> {
+    pub(crate) outcome: ModelCheckOutcome,
+    pub(crate) system: Option<ModelSystem<'a>>,
+}
+
+impl ModelCheckRun<'_> {
+    fn without_system(outcome: ModelCheckOutcome) -> Self {
+        Self { outcome, system: None }
+    }
+}
+
+/// The analysis adapter keeps the chosen native runtime through spelling.
+pub(crate) fn check_model_retaining_system<'a>(
+    request: ModelCheckRequest<'a>,
+    cancel: &Cancel,
+    stutter_closure: bool,
+    retained: &Budget,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    check_model_with_probe(request, cancel, stutter_closure, retained,
+        #[cfg(feature = "engine-probe")]
+        None,
     )
 }
 
-fn check_model_with_probe(
-    request: ModelCheckRequest<'_>,
+fn check_model_with_probe<'a>(
+    request: ModelCheckRequest<'a>,
     cancel: &Cancel,
     stutter_closure: bool,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
-) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
@@ -776,10 +802,10 @@ fn check_model_with_probe(
                         form: clause.property_form(),
                     })?;
                 if let Some(reduction) = reduce::not_preserving(&request.reductions, form) {
-                    return Ok(settled(ReductionCause::NotPreserving {
+                    return Ok(ModelCheckRun::without_system(settled(ReductionCause::NotPreserving {
                         reduction,
                         form: PropertyForm::Liveness,
-                    }));
+                    })));
                 }
             }
             return super::liveness::check(
@@ -822,20 +848,20 @@ fn check_model_with_probe(
 /// the later refutation already found, and a cancelled one stops the item
 /// ([`combine_with_earlier`]).
 #[implements("FR-161-AC-5")]
-fn first_refuted_instance(
+fn first_refuted_instance<'a>(
     mut limits: ModelCheckLimits,
     mut search: impl FnMut(
         Option<usize>,
         ModelCheckLimits,
         &mut Vec<ModelInstance>,
-    ) -> Result<ModelCheckOutcome, ModelCheckRefusal>,
-) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal>,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let mut cap = None;
-    let mut kept: Option<ModelCheckOutcome> = None;
+    let mut kept: Option<ModelCheckRun<'a>> = None;
     loop {
         let mut listed = Vec::new();
         let outcome = search(cap, limits, &mut listed)?;
-        let position = match &outcome {
+        let position = match &outcome.outcome {
             ModelCheckOutcome::Violated { counterexample, .. } => counterexample
                 .over_binding
                 .as_ref()
@@ -856,7 +882,7 @@ fn first_refuted_instance(
                 stats,
                 counterexample,
             },
-        ) = (position, &outcome)
+        ) = (position, &outcome.outcome)
         {
             if position > 0 {
                 limits.limits.max_states = limits
@@ -876,7 +902,7 @@ fn first_refuted_instance(
         let Some(earlier) = kept else {
             return Ok(outcome);
         };
-        return combine_with_earlier(outcome, earlier);
+        return combine_runs_with_earlier(outcome, earlier);
     }
 }
 
@@ -886,12 +912,21 @@ fn first_refuted_instance(
 /// overrides it, and an earlier instance that ends undecided does not
 /// discard it. The outcome counts the work of both searches.
 #[implements("FR-161-AC-5", "FR-126-AC-27", "FR-126-AC-28", "FR-125-AC-16")]
+#[cfg(test)]
 fn combine_with_earlier(
     earlier: ModelCheckOutcome,
     kept: ModelCheckOutcome,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let (earlier_work, kept_work) = (earlier.stats(), kept.stats());
-    let verdict = match earlier {
+    combine_runs_with_earlier(ModelCheckRun::without_system(earlier),
+        ModelCheckRun::without_system(kept)).map(|run| run.outcome)
+}
+
+fn combine_runs_with_earlier<'a>(
+    earlier: ModelCheckRun<'a>,
+    kept: ModelCheckRun<'a>,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    let (earlier_work, kept_work) = (earlier.outcome.stats(), kept.outcome.stats());
+    let verdict = match &earlier.outcome {
         ModelCheckOutcome::Violated { .. } => InstanceVerdict::Refuted(earlier),
         ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
             InstanceVerdict::Proved(earlier)
@@ -920,10 +955,10 @@ fn combine_with_earlier(
     }
     match fold.finish() {
         Ok(Combined::Refuted { index: 0, outcome } | Combined::Stopped { outcome, .. }) => {
-            Ok(restat(outcome, |stats| sum(stats, kept_work)))
+            Ok(ModelCheckRun { outcome: restat(outcome.outcome, |stats| sum(stats, kept_work)), system: outcome.system })
         }
         Ok(Combined::Refuted { outcome, .. }) => {
-            Ok(restat(outcome, |stats| sum(stats, earlier_work)))
+            Ok(ModelCheckRun { outcome: restat(outcome.outcome, |stats| sum(stats, earlier_work)), system: outcome.system })
         }
         Ok(Combined::NotProved { .. } | Combined::Proved { .. }) | Err(_) => {
             Err(fault("a-kept-refutation-settles-the-item"))
@@ -992,15 +1027,15 @@ fn restat(
 /// One search of a safety item over the first `cap` instances (all when
 /// `None`), within `limits`; `listed` receives the instances it ran over.
 #[implements("FR-126-AC-9")]
-fn check_safety(
-    request: &ModelCheckRequest<'_>,
+fn check_safety<'a>(
+    request: &ModelCheckRequest<'a>,
     cancel: &Cancel,
     cap: Option<usize>,
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
-) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
     let (mut item, automaton, certified) =
@@ -1010,6 +1045,7 @@ fn check_safety(
     let no_initial = request.subject.simulation.initial.is_empty();
     let system =
         read_system(request).map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    let outcome = (|| {
     check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
     // A loop-proof item is decided over a protocol subject only; a stated
     // subject kind below must not instance it over a model.
@@ -1141,6 +1177,8 @@ fn check_safety(
         });
     }
     run.decide(&instances)
+    })();
+    outcome.map(|outcome| ModelCheckRun { outcome, system: Some(system) })
 }
 
 /// FR-215 "Model checking a protocol subject" (ADR-027 TS-6): one EN-1 run
@@ -1877,14 +1915,14 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
 /// (before `BoundReached`), a horizon cut `BoundReached`, and a completed
 /// search `HoldsReduced` (ADR-021 RV-1, RV-4, RV-5).
 #[implements("FR-126-AC-26")]
-fn check_reduced(
-    request: &ModelCheckRequest<'_>,
+fn check_reduced<'a>(
+    request: &ModelCheckRequest<'a>,
     cancel: &Cancel,
     cap: Option<usize>,
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
-) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let reductions = &request.reductions;
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
@@ -1894,6 +1932,7 @@ fn check_reduced(
     let no_initial = request.subject.simulation.initial.is_empty();
     let system =
         read_system(request).map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    let outcome = (|| {
     check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
     let group = match precheck(
         reductions,
@@ -2153,6 +2192,8 @@ fn check_reduced(
             stats: total,
         }
     })
+    })();
+    outcome.map(|outcome| ModelCheckRun { outcome, system: Some(system) })
 }
 
 /// The ample-set choice and the enforcing expansion of a partial-order run
@@ -4784,6 +4825,41 @@ mod worker_determinism_tests {
     use fsl_replay::{ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome};
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-126-AC-27", "FR-125-AC-16", "FR-940-AC-61")]
+    fn the_instance_fold_moves_the_selected_runtime_with_its_outcome() {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = counter::Documents::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let system = || ModelSystem::new(counter::subject(&package, &documents,
+            initial.clone(), &["a"], counter::UNLIMITED).simulation).expect("actual admitted runtime");
+        for cancelled in [false, true] {
+            let earlier = system();
+            let kept = system();
+            let earlier_owner = earlier.reference_normalized_models().as_ptr();
+            let kept_owner = kept.reference_normalized_models().as_ptr();
+            assert_ne!(earlier_owner, kept_owner, "independent actual admission owners");
+            let cause = if cancelled {
+                IncompleteCause::Cancelled { source: filament_exact::CancelCause::Requested }
+            } else {
+                IncompleteCause::ResourceExhausted
+            };
+            let selected = combine_runs_with_earlier(
+                ModelCheckRun { outcome: ModelCheckOutcome::Stopped {
+                    cause, limit: None, stats: Default::default(),
+                }, system: Some(earlier) },
+                ModelCheckRun { outcome: ModelCheckOutcome::BoundReached {
+                    depth: 7, stats: Default::default(),
+                }, system: Some(kept) },
+            ).expect("the native fold settles");
+            let selected_system = selected.system.expect("chosen original runtime");
+            let selected_owner = selected_system.reference_normalized_models().as_ptr();
+            assert_eq!(selected_owner, if cancelled { earlier_owner } else { kept_owner });
+            assert_eq!(matches!(selected.outcome, ModelCheckOutcome::Stopped { .. }), cancelled);
+        }
+    }
 
     /// FR-126-AC-27: a search of the earlier instances that stops on a limit
     /// keeps the later refutation; a cancelled one does not.

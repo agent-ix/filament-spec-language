@@ -1590,7 +1590,8 @@ impl ItemDetail {
             task_search: record
                 .task_product
                 .as_deref()
-                .and_then(|report| report.task_search.clone()),
+                .and_then(|report| report.backend_task_search.as_ref()
+                    .map(|wire| wire.form().clone()).or_else(|| report.task_search.clone())),
             task_certificate: record.task_product.as_deref().and_then(|report| {
                 let proof = report.proof.as_ref()?;
                 matches!(
@@ -1600,7 +1601,8 @@ impl ItemDetail {
                     )
                 )
                 .then_some(())?;
-                proof.certificate.as_ref()?.get("task_product").cloned()
+                report.backend_certificate.as_ref().map(|wire| wire.form())
+                    .or(proof.certificate.as_ref())?.get("task_product").cloned()
             }),
         }
     }
@@ -2521,7 +2523,7 @@ pub(crate) enum EngineReport {
     StateGraph(Box<GraphReport>),
     /// EN-6's record, settled by FR-235's map, or a timed refinement's by
     /// FR-144's rows over EN-6's causes.
-    Zone(Box<ZoneCheckRecord>, Option<ObjectReference>),
+    Zone(Box<ZoneCheckRecord>, Option<ObjectReference>, Option<fsl_replay::ReferenceOutput>),
     /// EN-5's report, settled by FR-203 and the exact certificate check.
     Exact(Box<exact::ExactReport>),
     /// EN-7's outcome, settled by FR-248's map once its evidence was
@@ -2640,7 +2642,7 @@ impl Refusal {
 }
 
 /// The work an engine runs for one item.
-type Work<'a> = Box<dyn FnOnce(&Cancel, &Engine) -> EngineReport + 'a>;
+type Work<'a> = Box<dyn FnOnce(&Cancel, &Engine, Option<&OccurrenceKey>) -> EngineReport + 'a>;
 
 /// What settles one item: an engine's own work, or an external provider's
 /// verdict, which [`analyze_items`] obtains for every provider item of a
@@ -2752,7 +2754,28 @@ impl<'a> AnalyzeItem<'a> {
             mode,
             disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
-            work: Some(ItemWork::Engine(Box::new(move |cancel, _| work(cancel)))),
+            work: Some(ItemWork::Engine(Box::new(move |cancel, _, _| work(cancel)))),
+            required: false,
+            claim: None,
+            hybrid: false,
+            operation_contract_finite_bound_available: None,
+        }
+    }
+
+    /// Work that spells a carrier while its runtime and final claim coexist.
+    pub(crate) fn new_with_claim(
+        index: RequestIndex,
+        kind: Capability,
+        family: Option<DeclarationFamily>,
+        mode: Mode,
+        backend: &str,
+        work: impl FnOnce(&Cancel, Option<&OccurrenceKey>) -> EngineReport + 'a,
+    ) -> Self {
+        Self {
+            index, kind, family, mode,
+            disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
+            diagnostic: None,
+            work: Some(ItemWork::Engine(Box::new(move |cancel, _, claim| work(cancel, claim)))),
             required: false,
             claim: None,
             hybrid: false,
@@ -2777,7 +2800,7 @@ impl<'a> AnalyzeItem<'a> {
             mode,
             disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
-            work: Some(ItemWork::Engine(Box::new(work))),
+            work: Some(ItemWork::Engine(Box::new(move |cancel, engine, _| work(cancel, engine)))),
             required: false,
             claim: None,
             hybrid: false,
@@ -3763,7 +3786,7 @@ fn run(
         )));
     }
     let report = match work {
-        ItemWork::Engine(work) => work(cancel, engine),
+        ItemWork::Engine(work) => work(cancel, engine, claim.as_ref()),
         ItemWork::Provider(work) => {
             crate::provider::finish(*work, settled.remove(&index), cancel, engine)
         }
@@ -4211,6 +4234,7 @@ fn settle(
             };
             AnalyzeRecord {
                 task_product_counterexample: report.counterexample.clone().map(Box::new),
+                backend_counterexample: report.backend_counterexample.clone(),
                 task_product: Some(report),
                 ..AnalyzeRecord::of(index, terminal(settlement))
             }
@@ -4226,7 +4250,7 @@ fn settle(
                 ..AnalyzeRecord::of(index, settlement)
             }
         }
-        EngineReport::Zone(zone, zone_over) => {
+        EngineReport::Zone(zone, zone_over, output) => {
             // A refuted value without its reproduced counterexample is an
             // engine fault, never a verdict.
             let settlement = terminal(
@@ -4241,6 +4265,7 @@ fn settle(
             AnalyzeRecord {
                 zone_check: Some(zone),
                 over_reference: zone_over,
+                backend_counterexample: output,
                 ..AnalyzeRecord::of(index, settlement)
             }
         }

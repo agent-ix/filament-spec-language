@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 /// The original typed refusal of backend carrier cataloging or conversion.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReferenceOutputError {
     /// The genuine runtime's structural/native declaration join refused.
     #[error(transparent)]
@@ -15,6 +15,15 @@ pub enum ReferenceOutputError {
     /// The shared typed reference conversion refused.
     #[error(transparent)]
     Codec(#[from] ReferenceCodecError),
+    /// The native certificate writer refused its original non-reference shape.
+    #[error(transparent)]
+    ZoneWire(#[from] crate::ZoneCertificateWireError),
+    /// A nested task-product member retained its original native shape refusal.
+    #[error(transparent)]
+    TaskShape(#[from] crate::TaskProductShapeRefusal),
+    /// The native task-product writer had no spelling for its value.
+    #[error(transparent)]
+    TaskWire(#[from] crate::TaskProductWireError),
 }
 
 impl ReferenceOutputError {
@@ -30,6 +39,8 @@ impl ReferenceOutputError {
                 spine::reference_error_code(cause),
                 spine::reference_error_cause(cause),
             ),
+            Self::ZoneWire(_) | Self::TaskShape(_) | Self::TaskWire(_) =>
+                (fsl_foundation::Code::InvalidRuntimeInput, Some("invalid-value")),
         };
         filament_semantic_value::catalog::CatalogCode::new(code.as_str(), cause.unwrap_or(""))
     }
@@ -39,6 +50,9 @@ impl ReferenceOutputError {
         match self {
             Self::Catalog(_) => "",
             Self::Codec(cause) => crate::spine::reference_error_pointer(cause),
+            Self::ZoneWire(crate::ZoneCertificateWireError::Shape(cause))
+            | Self::TaskShape(cause) => &cause.pointer,
+            Self::ZoneWire(_) | Self::TaskWire(_) => "",
         }
     }
 
@@ -47,8 +61,68 @@ impl ReferenceOutputError {
         match self {
             Self::Catalog(_) => None,
             Self::Codec(cause) => crate::spine::reference_cancel_cause(cause),
+            Self::ZoneWire(_) | Self::TaskShape(_) | Self::TaskWire(_) => None,
         }
     }
+}
+
+impl From<crate::ZoneCertificateReferenceError> for ReferenceOutputError {
+    fn from(cause: crate::ZoneCertificateReferenceError) -> Self {
+        match cause {
+            crate::ZoneCertificateReferenceError::Reference(cause) => Self::Codec(cause),
+            crate::ZoneCertificateReferenceError::Wire(cause) => Self::ZoneWire(cause),
+            crate::ZoneCertificateReferenceError::TaskProduct(cause) => match cause {
+                crate::TaskProductReferenceError::Reference(cause) => Self::Codec(cause),
+                crate::TaskProductReferenceError::Shape(cause) => Self::TaskShape(cause),
+                crate::TaskProductReferenceError::Wire(cause) => Self::TaskWire(cause),
+            },
+        }
+    }
+}
+
+/// Run an output writer against the actual runtime's retained owners and the
+/// original invocation ledger. Native callers without backend policy yield no
+/// context; no new allowance or normalization is created.
+///
+/// # Errors
+/// The original catalog admission or runtime-authentication refusal.
+pub fn with_model_output_context<T>(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    cancel: &filament_exact::Cancel,
+    action: impl FnOnce(&mut ReferenceScope<'_, '_, '_, '_>) -> T,
+) -> Result<Option<T>, ReferenceOutputError> {
+    let Some((budget, identity)) = system.input().reference_budget() else {
+        return Ok(None);
+    };
+    // Admission is one native phase. Do not hold its lock while a codec or
+    // a caller callback is running under the retained normalization owners.
+    let catalog = {
+        let mut budget = budget.lock().expect("invocation native-join ledger lock");
+        let model = system.reference_model();
+        match system.input().reference_source_owner() {
+            Some(source) => {
+                fsl_package::ReferenceCatalog::from_checked_model(source, model, &mut budget)?
+            }
+            None => {
+                let package = system.input().admitted_package().ok_or_else(|| {
+                    ReferenceCodecError::Refused {
+                        reason: ReferenceFailure::ForeignCatalog,
+                        pointer: String::new(),
+                    }
+                })?;
+                fsl_package::ReferenceCatalog::from_admitted_model(package, model, &mut budget)?
+            }
+        }
+    };
+    let codec = super::ReferenceCodec::new(&catalog, system)?;
+    let mut budget = crate::NormalizationReferenceBudget::snapshot(&catalog);
+    let mut scope = codec.scope(
+        &mut budget,
+        cancel,
+        usize::MAX,
+        quire_canonical::Limits::new(identity.input_bytes),
+    );
+    Ok(Some(action(&mut scope)))
 }
 
 /// An already converted carrier retained after its runtime has finished.
@@ -117,6 +191,17 @@ pub enum ReferenceOutputKind {
     StatisticalVerdict,
     /// An FR-413 probabilistic witness written by `ProbabilisticValueSchema`.
     ProbabilisticWitness,
+    /// The complete native proof basis, including exact entry bindings.
+    ProofBasis,
+    /// A simulation trace before typed transition spelling; state keys stay opaque.
+    SimulationTrace,
+    /// A completed simulation item whose traces are already converted, with
+    /// native-wire references in its invariant findings.
+    Simulation,
+    /// Task-search frontier edges; state keys and zones stay opaque.
+    TaskSearch,
+    /// The request-indexed task-product counterexample entry.
+    TaskCounterexample,
     /// One FR-400 trace, selected by its actual model alias.
     HyperTrace,
     /// An undefined evaluation whose guard belongs to the selected runtime.
@@ -307,9 +392,130 @@ mod tests {
             ));
         });
     }
+
+    #[test]
+    #[trace("FR-940-AC-61", "FR-277-AC-14")]
+    fn proof_basis_converts_all_entry_references_under_one_carrier_limit() {
+        crate::reference_codec::tests::with_carrier_codec(|codec| {
+            let mut reference = native_reference(codec);
+            reference["identity"] = "6162".into();
+            let cancel = Cancel::new();
+            for kind in ["exact-value", "value-bounds"] {
+                let entry_value = if kind == "exact-value" {
+                    json!({"type": "exact", "value": {"numerator": "1", "denominator": "2"}})
+                } else {
+                    json!({"type": "bounds", "lower": {"numerator": "1", "denominator": "2"},
+                        "upper": {"numerator": "1", "denominator": "1"}})
+                };
+                let native = json!({"type": kind, "entries": [
+                    {"initial": 0, "binding": reference, "instance": null,
+                        "value": entry_value, "extremum": null},
+                    {"initial": 1, "binding": null, "instance": reference,
+                        "value": entry_value, "extremum": null}], "reductions": []});
+                let original = native.clone();
+                let mut budget = Budget::measured();
+                let output = codec
+                    .scope(
+                        &mut budget,
+                        &cancel,
+                        64,
+                        quire_canonical::Limits::new(1_000_000),
+                    )
+                    .retain_output(&native, ReferenceOutputKind::ProofBasis)
+                    .unwrap();
+                assert_eq!(native, original);
+                assert_eq!(output.form()["entries"][0]["value"], entry_value);
+                assert_eq!(output.form()["entries"][1]["value"], entry_value);
+                for slot in [
+                    &output.form()["entries"][0]["binding"],
+                    &output.form()["entries"][1]["instance"],
+                ] {
+                    assert!(slot["object_type"].get("path").is_some(), "{slot}");
+                    assert_eq!(slot["identity"], "6162");
+                }
+                let bytes = u64::try_from(
+                    quire_canonical::to_vec(output.form(), quire_canonical::Limits::new(1_000_000))
+                        .unwrap()
+                        .len(),
+                )
+                .unwrap();
+                let mut exact = Budget::measured();
+                assert_eq!(
+                    codec
+                        .scope(&mut exact, &cancel, 64, quire_canonical::Limits::new(bytes))
+                        .retain_output(&native, ReferenceOutputKind::ProofBasis)
+                        .unwrap(),
+                    output
+                );
+                let mut short = Budget::measured();
+                assert!(matches!(codec.scope(&mut short, &cancel, 64,
+                    quire_canonical::Limits::new(bytes - 1))
+                    .retain_output(&native, ReferenceOutputKind::ProofBasis),
+                    Err(ReferenceCodecError::Key { source:
+                        fsl_eval::simulation::model::ModelKeyError::Encoding(
+                            fsl_eval::simulation::EncodingRefusal::Limit(limit)), .. })
+                        if limit.setting() == fsl_foundation::Setting::IdentityInputBytes
+                            && limit.actual() == u128::from(bytes)));
+            }
+        });
+    }
+
+    #[test]
+    #[trace("FR-940-AC-61", "FR-277-AC-14")]
+    fn simulation_and_task_carriers_convert_typed_steps_and_keep_opaque_states() {
+        crate::reference_codec::tests::with_carrier_codec(|codec| {
+            let mut reference = native_reference(codec);
+            reference["identity"] = "6162".into();
+            let transition = json!({"type": "transition", "operation": "tick",
+                "receiver": reference, "arguments": []});
+            let state = json!({"type": "reference", "identity": "opaque state payload"});
+            let trace = json!({"states": [state], "steps": [{"transition": transition}]});
+            let cancel = Cancel::new();
+            let mut budget = Budget::measured();
+            let mut scope = codec.scope(&mut budget, &cancel, 64,
+                quire_canonical::Limits::new(1_000_000));
+            let trace = scope.convert_output_at(&trace, ReferenceOutputKind::SimulationTrace,
+                "/traces/0").unwrap();
+            let item = json!({"request_index": 1, "traces": [trace],
+                "findings": [{"self": reference}]});
+            let item = scope.encode_output(&item, ReferenceOutputKind::Simulation).unwrap();
+            assert_eq!(item["traces"][0]["states"][0], state);
+            for reference in [&item["traces"][0]["steps"][0]["transition"]["receiver"],
+                &item["findings"][0]["self"]] {
+                assert!(reference["object_type"]["path"].is_array(), "{reference}");
+                assert_eq!(reference["identity"], "6162");
+            }
+            let task_step = json!({"type": "task-transition", "action": "release",
+                "release": transition, "source_transition": transition});
+            let input = json!({"request_index": 1, "backend": "en-6", "counterexample": {
+                "prefix": [{"transition": task_step, "post_state": state}], "loop": []}});
+            let output = scope.encode_output(&input, ReferenceOutputKind::TaskCounterexample).unwrap();
+            assert_eq!(output["request_index"], 1);
+            assert_eq!(output["counterexample"]["prefix"][0]["post_state"], state);
+            for arm in ["release", "source_transition"] {
+                let reference = &output["counterexample"]["prefix"][0]["transition"][arm]["receiver"];
+                assert!(reference["object_type"]["path"].is_array(), "{reference}");
+                assert_eq!(reference["identity"], "6162");
+            }
+        });
+    }
 }
 
 impl ReferenceScope<'_, '_, '_, '_> {
+    /// Retain the existing typed certificate writer's complete output, using
+    /// its original timed-source authority and this scope for every nested arm.
+    ///
+    /// # Errors
+    /// Preserves native certificate shape, codec and resource refusals.
+    pub fn retain_zone_certificate<O>(
+        &mut self,
+        certificate: &crate::ZoneCertificate<O>,
+        identity: Value,
+        source: Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>>,
+    ) -> Result<ReferenceOutput, ReferenceOutputError> {
+        let value = certificate.to_wire_with_references(identity, source, self)?;
+        self.retain_value(value).map_err(Into::into)
+    }
     /// Convert a nested carrier at its known schema pointer. The enclosing
     /// writer performs the one complete-carrier byte check after every
     /// component has used its actual runtime's context.
@@ -415,6 +621,36 @@ impl ReferenceScope<'_, '_, '_, '_> {
                 *value = self.codec.value_for(value, purpose, 0, &mut self.scope)?;
             }
             Kind::Transition => self.output_transition(value)?,
+            Kind::SimulationTrace => self.output_steps(value, "steps", false)?,
+            Kind::TaskCounterexample => self.output_member(value, "counterexample", Kind::Temporal)?,
+            Kind::Simulation => {
+                if let Some(findings) = value.get_mut("findings").and_then(Value::as_array_mut) {
+                    self.resource_member("findings", |scope| {
+                        scope.output_each(findings, |scope, finding| {
+                            scope.output_member(finding, "self", Kind::NativeWireValue)
+                        })
+                    })?;
+                }
+            }
+            Kind::TaskSearch => {
+                if let Some(edges) = value.get_mut("edges").and_then(Value::as_array_mut) {
+                    self.resource_member("edges", |scope| {
+                        scope.output_each(edges, |scope, edge| {
+                            scope.output_member(edge, "transition", Kind::Transition)
+                        })
+                    })?;
+                }
+            }
+            Kind::ProofBasis => {
+                if let Some(entries) = value.get_mut("entries").and_then(Value::as_array_mut) {
+                    self.resource_member("entries", |scope| {
+                        scope.output_each(entries, |scope, entry| {
+                            scope.output_member(entry, "binding", Kind::NativeWireValue)?;
+                            scope.output_member(entry, "instance", Kind::NativeWireValue)
+                        })
+                    })?;
+                }
+            }
             Kind::Instance => match value {
                 Value::Array(bindings) => self.output_array(bindings, Kind::Instance)?,
                 Value::Object(_) => self.output_member(value, "key", Kind::NativeWireValue)?,

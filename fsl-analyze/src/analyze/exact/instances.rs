@@ -19,7 +19,7 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::{
-    broken, build_refusal, check_subject, checked_report, document_failure, finish_replay,
+    broken, build_refusal, check_subject, checked_report_in, document_failure, finish_replay,
     graph_failure, settled, EngineReport, ExactReport, ProductRefusal, ProductRequest, Refusal,
 };
 
@@ -100,7 +100,7 @@ pub(super) fn run(
                 }
                 _ => ExactProbabilityCertificate { values: Vec::new() },
             };
-            checked_report(checked, certificate, None, None, subject)
+            checked_report_in(checked, certificate, None, None, subject, &system, cancel)
         }
         OnEachOutcome::Fails { evidence } => {
             let mut witness = *evidence;

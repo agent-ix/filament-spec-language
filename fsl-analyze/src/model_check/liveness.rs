@@ -190,13 +190,13 @@ pub enum LivenessRefusal {
 ///
 /// [`ModelCheckRefusal`] as [`check_model`](super::check_model) returns it,
 /// and [`LivenessRefusal`] for a clause this engine does not decide yet.
-pub(super) fn check(
-    request: ModelCheckRequest<'_>,
+pub(super) fn check<'a>(
+    request: ModelCheckRequest<'a>,
     cancel: &Cancel,
     stutter_closure: bool,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
-) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+) -> Result<super::check::ModelCheckRun<'a>, ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, letters } = request.item else {
         return Err(fault("a-liveness-item-is-a-clause"));
     };
@@ -229,6 +229,7 @@ pub(super) fn check(
     let max_candidates = request.subject.simulation.expansion.max_candidates;
     let system = ModelSystem::new(request.subject.simulation.clone())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    let outcome = (|| {
     check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
     let group = if request.reductions.is_empty() {
         SymmetryGroup::default()
@@ -319,6 +320,8 @@ pub(super) fn check(
         },
         cancel,
     )
+    })();
+    outcome.map(|outcome| super::check::ModelCheckRun { outcome, system: Some(system) })
 }
 
 /// FR-126 and FR-212 for a liveness (TP-4) clause over a protocol subject

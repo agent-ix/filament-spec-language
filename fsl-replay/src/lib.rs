@@ -65,7 +65,7 @@ mod reference_codec;
 pub use outcome::statistical_verdict_wire;
 pub use reference_codec::admit_native_value_bytes;
 pub use reference_codec::{
-    ReferenceCodec, ReferenceCodecError, ReferenceFailure, ReferenceHelper, ReferenceOutput,
+    with_model_output_context, ReferenceCodec, ReferenceCodecError, ReferenceFailure, ReferenceHelper, ReferenceOutput,
     ReferenceOutputError, ReferenceOutputKind, ReferenceScope,
 };
 mod application;

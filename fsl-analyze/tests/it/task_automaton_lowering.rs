@@ -712,7 +712,7 @@ fn an_unschedulable_set_refutes_with_its_first_missed_deadline() {
 
 /// FR-249-AC-11/FR-237: a one-shot release settles through a replayed
 /// positive-delay terminal-stutter loop after the missed job completes.
-#[trace("TC-704", "FR-249-AC-11")]
+#[trace("TC-704", "FR-249-AC-11", "FR-940-AC-61")]
 #[test]
 fn one_shot_miss_refutes_with_terminal_stutter_replay() {
     let run = run_once(
@@ -724,6 +724,17 @@ fn one_shot_miss_refutes_with_terminal_stutter_replay() {
     assert_eq!(item["replay"]["reproduced"], true, "{item}");
     let counterexample = &item["counterexample"]["counterexample"];
     let prefix = counterexample["prefix"].as_array().expect("prefix");
+    let mut reference_steps = 0;
+    for step in prefix {
+        let transition = &step["transition"];
+        for source in [transition, &transition["release"], &transition["source_transition"]] {
+            if source["type"] == "transition" {
+                reference_steps += 1;
+                assert!(source["receiver"]["object_type"]["path"].is_array(), "{source}");
+            }
+        }
+    }
+    assert!(reference_steps > 0, "the replayed task prefix contains its source release");
     assert_eq!(
         prefix.last().expect("completion step")["transition"]["action"],
         "complete"

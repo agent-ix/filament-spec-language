@@ -230,6 +230,8 @@ pub(crate) enum ExactReport {
     },
     /// The checker accepted the solver's certificate.
     Proved {
+        /// Backend basis retained while the original runtime was live.
+        backend_basis: Option<fsl_replay::ReferenceOutput>,
         /// The checker's acceptance, the only evidence a `proved` record
         /// is built from.
         check: ExactProbabilityCertificateCheck,
@@ -243,6 +245,8 @@ pub(crate) enum ExactReport {
     /// The checker accepted both documents of a sound interval (FR-1042):
     /// the claim side's and its counterpart's.
     ProvedBounds {
+        /// Backend basis retained while the original runtime was live.
+        backend_basis: Option<fsl_replay::ReferenceOutput>,
         /// The accepted document on the claim's side.
         claim: ExactProbabilityCertificateCheck,
         /// The accepted document of the other kind.
@@ -258,6 +262,8 @@ pub(crate) enum ExactReport {
     },
     /// The checker accepted a lower document on a partial product (FR-1042).
     ProvedPartialBounds {
+        /// Backend basis retained while the original runtime was live.
+        backend_basis: Option<fsl_replay::ReferenceOutput>,
         /// The claim-side lower document.
         claim: ExactProbabilityCertificateCheck,
         /// The objective's least upper bound for the unexplored product.
@@ -288,6 +294,12 @@ impl ExactReport {
         Option<Box<ExactProbabilityEvidence>>,
         Option<SpelledWitness>,
     ) {
+        let backend_basis = match &self {
+            Self::Proved { backend_basis, .. }
+            | Self::ProvedBounds { backend_basis, .. }
+            | Self::ProvedPartialBounds { backend_basis, .. } => backend_basis.clone(),
+            _ => None,
+        };
         let (record, evidence) = match self {
             Self::Refuted(reproduced, wire, output) => {
                 return (
@@ -358,6 +370,7 @@ impl ExactReport {
                 extremum,
                 binding,
                 evidence,
+                ..
             } => match TerminalRecord::proved_by_exact_certificate(
                 index,
                 backend.clone(),
@@ -375,6 +388,7 @@ impl ExactReport {
                 extremum,
                 binding,
                 evidence,
+                ..
             } => match TerminalRecord::proved_by_value_bounds(
                 index,
                 backend.clone(),
@@ -394,6 +408,7 @@ impl ExactReport {
                 extremum,
                 binding,
                 evidence,
+                ..
             } => match TerminalRecord::proved_by_partial_value_bounds(
                 index,
                 backend.clone(),
@@ -415,6 +430,10 @@ impl ExactReport {
                 None,
             ),
             Self::Settled(record) => (record.into_terminal(index, backend), None),
+        };
+        let record = match backend_basis {
+            Some(basis) => record.with_backend_basis(basis),
+            None => record,
         };
         (record, evidence, None)
     }
@@ -1240,6 +1259,8 @@ fn run_timed(
                     method: interval.method,
                 },
                 subject,
+                &system,
+                cancel,
             )
         });
     }
@@ -1260,12 +1281,14 @@ fn run_timed(
         tamper(&mut certificate);
     }
     let (checked, optimization) = verify(&certificate, None, document_limits);
-    checked_report(
+    checked_report_in(
         checked,
         certificate,
         binding,
         extremum_of(optimization),
         subject,
+        &system,
+        cancel,
     )
 }
 
@@ -1888,24 +1911,37 @@ fn run_timed_mean(
             Err(error) => return graph_failure(error, &limits, subject),
         };
         let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
-            return checked_report(Ok(check), certificate, binding, extremum, subject);
+            return checked_report_in(
+                Ok(check),
+                certificate,
+                binding,
+                extremum,
+                subject,
+                &system,
+                cancel,
+            );
         };
         let evidence = Box::new(ExactProbabilityEvidence {
             certificate,
             value: accepted.value().clone(),
             side: accepted.side(),
         });
-        return EngineReport::Exact(Box::new(ExactReport::ProvedPartialBounds {
-            claim: check,
-            upper: fsl_replay::ExactBound::Infinity,
-            method: fsl_replay::BoundsMethod::IntervalIteration {
-                precision_bits: limits.max_precision_bits,
-                sweeps: 0,
-            },
-            extremum,
-            binding: binding.map(|bound| bound.reference),
-            evidence,
-        }));
+        return proof_output(
+            EngineReport::Exact(Box::new(ExactReport::ProvedPartialBounds {
+                backend_basis: None,
+                claim: check,
+                upper: fsl_replay::ExactBound::Infinity,
+                method: fsl_replay::BoundsMethod::IntervalIteration {
+                    precision_bits: limits.max_precision_bits,
+                    sweeps: 0,
+                },
+                extremum,
+                binding: binding.map(|bound| bound.reference),
+                evidence,
+            })),
+            &system,
+            cancel,
+        );
     }
     // FR-922-AC-6: where the grid does not state the dense value (a region
     // route: it proves 39/10 for `<= 3.9` where a dense run reaches 98/25) or
@@ -2058,12 +2094,14 @@ fn run_timed_mean(
         Ok(binding) => binding,
         Err(error) => return graph_failure(error, &limits, subject),
     };
-    checked_report(
+    checked_report_in(
         checked,
         certificate,
         binding,
         extremum.filter(|_| !workload),
         subject,
+        &system,
+        cancel,
     )
 }
 
@@ -3007,6 +3045,8 @@ fn run(
                     method: interval.method,
                 },
                 subject,
+                &system,
+                cancel,
             ) {
                 Ok(report) => report,
                 Err(report) => *report,
@@ -3054,7 +3094,15 @@ fn run(
                 &work,
             )
         });
-        return checked_report(checked, certificate, binding, extremum, subject);
+        return checked_report_in(
+            checked,
+            certificate,
+            binding,
+            extremum,
+            subject,
+            &system,
+            cancel,
+        );
     }
     if lower_product.is_some() {
         if !holds || !matches!(bound, Bound::AtLeast(_)) {
@@ -3103,7 +3151,15 @@ fn run(
             Err(error) => return document_failure(error, subject),
         };
         let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
-            return checked_report(Ok(check), certificate, binding, extremum, subject);
+            return checked_report_in(
+                Ok(check),
+                certificate,
+                binding,
+                extremum,
+                subject,
+                &system,
+                cancel,
+            );
         };
         let upper = if expected_reward {
             fsl_replay::ExactBound::Infinity
@@ -3125,14 +3181,19 @@ fn run(
             },
             |interval| interval.method,
         );
-        return EngineReport::Exact(Box::new(ExactReport::ProvedPartialBounds {
-            claim: check,
-            upper,
-            method,
-            extremum,
-            binding,
-            evidence,
-        }));
+        return proof_output(
+            EngineReport::Exact(Box::new(ExactReport::ProvedPartialBounds {
+                backend_basis: None,
+                claim: check,
+                upper,
+                method,
+                extremum,
+                binding,
+                evidence,
+            })),
+            &system,
+            cancel,
+        );
     }
     if fair_eventual && interval.is_none() && holds {
         return broken();
@@ -3425,7 +3486,15 @@ fn run(
         record_work_checkpoint(ExactWorkPhase::CertificateCheck, &work, check.is_ok());
         check
     })();
-    checked_report(checked, certificate, binding, extremum, subject)
+    checked_report_in(
+        checked,
+        certificate,
+        binding,
+        extremum,
+        subject,
+        &system,
+        cancel,
+    )
 }
 
 /// Whether the subject's model graph is acyclic. The reading admits the model
@@ -3442,6 +3511,96 @@ fn acyclic_subject(
         .map_err(|refusal| Box::new(build_refusal(refusal, subject)))?;
     subject_shape::acyclic_model_graph(&system, limits, cancel)
         .map_err(|error| Box::new(document_failure(error, subject)))
+}
+
+/// Prepare a complete genuine basis while its original runtime and invocation
+/// policy are still available. Native accepted-token construction stays shared
+/// with final settlement; only the transport's typed reference slots change.
+fn proof_output(
+    mut report: EngineReport,
+    system: &ModelSystem<'_>,
+    cancel: &Cancel,
+) -> EngineReport {
+    if system.input().reference_budget().is_none() {
+        return report;
+    }
+    let EngineReport::Exact(exact) = &mut report else {
+        return report;
+    };
+    let basis = match exact.as_ref() {
+        ExactReport::Proved {
+            check,
+            extremum,
+            binding,
+            ..
+        } => fsl_replay::ProofBasis::from_exact_probability(check, *extremum, binding.clone()),
+        ExactReport::ProvedBounds {
+            claim,
+            counterpart,
+            method,
+            extremum,
+            binding,
+            ..
+        } => fsl_replay::ProofBasis::from_probability_bounds(
+            claim,
+            counterpart,
+            *method,
+            *extremum,
+            binding.clone(),
+        ),
+        ExactReport::ProvedPartialBounds {
+            claim,
+            upper,
+            method,
+            extremum,
+            binding,
+            ..
+        } => fsl_replay::ProofBasis::from_partial_probability_bounds(
+            claim,
+            upper.clone(),
+            *method,
+            *extremum,
+            binding.clone(),
+        ),
+        _ => return report,
+    };
+    let Some(basis) = basis else {
+        return broken();
+    };
+    let wire = match serde_json::to_value(basis) {
+        Ok(wire) => wire,
+        Err(_) => return broken(),
+    };
+    let output = match super::reference_output::with_system(system, cancel, |scope| {
+        scope.retain_output(&wire, fsl_replay::ReferenceOutputKind::ProofBasis)
+    }) {
+        Ok(output) => output,
+        Err(cause) => return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause))),
+    };
+    match exact.as_mut() {
+        ExactReport::Proved { backend_basis, .. }
+        | ExactReport::ProvedBounds { backend_basis, .. }
+        | ExactReport::ProvedPartialBounds { backend_basis, .. } => *backend_basis = output,
+        _ => unreachable!("a native proof basis was selected above"),
+    }
+    report
+}
+
+#[allow(clippy::too_many_arguments)]
+fn checked_report_in(
+    checked: Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError>,
+    certificate: ExactProbabilityCertificate,
+    binding: Option<fsl_replay::ClaimBinding>,
+    extremum: Option<Extremum>,
+    subject: SubjectLimits<'_>,
+    system: &ModelSystem<'_>,
+    cancel: &Cancel,
+) -> EngineReport {
+    proof_output(
+        checked_report(checked, certificate, binding, extremum, subject),
+        system,
+        cancel,
+    )
 }
 
 fn checked_report(
@@ -3461,6 +3620,7 @@ fn checked_report(
                 });
                 let binding = binding.map(|bound| bound.reference);
                 EngineReport::Exact(Box::new(ExactReport::Proved {
+                    backend_basis: None,
                     check,
                     extremum,
                     binding,
@@ -3470,6 +3630,7 @@ fn checked_report(
             ExactProbabilityCertificateCheck::AcceptedVacuous(_)
             | ExactProbabilityCertificateCheck::AcceptedInfinite(_) => {
                 EngineReport::Exact(Box::new(ExactReport::Proved {
+                    backend_basis: None,
                     check,
                     extremum: None,
                     binding: None,
@@ -3580,6 +3741,13 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
         )),
         ProbabilityDocumentError::KeyDenied => broken(),
         ProbabilityDocumentError::Build(issue) => settled(&issue, subject),
+        ProbabilityDocumentError::BuildOutput { issue, transition } =>
+            EngineReport::Exact(Box::new(ExactReport::Settled(
+                fsl_replay::settle_exact_prob_build_issue(&issue, subject)
+                    .with_backend_transition(transition),
+            ))),
+        ProbabilityDocumentError::ReferenceOutput(cause) =>
+            EngineReport::Refused(Refusal::ReferenceOutput(cause)),
         ProbabilityDocumentError::ZeroWeightComponent { .. } => {
             EngineReport::Refused(Refusal::Unsupported(ZERO_WEIGHT_COMPONENT))
         }
@@ -3798,6 +3966,8 @@ fn settle_interval(
             method: interval.method,
         },
         subject,
+        subject_of.system,
+        cancel,
     )
 }
 
@@ -3868,6 +4038,8 @@ struct IntervalSettlement<'a> {
 fn finish_interval(
     settlement: IntervalSettlement<'_>,
     subject: SubjectLimits<'_>,
+    system: &ModelSystem<'_>,
+    cancel: &Cancel,
 ) -> Result<EngineReport, Box<EngineReport>> {
     let IntervalSettlement {
         bound,
@@ -3918,14 +4090,19 @@ fn finish_interval(
         side: accepted_claim.side(),
     });
     let binding = binding.map(|bound| bound.reference.clone());
-    Ok(EngineReport::Exact(Box::new(ExactReport::ProvedBounds {
-        claim: claim_check,
-        counterpart: Box::new(counterpart_check),
-        method,
-        extremum,
-        binding,
-        evidence,
-    })))
+    Ok(proof_output(
+        EngineReport::Exact(Box::new(ExactReport::ProvedBounds {
+            backend_basis: None,
+            claim: claim_check,
+            counterpart: Box::new(counterpart_check),
+            method,
+            extremum,
+            binding,
+            evidence,
+        })),
+        system,
+        cancel,
+    ))
 }
 
 fn bounded_certificate_of(
@@ -5908,6 +6085,7 @@ mod threshold_tests {
             at: ProbabilityCertificateLocus::Member("values"),
         });
         let (terminal, evidence, counterexample) = ExactReport::Proved {
+            backend_basis: None,
             check,
             extremum: None,
             binding: None,

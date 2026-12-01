@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 use std::cell::RefCell;
 mod json;
 mod output;
-pub use output::{ReferenceOutput, ReferenceOutputError, ReferenceOutputKind};
+pub use output::{with_model_output_context, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind};
 mod values;
 
 #[cfg(test)]
@@ -68,7 +68,7 @@ pub enum ReferenceHelper {
 }
 
 /// A typed boundary refusal with an RFC 6901 locus; resource causes are retained.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReferenceCodecError {
     /// A scalar was validated, but its owner lacks the required bounded helper.
     #[error("reference helper {helper:?} unavailable at {pointer} ({tracking})")]
@@ -421,18 +421,6 @@ impl ReferenceScope<'_, '_, '_, '_> {
             })?;
         }
         Ok(value.0.take().expect("completed carrier"))
-    }
-
-    pub(crate) fn at_pointer<T>(
-        &mut self,
-        pointer: &str,
-        action: impl FnOnce(&mut Self) -> Result<T, ReferenceCodecError>,
-    ) -> Result<T, ReferenceCodecError> {
-        let path = self.scope.text(pointer)?;
-        let before = std::mem::replace(&mut self.scope.path, path);
-        let result = action(self);
-        self.scope.path = before;
-        result
     }
 
     /// Encode both source-transition arms of a task template with one catalog.
@@ -2790,6 +2778,34 @@ mod tests {
         use std::collections::BTreeMap;
 
         let mut document: Value = serde_json::from_str(reference_fixture::DOMAIN_PACKAGE).unwrap();
+        // Keep creation finite while exercising the genuine operation/frame
+        // path: an absent universe member becomes an admitted later object.
+        let mut bounded = false;
+        for declaration in document["types"].as_array_mut().unwrap() {
+            if declaration["identity"]
+                .as_str()
+                .is_some_and(|id| id.ends_with("/VersionNumber"))
+            {
+                for constraint in declaration["constraints"].as_array_mut().unwrap() {
+                    if constraint["keyword"] == "max" {
+                        constraint["operands"]["value"] = json!("2");
+                        bounded = true;
+                    }
+                }
+            }
+            if let Some(operations) = declaration["operations"].as_array_mut() {
+                for operation in operations {
+                    operation["frame"]["creates"] = json!([format!(
+                        "ix://{}/ConfigVersion",
+                        reference_fixture::PACKAGE_IDENTITY
+                    )]);
+                }
+            }
+        }
+        assert!(
+            bounded,
+            "the real fixture's existing upper-bound owner is changed"
+        );
         let population = document["populations"][0]["identity"]
             .as_str()
             .unwrap()
@@ -2861,14 +2877,14 @@ mod tests {
                         package: type_key.package.clone(),
                         node: population.clone(),
                     },
-                    keys: vec!["a".to_owned(), object_key.to_owned()],
+                    keys: vec!["a".to_owned(), object_key.to_owned(), "created".to_owned()],
                 },
                 PopulationUniverse {
                     population: DeclarationKey {
                         package: type_key.package.clone(),
                         node: other_population.clone(),
                     },
-                    keys: vec!["a".to_owned(), object_key.to_owned()],
+                    keys: vec!["a".to_owned(), object_key.to_owned(), "created".to_owned()],
                 },
             ]
         };
@@ -2904,17 +2920,6 @@ mod tests {
         .expect("actual source model system");
         let emission = fsl_package::emit_checked(checked, EmitLimits::new(16_777_216))
             .expect("genuine source emission");
-        let emitted: Value = serde_json::from_slice(emission.package().bytes())
-            .expect("the captured emitted package is JSON");
-        let node6 = emitted["semantic_graph"]["nodes"]
-            .as_array()
-            .and_then(|nodes| nodes.get(6))
-            .expect("the captured emitted graph has node 6");
-        eprintln!(
-            "node6 kind={}/{}",
-            node6["node_tag"], node6["semantic_form"]
-        );
-        eprintln!("node6 owner={}", node6["owner"]);
         let read = fsl_package::read_evaluation_emission(
             checked,
             &emission,
@@ -2924,10 +2929,6 @@ mod tests {
             EmitLimits::new(16_777_216),
             fsl_package::SourceWitnessSupplier::new(&emission),
         );
-        match &read {
-            Ok(_) => eprintln!("reader refusing check=none (admitted)"),
-            Err(refusal) => eprintln!("reader refusing check={refusal:?}"),
-        }
         let read = read.expect("source emission and strict package admission");
         let mut joins = NativeJoinBudget::new(10_000_000, 10_000_000);
         let source_catalog =
@@ -2951,6 +2952,67 @@ mod tests {
         ));
         let observation = system.observe(system.initial_states()[0].state()).unwrap();
         let codec = codec.with_observation(&observation).unwrap();
+        use fsl_eval::simulation::TransitionSystem;
+        let check_created = |identity_codec: &ReferenceCodec<'_, '_, '_>,
+                             runtime: &ModelSystem<'_>| {
+            let native = runtime
+                .object_reference(&type_key, "created")
+                .expect("declared universe permits the future key");
+            let mut budget = Budget::new(16_000_000, 16_000_000);
+            let wire = identity_codec
+                .encode_reference(&native, &mut budget, &cancel, 64)
+                .unwrap();
+            let initial = runtime.initial();
+            let before = runtime.observe(initial[0].state()).unwrap();
+            let before_codec = ReferenceCodec::new(identity_codec.catalog, runtime)
+                .unwrap()
+                .with_observation(&before)
+                .unwrap();
+            assert!(matches!(
+                before_codec.restore_reference(&wire, &mut budget, &cancel, 64),
+                Err(ReferenceCodecError::Refused {
+                    reason: ReferenceFailure::UnknownObject,
+                    ..
+                })
+            ));
+            let after = runtime
+                .successors(&initial[0])
+                .expect("finite genuine creation frame expands")
+                .successors
+                .into_iter()
+                .map(|(_, state)| state)
+                .find(|state| {
+                    state.state().populations[&DeclarationKey {
+                        package: type_key.package.clone(),
+                        node: population.clone(),
+                    }]
+                        .contains_key("created")
+                })
+                .expect("the actual operation creates the key in a later state");
+            let after = runtime.observe(after.state()).unwrap();
+            let after_codec = ReferenceCodec::new(identity_codec.catalog, runtime)
+                .unwrap()
+                .with_observation(&after)
+                .unwrap();
+            assert_eq!(
+                after_codec
+                    .restore_reference(&wire, &mut budget, &cancel, 64)
+                    .unwrap(),
+                native
+            );
+            assert!(
+                matches!(
+                    before_codec.restore_reference(&wire, &mut budget, &cancel, 64),
+                    Err(ReferenceCodecError::Refused {
+                        reason: ReferenceFailure::UnknownObject,
+                        ..
+                    })
+                ),
+                "later membership does not leak into the earlier observation"
+            );
+        };
+        check_created(&codec, &system);
+
         let absent = system
             .object_reference(&type_key, "absent-from-snapshot")
             .unwrap();
@@ -3322,6 +3384,7 @@ mod tests {
             .unwrap()
             .with_observation(&package_observation)
             .unwrap();
+        check_created(&admitted_codec, &package_system);
         assert_eq!(
             admitted_codec
                 .encode_reference(&native, &mut budget, &cancel, 64)

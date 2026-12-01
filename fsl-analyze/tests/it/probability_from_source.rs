@@ -2279,6 +2279,7 @@ fn measured_and_proved_items_validate_against_the_backend_provider_schema() {
 /// `counterpart` member of its own.
 #[trace("TC-2066", "FR-741-AC-2")]
 #[trace("TC-2066", "FR-1042-AC-6")]
+#[trace("FR-940-AC-61")]
 #[test]
 fn a_value_bounds_item_writes_its_counterpart_at_item_level() {
     const INTERVAL: &str =
@@ -2292,6 +2293,10 @@ fn a_value_bounds_item_writes_its_counterpart_at_item_level() {
     );
     let item = &document["items"][0];
     assert_eq!(label(item), "proved", "{item}");
+    assert_admitted_msg_reference(
+        &item["record"]["basis"]["entries"][0]["binding"],
+        json!({"package": "test/link", "path": ["model", "object_type", "ix://test/link/Msg"], "ordinal": 0}),
+    );
     assert_eq!(item["certificate"]["kind"], "lower", "{item}");
     assert_eq!(item["certificate"]["accepted"], true, "{item}");
     let counterpart = item["counterpart"].as_object().expect("a counterpart");
@@ -2318,6 +2323,7 @@ fn a_value_bounds_item_writes_its_counterpart_at_item_level() {
 /// basis whose method carries the pinned schema's positive precision. The
 /// per-initial `entries` FSL adds are not members of `ProofBasis`.
 #[trace("TC-3151", "FSpec-FR-411-AC-8")]
+#[trace("FR-940-AC-61")]
 #[test]
 fn a_partial_shifted_proof_writes_a_schema_valid_basis() {
     const PARTIAL: &str =
@@ -2331,6 +2337,10 @@ fn a_partial_shifted_proof_writes_a_schema_valid_basis() {
     );
     let item = &document["items"][0];
     assert_eq!(label(item), "proved", "{item}");
+    assert_admitted_msg_reference(
+        &item["record"]["basis"]["entries"][0]["binding"],
+        json!({"package": "test/link", "path": ["model", "object_type", "ix://test/link/Msg"], "ordinal": 0}),
+    );
     assert_eq!(item["certificate"]["kind"], "lower", "{item}");
     assert_eq!(item["certificate"]["accepted"], true, "{item}");
     assert!(item.get("counterpart").is_none(), "{item}");
@@ -3182,7 +3192,7 @@ fn a_refuted_probability_binding_names_the_admitted_member_type() {
 
 /// FR-125 "Instancing", FR-741 "Binding": an exact entry's `over` binding is
 /// the reference with the admitted type and no population.
-#[trace("TC-520", "FR-125-AC-9")]
+#[trace("TC-520", "FR-125-AC-9", "FR-940-AC-61")]
 #[test]
 fn a_probability_entry_over_binding_carries_no_population() {
     let document = run_over_base("over-base-entry", OVER_BASE, "eventually[0,2] holds(b = b)");
@@ -3192,7 +3202,7 @@ fn a_probability_entry_over_binding_carries_no_population() {
     assert_admitted_msg_reference(
         &entry["binding"],
         json!({
-            "original": {"node": "ix://test/link/Msg", "package": "test/link"}, "owner_effective_type": null,
+            "package": "test/link", "path": ["model", "object_type", "ix://test/link/Msg"], "ordinal": 0,
         }),
     );
     assert_eq!(entry["instance"], Value::Null, "{entry}");
@@ -3200,7 +3210,7 @@ fn a_probability_entry_over_binding_carries_no_population() {
 
 /// FR-125 "Instancing", FR-741 "Binding": the `on each` object of a refuted
 /// claim and of an exact entry is the reference with the admitted type.
-#[trace("TC-520", "FR-125-AC-9")]
+#[trace("TC-520", "FR-125-AC-9", "FR-940-AC-61")]
 #[test]
 fn a_probability_on_each_instance_names_the_admitted_member_type() {
     let refuted = run_over_base("each-base-refuted", EACH_BASE, "eventually holds(b != b)");
@@ -3221,7 +3231,7 @@ fn a_probability_on_each_instance_names_the_admitted_member_type() {
     assert_admitted_msg_reference(
         &entry["instance"],
         json!({
-            "original": {"node": "ix://test/link/Msg", "package": "test/link"}, "owner_effective_type": null,
+            "package": "test/link", "path": ["model", "object_type", "ix://test/link/Msg"], "ordinal": 0,
         }),
     );
     assert_eq!(entry["binding"], Value::Null, "{entry}");

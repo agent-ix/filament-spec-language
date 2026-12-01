@@ -31,7 +31,7 @@ use ix_trace_rs::implements;
 use super::clause_item::{clause_name, replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
 use super::derived_item::{derived_target, NoLetters, DEADLOCK_TRANSCRIPT};
 use super::items::{
-    admission, joined_replay, settle_zone_item, TimedItem, BROKEN, CLAUSE_FAMILY, INVALID_VALUE,
+    admission, joined_replay, settle_zone_item_with_claim, TimedItem, BROKEN, CLAUSE_FAMILY, INVALID_VALUE,
     NOT_YET,
 };
 use super::{
@@ -208,7 +208,7 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
             )
         }),
     };
-    settle_zone_item(item, cancel)
+    settle_zone_item_with_claim(item, cancel, Some(&fsl_replay::node_occurrence(node)))
 }
 
 /// The refusal of a timed subject the request's binding cannot build: an
@@ -468,7 +468,7 @@ pub(super) fn zone_derived_item<'a>(
                         package.graph().terminal_keys(),
                     ),
                 };
-                settle_zone_item(item, cancel)
+                settle_zone_item_with_claim(item, cancel, Some(&claim))
             },
         )
         .claimed(claimed),
