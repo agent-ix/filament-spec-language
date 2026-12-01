@@ -597,6 +597,11 @@ product key and that edge label.
 | FR-204-AC-44 | A true-P lock or reachable operation-free flow-to-lock contributes 0; constant true/false terminal idle tails contribute 1/0. A nonterminal root with an optional idle tail prevents R. A stricter unproved classifier never fabricates a locked endpoint or a numerical answer. | Test |
 | FR-204-AC-45 | An admitted free-delay weighted long-run subject outside R stops with route-unavailable/region-mdp while its required general construction is unavailable, without Unsupported or an invented limit. Each existing clock/state/edge/storage/work/rational limit and cancellation stops before a verdict at the actual interrupted phase. | Test |
 | FR-204-AC-46 | The otherwise-valid two-phase model of AC-41 read on origin is eligible for R. Its on-each claim with an always-true guard, or a guard reached with probability below 1, remains admitted and stops with RouteUnavailableRegionMdp while its required general route is unavailable; neither the producer nor checker silently treats it as on-origin or emits Unsupported at source admission. | Test |
+
+### Given-delay window acceptance
+
+| ID | Criteria | Verification |
+|----|----------|--------------|
 | FR-204-AC-47 | A single window opening after zero over given discrete delays is decided on the region route under every scheduler and under a workload, with an independently accepted certificate. A sole step at 3 ms leaves no position in [1 ms, 2 ms]: eventually and until there have value 0 and always has value 1. An until whose left operand becomes false at a 1 ms operation before its right operand becomes true at a subsequent operation at the same time has value 0. Altering a certified value to its opposite is rejected. | Test |
 
 ## Worked example: given delays racing under weights
