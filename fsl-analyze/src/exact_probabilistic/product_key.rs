@@ -53,7 +53,10 @@ pub(super) fn digital(input: DigitalProductKeyInput) -> EncodeResult<Probability
     let mut keyed_clocks = clocks
         .into_iter()
         .map(|clock| {
-            if clock.identity.as_array().is_none_or(|parts| parts.len() != 3)
+            if clock
+                .identity
+                .as_array()
+                .is_none_or(|parts| parts.len() != 3)
                 || clock.value > clock.cap
             {
                 return Err(ExactProbabilityGraphError::InvalidDigitalKey);
@@ -72,15 +75,29 @@ pub(super) fn digital(input: DigitalProductKeyInput) -> EncodeResult<Probability
         .collect::<Vec<_>>();
 
     let claim = match deadline {
-        Some(value) if value.limit.checked_add(1).is_some_and(|cap| value.elapsed <= cap) => {
-            json!(["deadline", value.limit.to_string(), value.elapsed.to_string()])
+        Some(value)
+            if value
+                .limit
+                .checked_add(1)
+                .is_some_and(|cap| value.elapsed <= cap) =>
+        {
+            json!([
+                "deadline",
+                value.limit.to_string(),
+                value.elapsed.to_string()
+            ])
         }
         Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
         None => match elapsed {
             Some((limit, value))
-                if value.is_none_or(|value| limit.checked_add(1).is_some_and(|cap| value <= cap)) =>
+                if value
+                    .is_none_or(|value| limit.checked_add(1).is_some_and(|cap| value <= cap)) =>
             {
-                json!(["elapsed", limit.to_string(), value.map(|value| value.to_string())])
+                json!([
+                    "elapsed",
+                    limit.to_string(),
+                    value.map(|value| value.to_string())
+                ])
             }
             Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
             None => match window {
@@ -156,7 +173,10 @@ pub(super) fn region(key: &RegionKey) -> EncodeResult<ProbabilityProductKey> {
         .iter()
         .enumerate()
         .map(|(index, clock)| {
-            if clock.identity.as_array().is_none_or(|parts| parts.len() != 3)
+            if clock
+                .identity
+                .as_array()
+                .is_none_or(|parts| parts.len() != 3)
                 || !valid_place(clock.place, clock.cap)
             {
                 return Err(ExactProbabilityGraphError::InvalidDigitalKey);
@@ -173,8 +193,8 @@ pub(super) fn region(key: &RegionKey) -> EncodeResult<ProbabilityProductKey> {
     }
     let mut claim_clocks = Vec::with_capacity(key.claim_clocks.len());
     for claim in &key.claim_clocks {
-        let (cap, place) = claim_cap_and_place(*claim)
-            .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?;
+        let (cap, place) =
+            claim_cap_and_place(*claim).ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?;
         if place.is_some_and(|place| !valid_place(place, cap)) {
             return Err(ExactProbabilityGraphError::InvalidDigitalKey);
         }
@@ -185,24 +205,39 @@ pub(super) fn region(key: &RegionKey) -> EncodeResult<ProbabilityProductKey> {
     }
     classes.sort_unstable();
     classes.dedup();
-    if !classes.iter().zip(1_u32..).all(|(class, expected)| *class == expected) {
+    if !classes
+        .iter()
+        .zip(1_u32..)
+        .all(|(class, expected)| *class == expected)
+    {
         return Err(ExactProbabilityGraphError::InvalidDigitalKey);
     }
     if let Some(corner) = &key.corner {
-        let has_elapsed = key.claim_clocks.iter().any(|claim| matches!(claim, ClaimClock::Elapsed { .. }));
+        let has_elapsed = key
+            .claim_clocks
+            .iter()
+            .any(|claim| matches!(claim, ClaimClock::Elapsed { .. }));
         let entries = key.clocks.len()
-            + key.claim_clocks.iter().filter(|claim| matches!(claim, ClaimClock::Deadline { .. })).count();
+            + key
+                .claim_clocks
+                .iter()
+                .filter(|claim| matches!(claim, ClaimClock::Deadline { .. }))
+                .count();
         if has_elapsed || corner.ticks_per_unit == 0 || corner.coordinates.len() != entries {
             return Err(ExactProbabilityGraphError::InvalidDigitalKey);
         }
         for (coordinate, cap) in corner.coordinates.iter().zip(
             key.clocks.iter().map(|clock| Some(clock.cap)).chain(
-                key.claim_clocks.iter()
+                key.claim_clocks
+                    .iter()
                     .filter(|claim| matches!(claim, ClaimClock::Deadline { .. }))
                     .map(|claim| claim_cap_and_place(*claim).map(|(cap, _)| cap)),
             ),
         ) {
-            if cap.and_then(|cap| cap.checked_mul(corner.ticks_per_unit)).is_none_or(|limit| *coordinate > limit) {
+            if cap
+                .and_then(|cap| cap.checked_mul(corner.ticks_per_unit))
+                .is_none_or(|limit| *coordinate > limit)
+            {
                 return Err(ExactProbabilityGraphError::InvalidDigitalKey);
             }
         }
@@ -213,26 +248,45 @@ pub(super) fn region(key: &RegionKey) -> EncodeResult<ProbabilityProductKey> {
         .map(|(_, index)| {
             let clock = &key.clocks[*index];
             let (integer, class) = encoded_place(clock.place, clock.cap);
-            json!([clock.identity, integer.to_string(), clock.cap.to_string(), class.to_string()])
+            json!([
+                clock.identity,
+                integer.to_string(),
+                clock.cap.to_string(),
+                class.to_string()
+            ])
         })
         .collect::<Vec<_>>();
     let claim = match (key.claim_clocks.first(), claim_clocks.first()) {
         (None, None) => Value::Null,
         (Some(ClaimClock::Deadline { limit, place }), Some((cap, _))) => {
             let (integer, class) = encoded_place(*place, *cap);
-            json!(["deadline", limit.to_string(), integer.to_string(), class.to_string()])
+            json!([
+                "deadline",
+                limit.to_string(),
+                integer.to_string(),
+                class.to_string()
+            ])
         }
         (Some(ClaimClock::Elapsed { window, place }), Some((cap, _))) => match place {
             Some(place) => {
                 let (integer, class) = encoded_place(*place, *cap);
-                json!(["elapsed", window.to_string(), integer.to_string(), class.to_string()])
+                json!([
+                    "elapsed",
+                    window.to_string(),
+                    integer.to_string(),
+                    class.to_string()
+                ])
             }
             None => json!(["elapsed", window.to_string(), null, "0"]),
         },
         _ => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
     };
     let mut region = vec![
-        json!(if key.corner.is_some() { "boundary-region" } else { "region" }),
+        json!(if key.corner.is_some() {
+            "boundary-region"
+        } else {
+            "region"
+        }),
         key.discrete.clone(),
         key.unit.clone(),
         json!(key.scale.to_string()),
@@ -245,7 +299,11 @@ pub(super) fn region(key: &RegionKey) -> EncodeResult<ProbabilityProductKey> {
             .iter()
             .map(|(_, index)| corner.coordinates[*index].to_string())
             .collect::<Vec<_>>();
-        coordinates.extend(corner.coordinates[key.clocks.len()..].iter().map(u64::to_string));
+        coordinates.extend(
+            corner.coordinates[key.clocks.len()..]
+                .iter()
+                .map(u64::to_string),
+        );
         region.push(json!(coordinates));
     }
     let product = json!([
@@ -279,10 +337,21 @@ mod tests {
             unit: json!("ms"),
             scale: 1,
             clocks: vec![
-                fsl_replay::DigitalClockKey { identity: identity("z"), value: 2, cap: 3 },
-                fsl_replay::DigitalClockKey { identity: identity("a"), value: 1, cap: 4 },
+                fsl_replay::DigitalClockKey {
+                    identity: identity("z"),
+                    value: 2,
+                    cap: 3,
+                },
+                fsl_replay::DigitalClockKey {
+                    identity: identity("a"),
+                    value: 1,
+                    cap: 4,
+                },
             ],
-            deadline: Some(fsl_replay::DigitalDeadlineKey { limit: 4, elapsed: 5 }),
+            deadline: Some(fsl_replay::DigitalDeadlineKey {
+                limit: 4,
+                elapsed: 5,
+            }),
             tail: DigitalTail::Running,
             monitor: None,
             accumulator: None,
@@ -307,12 +376,18 @@ mod tests {
                 fsl_replay::RegionClock {
                     identity: identity("z"),
                     cap: 4,
-                    place: fsl_replay::ClockPlace::Open { integer: 1, class: 2 },
+                    place: fsl_replay::ClockPlace::Open {
+                        integer: 1,
+                        class: 2,
+                    },
                 },
                 fsl_replay::RegionClock {
                     identity: identity("a"),
                     cap: 4,
-                    place: fsl_replay::ClockPlace::Open { integer: 0, class: 1 },
+                    place: fsl_replay::ClockPlace::Open {
+                        integer: 0,
+                        class: 1,
+                    },
                 },
             ],
             claim_clocks: vec![],
