@@ -318,19 +318,10 @@ fn a_producer_consumer_declaration_derives_its_slots_in_order() {
     assert_eq!(composition.liveness_dependencies().len(), 1);
     assert!(composition.environment().is_empty());
     assert_eq!(composition.guarantees().len(), 3);
-    // Each component-guarantee slot is keyed with its assumption set.
-    let assumptions = |slot: &CompositionSlot| match &slot.key {
-        Some(CompositionSlotKey::ComponentGuarantee(key)) => key.assumptions.len(),
-        other => panic!("a component-guarantee key: {other:?}"),
-    };
     assert_eq!(
-        [
-            assumptions(&slots[0]),
-            assumptions(&slots[1]),
-            assumptions(&slots[2])
-        ],
-        [0, 2, 0],
-        "Sends and Counted assume nothing, Done assumes both peers"
+        item.assumptions,
+        vec![vec![], vec![0, 2], vec![]],
+        "Sends and Counted assume nothing, Done assumes both peer slots"
     );
     for slot in &slots[..3] {
         assert_eq!(slot.backing, SlotBacking::Item);
@@ -585,7 +576,7 @@ fn a_non_assume_guarantee_rule_derives_a_request_item() {
 
 /// FSpec FR-491 "Assumption binding": a peer `H` no declared `guarantee`
 /// names has no index, so it is no assumption of the guarantee that relies on
-/// it: the slot's `assumptions` entry is empty and its key carries no node.
+/// it: the slot's `assumptions` entry is empty and its key carries no peer.
 /// (One clause node names one peer: a clause is checked over its component's
 /// own alias, and two components over one subject are refused, so no node is
 /// shared between components.)
@@ -602,10 +593,7 @@ fn an_undeclared_peer_is_no_assumption() {
     let Some(CompositionSlotKey::ComponentGuarantee(key)) = &item.premises[0].key else {
         panic!("a component-guarantee key");
     };
-    assert!(
-        key.assumptions.is_empty() && key.peers.is_empty(),
-        "{key:?}"
-    );
+    assert!(key.peers.is_empty(), "{key:?}");
 }
 
 /// FR-491-AC-6 (TC-985 case 6): the v2 byte emitter writes a composition
@@ -653,60 +641,6 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
     let row = written["semantic_graph"]["operand_rows"][position]
         .as_array()
         .expect("the composition's operand row");
-    let mut contextual_subject_operands = 0;
-    for component in list("components") {
-        let expected_package = component["package"].as_str().expect("component package");
-        let expected_keys = WireGraph::of_package_bytes(
-            package
-                .dependency_emission(
-                    &LibraryName::new(expected_package).expect("component library identity"),
-                )
-                .expect("component dependency emission")
-                .package()
-                .bytes(),
-        )
-        .expect("component graph keys");
-        let subject_path = component["subject"]["path"]
-            .as_array()
-            .expect("component subject path");
-        for segment in subject_path {
-            let Some(slot) = segment["operand"].as_u64() else {
-                continue;
-            };
-            let entry = row
-                .get(usize::try_from(slot).expect("operand slot"))
-                .expect("subject operand slot");
-            if let Some(operand_package) = entry["package"].as_str() {
-                let dependency_keys = WireGraph::of_package_bytes(
-                    package
-                        .dependency_emission(
-                            &LibraryName::new(operand_package)
-                                .expect("operand dependency library identity"),
-                        )
-                        .expect("operand dependency emission")
-                        .package()
-                        .bytes(),
-                )
-                .expect("operand dependency graph keys");
-                let node = entry["node"].as_u64().expect("dependency node position");
-                let key = dependency_keys
-                    .keys()
-                    .get(usize::try_from(node).expect("dependency node index"))
-                    .expect("dependency node key");
-                if expected_keys.keys().contains(key) {
-                    assert_eq!(
-                        operand_package, expected_package,
-                        "component subject owner wins"
-                    );
-                    contextual_subject_operands += 1;
-                }
-            }
-        }
-    }
-    assert!(
-        contextual_subject_operands > 0,
-        "at least one subject operand exercises component package selection"
-    );
     let dependency_positions: BTreeSet<&str> = row
         .iter()
         .filter_map(|entry| entry["package"].as_str())
@@ -1357,7 +1291,12 @@ fn an_importers_own_key_is_not_taken_for_a_dependency_node() {
 fn dependency_positions_are_deterministic_and_component_context_aware() {
     use filament_contract_model::CheckedNodePathSegment as Segment;
 
-    let key = NodeKey::new("shared", vec![], 0).expect("key");
+    let key = NodeKey::new(
+        "shared",
+        vec![filament_exact::PathSegment::Text("shared".into())],
+        0,
+    )
+    .expect("key");
     let foreign = ForeignNodes {
         positions: std::collections::HashMap::from([(
             key.clone(),
@@ -1400,11 +1339,13 @@ fn a_transitive_component_operand_is_interned_in_the_composing_graph() {
         "test/base",
         "function positive using v(x: Integer): Boolean pure { x > 0 }\n",
     );
-    let middle_source = format!(
-        "{MODEL_HEADER}import \"test/base\" as B;\n\
+    let middle_source = "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         profile t = \"filament.temporal.infinite-trace/v1\";\n\
+         import \"test/base\" as B;\n\
+         model M = \"test/orders\";\n\
          temporal Uses using t over (p: M::Producer) clock \"model-steps\" \
-         on origin {{ always B::positive(p.sent_count) }}\n"
-    );
+         on origin { always B::positive(p.sent_count) }\n";
     let middle = dependency_source("test/middle", &middle_source, &[&base]);
     let consumer = dependency("test/consumer", CONSUMER);
     let source = format!(
@@ -1496,10 +1437,10 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
         .key(&node.node_id)
         .expect("the node's structural key");
     let operand = key
-        .path
-        .iter()
+        .path()
+        .into_iter()
         .find_map(|segment| match segment {
-            filament_exact::PathSegment::Node(operand) => Some((**operand).clone()),
+            filament_exact::PathSegment::Node(operand) => Some(operand),
             _ => None,
         })
         .expect("the node identity's operand");

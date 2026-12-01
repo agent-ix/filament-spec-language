@@ -12424,21 +12424,23 @@ impl ForeignNodes {
                         .iter()
                         .min_by(|(left, _), (right, _)| left.as_bytes().cmp(right.as_bytes()))
                 })?;
-            filament_contract_model::CheckedNodePathSegment::Dependency {
-                package: package.clone().into(),
-                node: *node,
-            }
+            Some(
+                filament_contract_model::CheckedNodePathSegment::Dependency {
+                    package: package.clone().into(),
+                    node: *node,
+                },
+            )
         })
     }
 }
 
 fn add_key_operands(key: &NodeKey, package: &str, operands: &mut BTreeMap<NodeKey, Box<str>>) {
-    for segment in &key.path {
+    for segment in key.path() {
         if let PathSegment::Node(operand) = segment {
             operands
-                .entry((**operand).clone())
+                .entry(operand.clone())
                 .or_insert_with(|| package.into());
-            add_key_operands(operand, package, operands);
+            add_key_operands(&operand, package, operands);
         }
     }
 }
