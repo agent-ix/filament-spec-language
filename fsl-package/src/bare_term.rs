@@ -1685,6 +1685,7 @@ impl<'p> BarePackage<'p> {
     /// Select the same admitted whole-Formula use for a legacy caller whose
     /// public contract has no native-join ledger. This is an unmetered metadata
     /// read, not a new finite allowance or a second association validator.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-70")]
     pub fn temporal_atom_sources(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,

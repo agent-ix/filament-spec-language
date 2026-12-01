@@ -52,6 +52,7 @@ pub(super) struct Context<'a, 'p> {
 }
 
 impl<'a, 'p> Context<'a, 'p> {
+    #[implements("FR-531-AC-65", "FR-531-AC-70")]
     pub(super) fn new(
         package: &'a fsl_package::BarePackage<'p>,
         evaluator: &'a dyn fsl_eval::simulation::model::ModelEvaluator,
@@ -144,6 +145,7 @@ impl<'a, 'p> Context<'a, 'p> {
         }))
     }
 
+    #[implements("FR-531-AC-66", "FR-531-AC-70")]
     pub(super) fn attribution(
         &self,
         atom: usize,
@@ -198,7 +200,7 @@ impl<'a, 'p> Context<'a, 'p> {
         failure
     }
 
-    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69", "FR-531-AC-70")]
     fn project_at_slot(
         &self,
         slot: &filament_contract_model::CheckedUseLocationSlot,
@@ -316,7 +318,7 @@ impl<'a, 'p> Context<'a, 'p> {
         }
     }
 
-    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67", "FR-531-AC-70")]
     fn visit_atom_sources(
         &self,
         atom: usize,
@@ -401,7 +403,7 @@ impl<'a, 'p> Context<'a, 'p> {
         Ok(super::RenderedClauseAtom { name, region })
     }
 
-    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69", "FR-531-AC-70")]
     pub(super) fn project_holds(
         &self,
         position: usize,
@@ -414,7 +416,7 @@ impl<'a, 'p> Context<'a, 'p> {
         })
     }
 
-    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69", "FR-531-AC-70")]
     pub(super) fn project_guard(
         &self,
     ) -> Result<Option<fsl_package::BareClauseTerm>, PackageSelectionNotRead> {
@@ -498,7 +500,7 @@ impl<'a, 'p> Context<'a, 'p> {
         }
     }
 
-    #[implements("FR-531-AC-65", "FR-531-AC-69")]
+    #[implements("FR-531-AC-65", "FR-531-AC-69", "FR-531-AC-70")]
     pub(super) fn evaluate(
         &self,
         positions: PackagePositions<'_>,
@@ -778,6 +780,7 @@ pub(super) fn progressed(
 
 /// Settle the existing window evaluator's report and shared progress ledger.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-70")]
 pub(super) fn run(
     context: &Context<'_, '_>,
     positions: PackagePositions<'_>,

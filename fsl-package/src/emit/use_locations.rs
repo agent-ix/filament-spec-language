@@ -264,6 +264,7 @@ pub(super) fn checked_use_locations(
 
 /// Document-held IDs are flat after the single canonical writer pass. Pay the
 /// borrowed bytes before comparison; structural operands are never descended here.
+#[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn inspect_document_id(
     id: &CheckedNodeId,
     budget: &mut impl UseProducerBudget,
@@ -293,6 +294,7 @@ fn inspect_document_id(
     Ok(())
 }
 
+#[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn canonical_key<'a>(
     index: &[usize],
     nodes: &[filament_contract_model::CheckedSemanticNodeV2],
