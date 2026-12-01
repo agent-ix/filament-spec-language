@@ -126,6 +126,174 @@ const CORPUS: &[Entry] = &[
         asserts: "WitnessFails",
         forged: true,
     },
+    Entry {
+        route: "R-2",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_profiles.rs",
+        test: "r2_a_state_predicate_until_above_its_hand_minimum_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-3",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_profiles.rs",
+        test: "r3_an_expected_cost_below_its_hand_value_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-4",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_profiles.rs",
+        test: "r4_a_cyclic_expected_cost_below_its_hand_value_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-5",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_profiles.rs",
+        test: "r5_a_cyclic_eventual_above_its_hand_value_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-6",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_profiles.rs",
+        test: "r6_a_cyclic_mdp_eventual_above_its_hand_minimum_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-7",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_profiles.rs",
+        test: "r7_a_cyclic_state_predicate_above_its_hand_value_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-8",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_profiles.rs",
+        test: "r8_a_cyclic_mdp_always_above_its_hand_minimum_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-9",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_profiles.rs",
+        test: "r9_a_cyclic_mdp_expected_cost_below_its_hand_maximum_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-10",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_profiles.rs",
+        test: "r10_a_bounded_fair_eventual_above_its_hand_minimum_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-19",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_witnesses.rs",
+        test: "r19_a_witness_forged_for_a_true_probability_claim_is_not_reproduced",
+        asserts: "Parity",
+        forged: true,
+    },
+    Entry {
+        route: "R-20",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_witnesses.rs",
+        test: "r20_an_undefined_witness_forged_at_a_defined_read_is_not_reproduced",
+        asserts: "Parity",
+        forged: true,
+    },
+    Entry {
+        route: "R-17",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_timed.rs",
+        test: "r17_a_digital_certificate_for_a_delivery_bound_above_its_hand_value_is_rejected",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-22",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_zone.rs",
+        test: "r22_a_clause_certificate_forged_for_a_nondeterministic_flip_is_rejected_successor_missing",
+        asserts: "SuccessorMissing",
+        forged: true,
+    },
+    Entry {
+        route: "R-23",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_zone.rs",
+        test: "r23_a_deadlock_freedom_certificate_capped_below_the_deadlock_is_rejected_initial_missing",
+        asserts: "InitialMissing",
+        forged: true,
+    },
+    Entry {
+        route: "R-24",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_zone.rs",
+        test: "r24_a_divergence_part_forged_for_a_time_locked_state_is_rejected_witness_fails",
+        asserts: "WitnessFails",
+        forged: true,
+    },
+    Entry {
+        route: "R-26",
+        ticket: "QSL-3550",
+        file: "src/zone_check/certificate/false_claim_tests.rs",
+        test: "r26_possible_certificate_of_the_refuted_claim_is_decided_violated",
+        asserts: "Violated",
+        forged: false,
+    },
+    Entry {
+        route: "R-33",
+        ticket: "QSL-3550",
+        file: "tests/it/closure_certificate/false_claim.rs",
+        test: "r33_a_closure_for_a_violated_monitored_clause_is_rejected_bad_state",
+        asserts: "BadState",
+        forged: true,
+    },
+    Entry {
+        route: "R-39",
+        ticket: "QSL-3550",
+        file: "tests/it/relation_certificate/false_claim.rs",
+        test: "r39_a_closure_forged_for_a_false_relation_is_rejected_violating_member",
+        asserts: "ViolatingMember",
+        forged: true,
+    },
+    Entry {
+        route: "R-25",
+        ticket: "QSL-3550",
+        file: "tests/it/timed_refinement_certificate.rs",
+        test: "a_forged_initial_position_is_an_initial_mismatch",
+        asserts: "InitialMismatch",
+        forged: true,
+    },
+    Entry {
+        route: "R-30",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_zone.rs",
+        test: "r30_a_free_delay_certificate_forged_for_a_guard_that_fails_at_delay_zero_is_rejected",
+        asserts: "SuccessorMissing",
+        forged: true,
+    },
+    Entry {
+        route: "R-31",
+        ticket: "QSL-3550",
+        file: "tests/it/false_claim_zone.rs",
+        test: "r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_state",
+        asserts: "BadState",
+        forged: true,
+    },
 ];
 
 fn spec() -> String {
@@ -212,8 +380,8 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
     assert_eq!(named.len(), CORPUS.len(), "a route has one corpus entry");
     assert_eq!(
         CORPUS.iter().filter(|entry| entry.forged).count(),
-        11,
-        "R-1, R-11 to R-16, R-18, R-27 and R-38 forge a certificate and R-21 a witness; R-28 is decided violated"
+        31,
+        "every entry forges a certificate or a witness except R-26 and R-28, which are decided violated"
     );
 }
 
@@ -221,7 +389,7 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
 /// fails naming each route without one.
 #[trace("FR-1051")]
 #[test]
-#[ignore = "QSL-3550: 50 of the 62 routes have no corpus entry yet (see the FR-1051 Status)"]
+#[ignore = "QSL-3550: 29 of the 62 routes have no corpus entry yet (see the FR-1051 Status)"]
 fn every_route_of_the_routes_table_has_a_corpus_entry() {
     let covered: BTreeSet<String> = CORPUS.iter().map(|entry| entry.route.to_owned()).collect();
     let missing: Vec<String> = table_routes()

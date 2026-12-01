@@ -44,7 +44,7 @@ impl SettingLimits for Stated {
     }
 }
 
-fn budget(bounds: &[(Setting, u64)], cancel: &Cancel) -> Budget {
+pub(crate) fn budget(bounds: &[(Setting, u64)], cancel: &Cancel) -> Budget {
     Budget::from_settings(&Stated(bounds.to_vec()), METER, cancel)
 }
 
