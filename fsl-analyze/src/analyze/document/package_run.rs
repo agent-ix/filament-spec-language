@@ -2317,6 +2317,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// A Boolean value clause or an explicitly selected scalar record.
     /// Non-Boolean function names retain their declaration's inapplicable
     /// family; unsupported parameter shapes keep their typed refusal.
+    #[implements("FR-940-AC-13")]
     #[ix_trace_rs::string_edge]
     fn value(
         &self,
