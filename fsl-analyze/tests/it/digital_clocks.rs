@@ -2557,7 +2557,7 @@ fn operation_weight_is_shared_among_tied_identities() {
 /// masses, both exact bounds and checker rejection for every bound root.
 #[trace("TC-3205", "FR-204-AC-19")]
 #[test]
-#[ignore = "QSL-3756: Pair population currently emits only Node::G product edges"]
+#[ignore = "QSL-3756: waits on #4490"]
 fn pair_population_weight_is_shared_across_all_binding_roots() {
     let world = pair_population(&format!(
         "{}{}",
