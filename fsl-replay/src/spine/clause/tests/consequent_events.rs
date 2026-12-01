@@ -664,11 +664,15 @@ fn observed_source_and_admitted_package_share_native_recording() {
         .emission()
         .identity_rows(read.admitted(), &mut limits.native_join_budget())
         .expect("admitted identity rows");
+    let equality = read
+        .emission()
+        .equality_witness(read.admitted(), &mut limits.native_join_budget())
+        .expect("admitted equality witness");
     let bare = fsl_package::BarePackage::new(read.admitted())
         .with_supply(
             fsl_package::BareSupply {
                 identities: &rows,
-                equality: None,
+                equality: Some(&equality),
             },
             &mut limits.native_join_budget(),
         )
