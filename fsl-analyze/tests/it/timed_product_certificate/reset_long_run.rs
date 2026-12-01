@@ -918,8 +918,25 @@ fn observed_reset_membership_excludes_an_unread_fully_reset_clock() {
 // so the original initial lower envelope is inf(t / (t + 1)) = 1/2.
 fn assert_general_lower_half(world: &World, name: &str, fixture: &str) {
     let record = settle(world, name);
-    assert_eq!(proved_value(&record), ratio(1, 2), "{fixture}");
-    let proof = document(&record);
+    assert_general_lower_half_record(world, name, fixture, &record);
+}
+
+fn assert_general_lower_half_record(
+    world: &World,
+    name: &str,
+    fixture: &str,
+    record: &AnalyzeRecord,
+) {
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Proved { .. })
+        ),
+        "{fixture}: expected an exact General proof, got {:?}",
+        record.terminal().map(|terminal| terminal.value())
+    );
+    assert_eq!(proved_value(record), ratio(1, 2), "{fixture}");
+    let proof = document(record);
     assert_eq!(proof["objective"]["timed"]["route"], "region", "{fixture}");
     assert_eq!(
         proof["objective"]["timed"]["projection"], "region-corner-envelope/v1",
@@ -932,6 +949,10 @@ fn assert_general_lower_half(world: &World, name: &str, fixture: &str) {
         checked.as_ref().err()
     );
 
+    assert_restricted_r_requires_general(world, name, fixture);
+}
+
+fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str) {
     // Supply a well-formed restricted-R candidate with this exact claim
     // identity. The independent source premise scan must reject it before
     // any transported numerical rows can establish an R reduction.
@@ -1046,12 +1067,29 @@ fn unestablished_presence_and_aggregate_masks_keep_the_general_route() {
         body,
         &json!({"ts":{"sequence":[timer]}}),
     );
-    for (fixture, world) in [
-        ("optional v", optional),
-        ("aggregate timer clock", aggregate),
-    ] {
-        assert_general_lower_half(&world, "Lower", fixture);
-    }
+    assert_general_lower_half(&optional, "Lower", "optional v");
+
+    // The complete aggregate source reaches its original working ceiling.
+    // A known hand-derived ratio must not turn that bounded run into a proof.
+    let working_ceiling = request(&aggregate, "Lower").limits.document.storage_bytes;
+    let record = settle(&aggregate, "Lower");
+    let terminal = record.terminal().expect("aggregate timer clock settles");
+    assert!(
+        matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::CertificateMaxWorkingBytes, value, ..
+        }) if *value == working_ceiling),
+        "aggregate timer clock: expected the original working-budget stop, got {:?}",
+        terminal.value()
+    );
+    assert!(
+        record.exact_probabilistic.is_none(),
+        "aggregate timer clock: no accepted exact value"
+    );
+    assert!(
+        terminal.exact_certificate_document().is_none(),
+        "aggregate timer clock: no completed certificate"
+    );
+    assert_restricted_r_requires_general(&aggregate, "Lower", "aggregate timer clock");
 }
 
 #[trace("FR-204-AC-42", "FR-921-AC-25")]
