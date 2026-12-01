@@ -1585,7 +1585,7 @@ fn enumerate_every(
                         tail: if current.tail == DigitalTail::Running {
                             DigitalTail::Running
                         } else {
-                            DigitalTail::IdleDelayed
+                            DigitalTail::IdleReady
                         },
                         payload: Payload::None,
                         actions: Vec::new(),
@@ -1642,7 +1642,11 @@ fn enumerate_every(
                             binding: current.binding.clone(),
                             activation: current.activation.clone(),
                             pending: None,
-                            tail: current.tail,
+                            tail: if current.tail == DigitalTail::Running {
+                                DigitalTail::Running
+                            } else {
+                                DigitalTail::IdleDelayed
+                            },
                             payload: Payload::None,
                             actions: Vec::new(),
                         },
@@ -1729,7 +1733,7 @@ fn enumerate_every(
                             budget,
                         )?;
                     }
-                } else {
+                } else if current.tail == DigitalTail::Running {
                     plans::fire_at_current(
                         &mut graph,
                         &key,
@@ -2178,6 +2182,8 @@ mod tests {
         let mut noop_changes = 0;
         let mut idle_changes = 0;
         let mut held_wait = false;
+        let mut idle_starts = 0;
+        let mut idle_waits = 0;
         for (key, node) in &graph.nodes {
             if matches!(node.control, GeneralLongRunControl::Operation { .. }) {
                 assert!(node.pending.is_some());
@@ -2208,6 +2214,40 @@ mod tests {
                 for (target, probability) in &action.successors {
                     assert!(probability > &Rational::from_integer(Integer::from(0_u64)));
                     let after = graph.nodes.get(target).unwrap();
+                    if matches!(node.control, GeneralLongRunControl::Ready { .. })
+                        && node.tail == DigitalTail::IdleReady
+                    {
+                        assert!(matches!(after.control, GeneralLongRunControl::Free { .. }));
+                        assert_eq!(
+                            after.tail,
+                            DigitalTail::IdleReady,
+                            "starting an idle plan is not its first physical wait"
+                        );
+                        assert_eq!(after.frame.commit, Some(0));
+                        assert_eq!(
+                            after.frame.region.places().last(),
+                            Some(&ClockPlace::Integer(0))
+                        );
+                        assert!(!action.observed && action.taken.is_none());
+                        assert_eq!(node.control.held(), after.control.held());
+                        idle_starts += 1;
+                    }
+                    if matches!(node.control, GeneralLongRunControl::Free { .. })
+                        && node.tail != DigitalTail::Running
+                        && matches!(
+                            action.choice,
+                            ProductAction::PostState(_) | ProductAction::IdleDelay
+                        )
+                    {
+                        assert!(
+                            matches!(after.control, GeneralLongRunControl::Free { .. }),
+                            "an idle plan never takes an authored operation"
+                        );
+                        assert_eq!(after.tail, DigitalTail::IdleDelayed);
+                        assert!(!action.observed && action.taken.is_none());
+                        assert_eq!(node.control.held(), after.control.held());
+                        idle_waits += 1;
+                    }
                     if node.control.held() && !after.control.held() {
                         if action.taken.is_some() {
                             assert!(action.observed);
@@ -2232,6 +2272,10 @@ mod tests {
         assert!(
             noop_changes > 0,
             "an actual no-op after x>1 must reread the original clock predicate"
+        );
+        assert!(
+            idle_starts > 0 && idle_waits > 0,
+            "the original idle source executes both plan start and positive physical waiting"
         );
         assert!(
             idle_changes > 0,

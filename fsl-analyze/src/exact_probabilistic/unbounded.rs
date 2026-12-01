@@ -3048,10 +3048,20 @@ pub(crate) fn optimize_mec_fraction(
                             UnboundedObjective::Min => candidate.rho < best.rho,
                             UnboundedObjective::Max => candidate.rho > best.rho,
                         });
+                let endpoint = match objective {
+                    UnboundedObjective::Min => candidate.rho.is_zero(),
+                    UnboundedObjective::Max => candidate.rho == one(),
+                };
                 if replace {
                     candidates.clear();
                     candidate_bytes = retained;
                     candidates.push(candidate);
+                }
+                // An elapsed Boolean fraction lies in [0, 1]. This
+                // positive-denominator policy attains the absolute bound,
+                // so later policies cannot improve its exact scalar.
+                if endpoint {
+                    break 'policies;
                 }
             } else {
                 candidate_bytes += retained;
@@ -3070,7 +3080,44 @@ pub(crate) fn optimize_mec_fraction(
         });
     }
     if matches!(weight, FractionWeight::Elapsed) {
-        let rho = candidates[0].rho.clone();
+        let candidate = &candidates[0];
+        let rho = candidate.rho.clone();
+        // The selected positive unichain already supplies a sharp policy.
+        // Its exact potential can avoid active-basis enumeration, provided
+        // it satisfies every original action inequality. A failing
+        // potential retains the complete search below.
+        let bias = component_bias(
+            graph,
+            component,
+            &candidate.rewards,
+            &candidate.weights,
+            &rho,
+            &candidate.choices,
+            candidate.recurrent[0],
+            Dense::new(limits, cancel),
+        )?;
+        if bias
+            .iter()
+            .any(|value| value.max_part_bits() > max_rational_bits)
+        {
+            return Err(UnboundedError::MaxRationalBits);
+        }
+        if fraction_bias_holds(
+            graph,
+            component,
+            predicate,
+            &internal,
+            &rho,
+            &bias,
+            &candidate.choices,
+            objective,
+            FractionWeight::Elapsed,
+            limits,
+            cancel,
+            meter,
+        )? {
+            return Ok((rho, candidate.choices.clone(), bias, examined));
+        }
         let (policy, bias, examined) = fraction_bias(
             graph,
             component,
@@ -4037,7 +4084,7 @@ mod tests {
         assert_eq!(result.policy.unwrap()[0], Some(1));
     }
 
-    #[trace("FR-924-AC-10")]
+    #[trace("FR-924-AC-10", "FR-199-AC-9")]
     #[test]
     fn general_elapsed_covered_component_can_have_a_nonobserving_optimal_core() {
         let mut wait = choice_edge(0, 0, one(), 0);
@@ -4054,7 +4101,12 @@ mod tests {
             &[true, false],
             &[vec![0, 1]],
             UnboundedObjective::Max,
-            &ExactProbLimits::default(),
+            &ExactProbLimits {
+                // The first positive policy reaches the absolute upper
+                // bound; transparent alternative policies need no search.
+                max_policy_iterations: 1,
+                ..ExactProbLimits::default()
+            },
             &cancel,
             &mut default_refinement_meter(&cancel),
         )
