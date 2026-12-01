@@ -278,8 +278,18 @@ fn evaluate_snapshots(
         environments: &environments,
         over: &resolved,
     };
-    let context =
-        super::package_window::Context::new(package, input.evaluator, clause, key, name, sources)?;
+    let native_join_budget = input
+        .reference_budget()
+        .map(|(budget, _)| std::sync::Arc::clone(budget));
+    let context = super::package_window::Context::new(
+        package,
+        input.evaluator,
+        clause,
+        key,
+        name,
+        sources,
+        native_join_budget,
+    )?;
     if trace.carries_progress() {
         let mut finished = super::package_window::run(
             &context,

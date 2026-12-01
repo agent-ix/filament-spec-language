@@ -8,8 +8,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::temporal::{HoldsStop, PackagePositions, TimestampedTrace};
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::{Source, SourceIdentity, Span};
-use fsl_package::occurrence_source::OccurrenceSourceRefusal;
+use fsl_package::occurrence_source::{OccurrenceSourceRefusal, UseSourceRefusal};
 use fsl_semantics::check::{CheckedTemporalClause, FormulaNode, FormulaNodeId};
+use ix_trace_rs::implements;
 
 use super::package_selection::PackageSelectionNotRead;
 use super::{ClauseDisposition, RunRefusal, TemporalVerdict, TraceInput, WindowRun};
@@ -22,7 +23,7 @@ pub struct PackageAtomAttributionFailure {
     /// The formula use that required attribution, when one was selected.
     pub atom: Option<usize>,
     /// The helper's untouched typed reason.
-    pub reason: OccurrenceSourceRefusal,
+    pub reason: UseSourceRefusal,
     /// The exact owning artifact row or member.
     pub pointer: String,
     /// The original budget denial, when the owning reader supplied one.
@@ -43,6 +44,7 @@ pub(super) struct Context<'a, 'p> {
     pub sources: &'a [Source],
     pub claim: OccurrenceKey,
     pub declaration: SourceRegion,
+    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
 }
 
 impl<'a, 'p> Context<'a, 'p> {
@@ -53,6 +55,7 @@ impl<'a, 'p> Context<'a, 'p> {
         key: &'a NodeKey,
         name: &'a str,
         sources: &'a [Source],
+        native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
     ) -> Result<Self, PackageSelectionNotRead> {
         let claim =
             |ordinal| OccurrenceKey::new(key.clone(), Origin::new(Role::new("claim"), ordinal));
@@ -98,19 +101,20 @@ impl<'a, 'p> Context<'a, 'p> {
             sources,
             claim: selected,
             declaration,
+            native_join_budget,
         })
     }
 
     fn failure(
         claim: &OccurrenceKey,
         atom: Option<usize>,
-        reason: OccurrenceSourceRefusal,
+        reason: impl Into<UseSourceRefusal>,
         pointer: String,
     ) -> PackageSelectionNotRead {
         PackageSelectionNotRead::Attribution(Box::new(PackageAtomAttributionFailure {
             selector: claim.clone(),
             atom,
-            reason,
+            reason: reason.into(),
             pointer,
             budget_context: None,
             original_window: None,
@@ -118,7 +122,11 @@ impl<'a, 'p> Context<'a, 'p> {
         }))
     }
 
-    fn attribution(&self, atom: usize, reason: OccurrenceSourceRefusal) -> PackageSelectionNotRead {
+    fn attribution(
+        &self,
+        atom: usize,
+        reason: impl Into<UseSourceRefusal>,
+    ) -> PackageSelectionNotRead {
         let pointer = self
             .package
             .temporal_clause_node(self.key)
@@ -143,6 +151,30 @@ impl<'a, 'p> Context<'a, 'p> {
             })
             .unwrap_or_else(|| "/request/package/temporal_clause_names".to_owned());
         Self::failure(&self.claim, Some(atom), reason, pointer)
+    }
+
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
+    fn visit_atom_sources(
+        &self,
+        atom: usize,
+        mut visit: impl FnMut(fsl_package::occurrence_source::OccurrenceSource) -> bool,
+    ) -> Result<usize, PackageSelectionNotRead> {
+        let budget =
+            self.native_join_budget
+                .as_ref()
+                .ok_or_else(|| PackageSelectionNotRead::Selection {
+                    member: "clause.selection.native_join_budget",
+                    reason: "the caller did not supply its original native join budget".to_owned(),
+                })?;
+        let mut budget = budget
+            .lock()
+            .map_err(|_| PackageSelectionNotRead::Selection {
+                member: "clause.selection.native_join_budget",
+                reason: "the caller's original native join budget is unavailable".to_owned(),
+            })?;
+        self.package
+            .visit_temporal_atom_sources_with_budget(&self.claim, atom, &mut budget, &mut visit)
+            .map_err(|reason| self.attribution(atom, reason))
     }
 
     fn source_text(&self, region: &SourceRegion) -> Result<String, PackageSelectionNotRead> {
@@ -172,30 +204,52 @@ impl<'a, 'p> Context<'a, 'p> {
         self.render_atom(atom).map(|rendered| rendered.name)
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
     fn render_atom(
         &self,
         atom: FormulaNodeId,
     ) -> Result<super::RenderedClauseAtom, PackageSelectionNotRead> {
-        let candidates = self
-            .package
-            .temporal_atom_sources(&self.claim, atom.index())
-            .map_err(|reason| self.attribution(atom.index(), reason))?;
         let mut common = None;
         let mut differing = false;
-        for candidate in &candidates {
-            let text = self.source_text(&candidate.region)?;
+        let mut candidate_count = 0;
+        let mut first_region = None;
+        let mut source_failure = None;
+        self.visit_atom_sources(atom.index(), |candidate| {
+            candidate_count += 1;
+            let text = match self.source_text(&candidate.region) {
+                Ok(text) => text,
+                Err(error) => {
+                    source_failure = Some(error);
+                    return false;
+                }
+            };
             differing |= common.as_ref().is_some_and(|held| held != &text);
             common.get_or_insert(text);
+            if first_region.is_none() {
+                first_region = Some(candidate.region);
+            }
+            true
+        })?;
+        if let Some(failure) = source_failure {
+            return Err(failure);
         }
         let text = common.ok_or_else(|| {
-            self.attribution(atom.index(), OccurrenceSourceRefusal::MissingRegion)
+            self.attribution(
+                atom.index(),
+                UseSourceRefusal::Source(OccurrenceSourceRefusal::MissingRegion),
+            )
         })?;
-        if candidates.len() > 1 {
+        if candidate_count > 1 {
             self.source_text(&self.declaration)?;
         }
         if !differing {
-            let region = if candidates.len() == 1 {
-                candidates[0].region.clone()
+            let region = if candidate_count == 1 {
+                first_region.ok_or_else(|| {
+                    self.attribution(
+                        atom.index(),
+                        UseSourceRefusal::Source(OccurrenceSourceRefusal::MissingRegion),
+                    )
+                })?
             } else {
                 self.declaration.clone()
             };
@@ -267,11 +321,12 @@ impl<'a, 'p> Context<'a, 'p> {
                     }
                     Ok(None) => {}
                     Err(reason) => {
-                        let candidates = self
-                            .package
-                            .temporal_atom_sources(&self.claim, index)
-                            .map_err(|reason| self.attribution(index, reason))?;
-                        if candidates.len() > 1 {
+                        let mut candidates = 0;
+                        self.visit_atom_sources(index, |_| {
+                            candidates += 1;
+                            candidates < 2
+                        })?;
+                        if candidates > 1 {
                             // Naming verifies caller provisioning; the declaration
                             // is a true coarser region, never an arbitrary use.
                             self.atom_name(FormulaNodeId::from_arena_index(index))?;
