@@ -21,13 +21,15 @@
 
 use std::collections::BTreeMap;
 
+use crate::reader_protocol_projection::{integer_range_type, rational_range_type};
+
 use filament_contract_model::{
     BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedSemanticNodeV2,
     CheckedTerm, HybridForm, LiteralKind, ScalarTypeForm, TemporalForm, ValueForm,
 };
 use filament_exact::{
-    DecimalType, FloatType, Identifier, IeeeWidth, Integer, IntegerInterval, NodeKey, Rational,
-    RationalDomain, RoundingMode, ValueType,
+    DecimalType, FloatType, Identifier, IeeeWidth, Integer, NodeKey, Rational, RoundingMode,
+    ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -93,6 +95,15 @@ pub enum HybridReadError {
 
 /// A broken invariant between IR's admission and this read.
 const SHAPE: InternalFault = InternalFault::new("I2", "admitted-hybrid-shape");
+
+/// A type node the shared type readers refuse: a shape this read does not
+/// expect, or the fault they name.
+fn type_refusal(error: crate::reader_protocol_projection::TypeError) -> HybridReadError {
+    match error {
+        crate::reader_protocol_projection::TypeError::Unsupported => HybridReadError::Fault(SHAPE),
+        crate::reader_protocol_projection::TypeError::Fault(fault) => HybridReadError::Fault(fault),
+    }
+}
 
 fn shape<T>(found: Option<T>) -> Result<T, HybridReadError> {
     found.ok_or(HybridReadError::Fault(SHAPE))
@@ -821,27 +832,15 @@ impl Reader<'_> {
     fn value_type(&self, id: &CheckedNodeId) -> Result<ValueType, HybridReadError> {
         let node = self.node(id)?;
         let kind = self.kind(id)?;
-        let literal = |name: &str| -> Result<Integer, HybridReadError> {
-            shape(text(bound(self.body(node)?, name)?)?.parse().ok())
-        };
         match kind {
             CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean) => Ok(ValueType::Boolean),
             CheckedNodeKind::ScalarType(ScalarTypeForm::Integer) => Ok(ValueType::Integer),
+            // The bounds are the reader's own: one reading of a range node.
             CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange) => {
-                let interval = shape(IntegerInterval::new(literal("min")?, literal("max")?).ok())?;
-                Ok(ValueType::Int(interval))
+                integer_range_type(node).map_err(type_refusal)
             }
             CheckedNodeKind::BoundedDomain(BoundedDomainForm::RationalRange) => {
-                let numerator = shape(
-                    IntegerInterval::new(literal("numerator_min")?, literal("numerator_max")?).ok(),
-                )?;
-                let denominator = shape(
-                    IntegerInterval::new(literal("denominator_min")?, literal("denominator_max")?)
-                        .ok(),
-                )?;
-                Ok(ValueType::Rational(shape(
-                    RationalDomain::new(numerator, denominator).ok(),
-                )?))
+                rational_range_type(node).map_err(type_refusal)
             }
             CheckedNodeKind::BoundedDomain(BoundedDomainForm::DecimalRange) => {
                 decimal_range_type(self.package, id).map_err(HybridReadError::Fault)

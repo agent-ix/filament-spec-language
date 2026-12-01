@@ -198,8 +198,8 @@ pub mod test_support {
 mod settings;
 mod source_model;
 pub use source_model::{
-    object_types_of_source_rows, package_of_source_rows, source_identity, source_type_node_key,
-    SourceRowField, SourceRowObject, SourceRowOperation, SourceRowParameter,
+    package_of_source_rows, source_identity, source_type_node_key, SourceRowField, SourceRowObject,
+    SourceRowOperation, SourceRowParameter,
 };
 mod finite_domain;
 mod plan_value;
