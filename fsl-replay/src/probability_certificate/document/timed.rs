@@ -6139,7 +6139,7 @@ type ProductKeyFn<'a> =
 /// delay; when two or more draw it, the edge ends at the tie decision state
 /// after the delay, whose picks [`digital_tie_choices`] builds.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-29")]
+#[implements("FR-204-AC-29", "FR-204-AC-47")]
 #[implements("FR-877-AC-14", "FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-18")]
 fn digital_conditioned_race(
     mut positive_targets: Option<&mut BTreeSet<ProbabilityProductKey>>,
