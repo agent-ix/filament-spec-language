@@ -29,10 +29,8 @@ fn accepted(check: &Result<ExactProbabilityCertificateCheck, ProbabilityDocument
     matches!(check, Ok(ExactProbabilityCertificateCheck::Accepted(_)))
 }
 
-/// The identity the checker derives from `name`'s claim among the claims the
-/// route's subject binds: each route names its claims by its own node.
-/// Forms outside the package projection stay pending: assert that the named
-/// unsupported claim is absent before returning from that route.
+/// For a form outside the package projection, assert that its claim is absent
+/// on the package route and tell the caller to stop there.
 pub(crate) fn package_route_lacks(
     route: &str,
     claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
