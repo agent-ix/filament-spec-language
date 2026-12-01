@@ -1146,6 +1146,14 @@ different materialization orders SHALL produce identical full octets.
 
 ## Behavior
 
+For FR-621's source-analysis exception, identity resolution MAY use the
+canonical emitter's retained typed declaration-identity table for an
+available temporal, state-graph or hyper claim. This SHALL change neither
+the subject admission nor the production letters, expansion, certificate
+context or certificate checks. An unavailable or unresolved identity SHALL
+NOT be accepted as a checked proof. Byte-package inputs remain strictly
+admitted; the retained graph is no evaluation package.
+
 - The checker SHALL rebuild the item's property automaton with
   `fsl-eval`'s translation, and SHALL read nothing from the engine but the
   certificate.

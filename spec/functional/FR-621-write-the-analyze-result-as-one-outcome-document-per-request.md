@@ -195,6 +195,20 @@ or an `AnalysisView`, and SHALL NOT supply an engine's missing facts. A
 refusal before the complete graph is available, including its byte limit,
 leaves the graph unavailable.
 
+The same retained emission MAY supply a typed declaration-identity table for
+source analysis and its certificate identity lookups: each temporal,
+state-graph or hyper claim's actual declaration kind, claim occurrence and
+`over` reference, read by the existing root parsers from the final emitted
+nodes under their operand rows. A lookup SHALL select the exact kind and
+occurrence, refuse an unavailable declaration, and preserve the ordinary
+unresolved-root result for an unknown node, role or ordinal. It SHALL derive
+no node key or parameter identity from a name. This table supplies no
+predicate, model, binding or evaluation view; the immutable checked source
+remains the source evaluator's authority. Certificate construction and
+checking SHALL continue over the same subject, letters and identities.
+Byte-package requests and actual strict-reader refusals retain strict
+admission. Cancellation and emission limits retain their original causes.
+
 The same rules apply to a run call's requirement items and each planner
 step. Structural requirement selections need no graph conversion;
 document-held selections SHALL use the graph of the exact package that
