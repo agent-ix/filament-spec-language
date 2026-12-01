@@ -163,7 +163,7 @@ pub(super) fn run(
     }
 }
 
-#[implements("FR-875-AC-9", "FR-875-AC-10")]
+#[implements("FR-875-AC-9", "FR-875-AC-10", "FR-940-AC-61")]
 fn finish_undefined(
     replayed: Result<fsl_replay::ProbabilityWitnessReplay, fsl_replay::ProbabilityWitnessError>,
     system: &ModelSystem<'_>,

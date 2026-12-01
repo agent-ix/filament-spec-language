@@ -5510,6 +5510,7 @@ fn refuted_output(
     )))
 }
 
+#[implements("FR-940-AC-61")]
 fn finish_replay(
     replayed: Result<ProbabilityWitnessReplay, ProbabilityWitnessError>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,

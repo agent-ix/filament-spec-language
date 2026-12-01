@@ -113,7 +113,7 @@ impl ClauseEvaluation {
     pub fn take_consequent_observation(&mut self) -> Option<super::super::ConsequentObservation> {
         self.trail.consequents.take()
     }
-    #[implements("FR-107-AC-23", "FR-531-AC-71")]
+    #[implements("FR-107-AC-23")]
     pub(crate) fn new(
         evaluation: Evaluation,
         trail: Trail,
@@ -361,7 +361,7 @@ pub(crate) struct Trail {
 }
 
 impl Trail {
-    #[implements("FR-107-AC-23")]
+    #[implements("FR-107-AC-23", "FR-531-AC-71")]
     pub(crate) fn new(observation: ObservationIdentity, pre: Option<ObservationIdentity>) -> Self {
         Self {
             consequents: None,
