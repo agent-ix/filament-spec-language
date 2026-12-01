@@ -72,6 +72,14 @@ fn is_term(node: &CheckedSemanticNodeV2) -> bool {
                 "filament.op.control.let" | "filament.op.control.if" | "filament.op.control.case")))
 }
 
+/// The local nodes followed by FSpec FR-322's function-body location walk.
+pub(crate) fn is_walk_node(node: &CheckedSemanticNodeV2) -> bool {
+    has_tag(node, WireTag::Expression)
+        || has_form(node, WireTag::Value, WireForm::RecordValue)
+        || has_form(node, WireTag::Value, WireForm::TupleValue)
+        || has_form(node, WireTag::Value, WireForm::OptionValue)
+}
+
 /// References encountered in stored member / ascending tuple order. Atomic
 /// values and parameters end a reach; composite values expose their children.
 fn references<'a>(
@@ -88,11 +96,7 @@ fn references<'a>(
                     continue;
                 }
                 if let Some(node) = nodes.get(target) {
-                    if has_tag(node, WireTag::Expression)
-                        || has_form(node, WireTag::Value, WireForm::RecordValue)
-                        || has_form(node, WireTag::Value, WireForm::TupleValue)
-                        || has_form(node, WireTag::Value, WireForm::OptionValue)
-                    {
+                    if is_walk_node(node) {
                         found.push(*node);
                     }
                 }

@@ -409,7 +409,7 @@ impl ReaderProtocolProjection {
                 continue;
             };
             let mut seen: BTreeMap<&CheckedNodeId, usize> = BTreeMap::new();
-            for position in walk(&self.nodes, function.body) {
+            for position in walk_following(&self.nodes, function.body, |node| node.body_walk_node) {
                 let Some(node) = self.nodes.get(position) else {
                     continue;
                 };
@@ -456,7 +456,10 @@ impl ReaderProtocolProjection {
             if !has_rows.contains(&function.node) {
                 continue;
             }
-            for position in walk(&self.nodes, function.body).into_iter().rev() {
+            for position in walk_following(&self.nodes, function.body, |node| node.body_walk_node)
+                .into_iter()
+                .rev()
+            {
                 let Some(node) = self.nodes.get(position) else {
                     continue;
                 };
@@ -2010,9 +2013,20 @@ pub(crate) struct ReaderFunctionResultType {
 /// The positions of a slot in FR-383's walk order: pre-order, children in
 /// `NodeKind` operand order.
 fn walk(nodes: &[ReaderProjectedNode], root: usize) -> Vec<usize> {
+    walk_following(nodes, root, |_| true)
+}
+
+fn walk_following(
+    nodes: &[ReaderProjectedNode],
+    root: usize,
+    follow: impl Fn(&ReaderProjectedNode) -> bool,
+) -> Vec<usize> {
     let mut order = Vec::with_capacity(nodes.len());
     let mut stack = vec![root];
     while let Some(index) = stack.pop() {
+        if nodes.get(index).is_some_and(|node| !follow(node)) {
+            continue;
+        }
         order.push(index);
         if let Some(node) = nodes.get(index) {
             stack.extend(node.children.iter().rev().copied());
@@ -2671,6 +2685,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             type_argument,
             occurrence: self.sole_expression_occurrence(id, node),
             captured_body: false,
+            body_walk_node: crate::emit::body_locations::is_walk_node(node),
             key: Some(self.index.key(id)?),
         }))
     }
@@ -5383,6 +5398,8 @@ struct ReaderProjectedNode {
     /// The admitted occurrence bound to this particular walk position.
     occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
     captured_body: bool,
+    /// Whether the admitted function-body location walk follows this node.
+    body_walk_node: bool,
     /// The shared key already rebuilt by the owning admitted index. A row
     /// can bind a repeated occurrence without rebuilding this structural key.
     key: Option<NodeKey>,
@@ -5408,6 +5425,7 @@ impl ReaderProjectedNode {
             type_argument: None,
             occurrence: None,
             captured_body: false,
+            body_walk_node: false,
             key: None,
         }
     }

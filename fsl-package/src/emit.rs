@@ -12424,7 +12424,7 @@ pub use clock_selection::{
     clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionCause,
     ClockSelectionDeclaration, ClockSelectionRefusal,
 };
-mod body_locations;
+pub(crate) mod body_locations;
 mod id_map;
 mod identity_rows;
 mod location_paths;
