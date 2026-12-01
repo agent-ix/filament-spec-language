@@ -183,6 +183,10 @@ positional types under the invocation's native join allowance.
 
 The package evaluator SHALL use that joined key for tuple values.
 
+When an admitted tuple projection selects a declaration-order position, the
+package expression projector SHALL construct the existing tuple-projection
+evaluator node from that admitted position and the witnessed tuple key.
+
 The package world and expression projection SHALL NOT derive a replacement
 tuple identity from its shape or name.
 
