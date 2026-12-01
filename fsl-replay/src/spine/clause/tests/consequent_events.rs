@@ -274,7 +274,7 @@ fn native_observation(
     body: &str,
     limits: ConsequentObservationLimits,
 ) -> (
-    fsl_package::CheckedPackage,
+    std::sync::Arc<fsl_package::CheckedPackage>,
     fsl_eval::value::ConsequentObservation,
 ) {
     let request = request_with_body(body, &[("a", None)]);
