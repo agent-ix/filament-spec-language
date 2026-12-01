@@ -5015,15 +5015,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         *self.slot(*slot)? = Some(Value::Integer(bound));
         iteration.owner = self.step_owner();
         self.set_slot_owner(*slot, iteration.source_owner)?;
+        // `results` contains exactly the earlier body results after step().
+        let index = u64::try_from(iteration.state.results.len());
         self.tasks.push(Task::IterateSeq(iteration));
         let site = self.observation_site(node);
-        // `results` contains exactly the earlier body results after step().
-        let index = match self.tasks.last() {
-            Some(Task::IterateSeq(iteration)) => u64::try_from(iteration.state.results.len()).ok(),
-            _ => None,
-        };
-        if let Some(index) = index {
-            self.observe_body(site, node.at(*body), Some(index));
+        match index {
+            Ok(index) => self.observe_body(site, node.at(*body), Some(index)),
+            Err(_) => {
+                if let Some(observation) = self.consequent_observer() {
+                    observation.fail(ConsequentObservationRefusal::Limit);
+                }
+            }
         }
         self.tasks.push(Task::Eval(node.at(*body)));
         Ok(())
@@ -5675,7 +5677,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         };
         self.tasks.push(Task::Iterate(iteration));
         let site = self.observation_site(node);
-        self.observe_body(site, node.at(*body), u64::try_from(position).ok());
+        match u64::try_from(position) {
+            Ok(index) => self.observe_body(site, node.at(*body), Some(index)),
+            Err(_) => {
+                if let Some(observation) = self.consequent_observer() {
+                    observation.fail(ConsequentObservationRefusal::Limit);
+                }
+            }
+        }
         self.tasks.push(Task::Eval(node.at(*body)));
         Ok(())
     }

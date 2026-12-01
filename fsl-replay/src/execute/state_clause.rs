@@ -451,6 +451,7 @@ pub(crate) fn prepare_state_clause(
         input: payload.observation.clone(),
     };
     let run = CompiledRun {
+        consequent_limits: None,
         packages: &packages,
         model_limits: limits.spine.model,
         provisions: Provisions {

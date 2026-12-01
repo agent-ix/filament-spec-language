@@ -294,6 +294,30 @@ fn run_observed(body: &str) -> ClauseRunReport {
         report.witness, ordinary.witness,
         "observation changes no witness: {body}"
     );
+    assert_eq!(report.package_id, ordinary.package_id);
+    let request = request_with_body(body, chain);
+    let text = unit_and_packages().0.replace(NO_CYCLE_BODY, body);
+    let compiled = compose(
+        source(),
+        "clause-run.native",
+        text.as_bytes(),
+        &request.packages,
+        &DependencyInput::default(),
+        SpineLimits::default(),
+    )
+    .expect("independent source-map oracle");
+    for event in produced(&report) {
+        if let Some(occurrence) = &event.occurrence {
+            assert_eq!(
+                Some(event.implication.clone()),
+                compiled
+                    .package
+                    .graph()
+                    .occurrence_region(occurrence.node().clone(), occurrence.origin()),
+                "native site resolves to its exact checked occurrence"
+            );
+        }
+    }
     report
 }
 
@@ -380,6 +404,30 @@ fn observed_empty_early_exit_duplicate_and_nested_elements_are_distinct() {
             "inner context retains its actual parent"
         );
     }
+}
+
+#[trace("TC-1269", "FR-109-AC-15", "FR-107-AC-21", "FR-107-AC-23")]
+#[test]
+fn observed_only_over_filter_keeps_the_uncharged_outer_visit_actual() {
+    let report = run_observed(
+        "only(n in filter(n in seq(i in 0 .. 1: i): n = 0 implies false): true implies true)",
+    );
+    assert_eq!(
+        states(&report),
+        [
+            ConsequentState::Entered,
+            ConsequentState::Skipped,
+            ConsequentState::Entered
+        ]
+    );
+    let events = produced(&report);
+    let outer = events[2].context.as_ref().expect("actual Only body visit");
+    assert!(matches!(
+        outer.arena[outer.index].kind,
+        ConsequentContextKind::Element { index: 0 }
+    ));
+    assert_ne!(outer.index, events[0].context.as_ref().unwrap().index);
+    assert_ne!(outer.index, events[1].context.as_ref().unwrap().index);
 }
 
 #[trace("TC-1269", "FR-109-AC-16", "FR-107-AC-22")]
@@ -584,5 +632,93 @@ fn observed_source_and_admitted_package_share_native_recording() {
     assert_eq!(
         native_meter.admitted_charges(),
         ordinary_meter.admitted_charges()
+    );
+}
+
+#[trace("TC-1269", "FR-109-AC-16", "FR-107-AC-22")]
+#[test]
+fn observed_imported_bodies_keep_their_own_package_and_source() {
+    let mut request = request_with_body("g::probe(0) and g::probe(1)", &[("a", None)]);
+    let text = unit_and_packages()
+        .0
+        .replace(NO_CYCLE_BODY, "g::probe(0) and g::probe(1)")
+        .replace(
+            "model M =",
+            "import \"test/observed-library\" as g;\nmodel M =",
+        );
+    request.source = ClauseRunSource::Program {
+        identity: source(),
+        path: "clause-run.native".to_owned(),
+        bytes: text.into_bytes(),
+    };
+    request.dependencies = DependencyInput::new(vec![SuppliedLibrary {
+        identity: "test/observed-library".to_owned(),
+        source: fsl_foundation::SourceIdentity::new("library-authority", "library-source"),
+        path: "library.native".to_owned(),
+        bytes: b"language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; function probe using v(x: Int[0, 9]): Boolean pure { x = 0 implies true }".to_vec(),
+    }]).expect("dependency input");
+    let report = run_clause_observed(request, observation_limits()).expect("observed report");
+    assert_eq!(
+        states(&report),
+        [ConsequentState::Entered, ConsequentState::Skipped]
+    );
+    for event in produced(&report) {
+        assert_eq!(event.implication.source().authority(), "library-authority");
+        assert_eq!(event.implication.source().identity(), "library-source");
+        assert_eq!(event.consequent.source(), event.implication.source());
+        assert_eq!(
+            event.occurrence.as_ref().unwrap().node().package(),
+            "test/observed-library"
+        );
+        assert!(event.context.is_some());
+    }
+    assert_ne!(
+        produced(&report)[0].context.as_ref().unwrap().index,
+        produced(&report)[1].context.as_ref().unwrap().index
+    );
+}
+
+#[trace("TC-1269", "FR-109-AC-13", "FR-109-AC-17", "FR-107-AC-23")]
+#[test]
+fn observed_native_stops_and_direct_function_selection_remain_unavailable() {
+    let body = "forall(n in seq(i in 0 .. 3: i): true implies true)";
+    let ordinary = run_clause(request_with_body(body, &[("a", None)])).unwrap();
+    let total = ordinary
+        .usage
+        .evaluation_consumed
+        .iter()
+        .find(|(kind, _)| *kind == filament_exact::LimitKind::WorkUnits)
+        .unwrap()
+        .1;
+    for work in [0, total - 1] {
+        let mut request = request_with_body(body, &[("a", None)]);
+        request.accounting.work_units = work;
+        let observed = run_clause_observed(request, observation_limits()).unwrap();
+        assert_eq!(observed.disposition.truth(), None);
+        assert_eq!(
+            observed.consequent_source_events,
+            ConsequentSourceEvents::Unavailable
+        );
+        let mut request = request_with_body(body, &[("a", None)]);
+        request.accounting.work_units = work;
+        let reference = run_clause(request).unwrap();
+        same_usage(&observed.usage, &reference.usage);
+        assert_eq!(observed.witness, reference.witness);
+    }
+    let (mut request, snapshot) = no_cycle_request(&[("a", None)]);
+    request.selection = ClauseRunSelection::Function {
+        name: "isPositive".to_owned(),
+        arguments: vec![ClauseArgument {
+            parameter: "n".to_owned(),
+            value: ClauseArgumentValue::Integer(1),
+        }],
+        snapshot,
+        snapshot_path: None,
+    };
+    let report = run_clause_observed(request, observation_limits()).unwrap();
+    assert_eq!(report.disposition.truth(), Some(true));
+    assert_eq!(
+        report.consequent_source_events,
+        ConsequentSourceEvents::Unavailable
     );
 }

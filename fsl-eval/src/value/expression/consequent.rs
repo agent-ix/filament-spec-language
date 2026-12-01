@@ -32,9 +32,15 @@ pub enum ConsequentState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConsequentContextKind {
     /// A binder's body at its native zero-based visit position.
-    Element { index: u64 },
+    Element {
+        /// The actual zero-based position visited in the native domain.
+        index: u64,
+    },
     /// The actual selected function or effective-precondition body.
-    Call { body: OccurrenceKey },
+    Call {
+        /// The actual selected body occurrence, in its owning package.
+        body: OccurrenceKey,
+    },
 }
 
 /// An actual element/call context; its index in the arena identifies this visit.
@@ -330,8 +336,8 @@ mod tests {
             retained_bytes: u64::MAX,
             work_units: u64::MAX,
         });
-        assert!(observation.admit(1, 0));
-        assert!(!observation.admit(usize::MAX, 0));
+        observation.bytes = u64::MAX;
+        assert!(!observation.admit(1, 0));
         assert_eq!(
             observation.events(),
             Err(ConsequentObservationRefusal::Limit)

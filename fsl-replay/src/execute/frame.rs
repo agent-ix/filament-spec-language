@@ -258,6 +258,7 @@ pub fn replay_frame(
     sources.push(compiled.checked.source().clone());
     sources.extend(compiled.checked.libraries().iter().cloned());
     let run = CompiledRun {
+        consequent_limits: None,
         packages: &packages,
         model_limits: limits.spine.model,
         provisions: Provisions {

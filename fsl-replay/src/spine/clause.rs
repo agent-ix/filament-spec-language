@@ -3194,6 +3194,19 @@ fn observed_source_events(
                 )
             }
         };
+        let identity_bytes = implication
+            .source()
+            .authority()
+            .len()
+            .checked_add(implication.source().identity().len())
+            .and_then(|bytes| bytes.checked_add(consequent.source().authority().len()))
+            .and_then(|bytes| bytes.checked_add(consequent.source().identity().len()));
+        let Some(identity_bytes) = identity_bytes else {
+            return refusal(ConsequentObservationRefusal::Limit);
+        };
+        if let Err(failure) = observation.admit_output(identity_bytes, 0) {
+            return refusal(failure);
+        }
         if events.try_reserve_exact(1).is_err() {
             return refusal(ConsequentObservationRefusal::Limit);
         }
