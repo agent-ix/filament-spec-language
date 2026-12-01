@@ -43,6 +43,8 @@ mod unbounded;
 mod window;
 mod witness;
 
+pub(crate) use product_key::digital_clock_valuation;
+
 use ix_trace_rs::implements;
 
 /// Actual product-construction events on the current test thread.

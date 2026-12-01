@@ -319,6 +319,63 @@ pub(super) fn region(key: &RegionKey) -> EncodeResult<ProbabilityProductKey> {
     canonical_json(&product).map(ProbabilityProductKey::from_canonical_bytes)
 }
 
+/// Recover the producer's digital clock valuation from a previously emitted
+/// key. The checker performs the same derivation independently.
+#[implements("FR-204-AC-38")]
+pub(crate) fn digital_clock_valuation(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    key: &ProbabilityProductKey,
+) -> Option<fsl_eval::simulation::model::ClockValuation> {
+    use fsl_eval::simulation::model::TimedSystem;
+
+    let root: Value = serde_json::from_slice(key.as_bytes()).ok()?;
+    let digital = root.get(4)?.get(1)?;
+    if digital.get(0)?.as_str()? != "digital" {
+        return None;
+    }
+    let number = |value: &Value| {
+        value
+            .as_u64()
+            .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+    };
+    let scale = number(digital.get(3)?)?;
+    let encoded_clocks = digital.get(4)?.as_array()?;
+    let timed = TimedSystem::new(system, claim.subject.alias.as_str()).ok()?;
+    if encoded_clocks.len() != timed.places().len() {
+        return None;
+    }
+    let mut values = Vec::with_capacity(encoded_clocks.len());
+    for place in timed.places() {
+        let field = timed.model().clock(place.clock())?;
+        let owner = field.owner().original();
+        let declaring = fsl_semantics::model::key::model_node_key(
+            owner.package(),
+            "model",
+            "object_type",
+            owner.node(),
+        )
+        .ok()?;
+        let declaring = fsl_foundation::node_wire::node_key_to_json(&declaring).ok()?;
+        let receiver =
+            fsl_eval::simulation::model::reference_canonical_text(place.object()).ok()?;
+        let receiver: Value = serde_json::from_str(&receiver).ok()?;
+        let identity = json!([declaring, field.name(), receiver]);
+        let mut matching = encoded_clocks
+            .iter()
+            .filter(|clock| clock.get(0) == Some(&identity));
+        let encoded = matching.next()?;
+        if matching.next().is_some() {
+            return None;
+        }
+        let whole = number(encoded.get(1)?)?;
+        let ticks = filament_exact::Rational::from_integer(whole.into())
+            .div(&filament_exact::Rational::from_integer(scale.into()))?;
+        values.push(ticks);
+    }
+    Some(fsl_eval::simulation::model::ClockValuation::new(values))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
