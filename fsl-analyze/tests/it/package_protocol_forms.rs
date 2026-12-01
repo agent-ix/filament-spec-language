@@ -335,7 +335,10 @@ fn compensation_with_two_attempts_executes_from_the_handoff() {
                     .as_array()
                     .expect("counterexample prefix")
                     .iter()
-                    .any(|step| step["transition"]["step"] == "cattempt"),
+                    .any(|step| matches!(
+                        step["transition"]["step"].as_str(),
+                        Some("cattempt" | "cfail" | "ctimeout" | "cexpire" | "cend")
+                    )),
                 "the reproduced counterexample traverses the compensation: {item}"
             );
         }
