@@ -1131,9 +1131,10 @@ fn imported_dimensions_from_two_packages_match_u35() {
         Some("Dimension.identity"),
         "U35 refuses at the later Dimension.identity"
     );
-    assert!(
-        format!("{key:?}").contains("dimension/Time"),
-        "U35 names the repeated dimension identity: {key:?}"
+    assert_eq!(
+        (key.package.as_str(), key.node.as_str()),
+        ("acme/p", "ix://acme/p/dimension/Time"),
+        "U35 names the repeated dimension identity"
     );
 }
 

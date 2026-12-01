@@ -262,7 +262,7 @@ pub struct ParseMemberPathError;
 
 impl std::fmt::Display for ParseMemberPathError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("not a member path: it starts with $, TypeDefinition, PopulationDefinition, Operation, Relationship or constructs[], then .name and [n] steps")
+        f.write_str("not a member path: it starts with $, TypeDefinition, PopulationDefinition, Operation, Relationship, Variant, Field, Dimension or constructs[], then .name and [n] steps")
     }
 }
 
@@ -1933,6 +1933,19 @@ pub(crate) mod tests {
     use super::ModelRefusalCause;
     use filament_semantic_value::catalog::CatalogCode;
     use ix_trace_rs::trace;
+
+    /// FSpec FR-142-AC-20: the `Dimension` root parses and prints back.
+    #[trace("FSpec-FR-142-AC-20")]
+    #[test]
+    fn dimension_member_path_round_trips() {
+        let parsed: super::MemberPath = "Dimension.identity".parse().expect("well-formed");
+        assert_eq!(parsed.root(), super::MemberRoot::Dimension);
+        assert_eq!(parsed.to_string(), "Dimension.identity");
+        assert_eq!(
+            super::MemberPath::new(super::MemberRoot::Dimension).name("identity"),
+            parsed
+        );
+    }
 
     /// The spec's spelling parses to the typed path and prints back, and the
     /// reader's document location maps onto the same path.
