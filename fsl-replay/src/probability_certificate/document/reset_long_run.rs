@@ -1019,11 +1019,11 @@ fn source_scale(
     source_scale_with_budget(model, cx.limits, cx.cancel, &mut cx.meter, &mut cx.storage)
 }
 
-struct ScaleAdmission<'a> {
-    limits: ProbabilityDocumentLimits,
-    cancel: &'a Cancel,
-    meter: &'a mut filament_exact::Meter,
-    storage: &'a mut u64,
+pub(super) struct ScaleAdmission<'a> {
+    pub(super) limits: ProbabilityDocumentLimits,
+    pub(super) cancel: &'a Cancel,
+    pub(super) meter: &'a mut filament_exact::Meter,
+    pub(super) storage: &'a mut u64,
 }
 
 impl ScaleAdmission<'_> {
@@ -1489,17 +1489,8 @@ pub(super) fn source_clock_facts_with_budget(
     timed: &TimedSystem<'_, '_>,
     scale: u64,
     compared: &[&fsl_semantics::check::ClockConstraint],
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
+    cx: &mut ScaleAdmission<'_>,
 ) -> Result<SourceClockFacts, ProbabilityDocumentError> {
-    let mut cx = ScaleAdmission {
-        limits,
-        cancel,
-        meter,
-        storage,
-    };
     let count = timed.model().clocks().len();
     cx.reserve(count.saturating_mul(std::mem::size_of::<u64>()))?;
     let mut seeds = vec![0_u64; count];
@@ -1865,10 +1856,12 @@ fn source_graph(
         timed,
         scale,
         &compared,
-        cx.limits,
-        cx.cancel,
-        &mut cx.meter,
-        &mut cx.storage,
+        &mut ScaleAdmission {
+            limits: cx.limits,
+            cancel: cx.cancel,
+            meter: &mut cx.meter,
+            storage: &mut cx.storage,
+        },
     )?;
     let caps = facts.caps;
     cx.retained_fields = match projection {
@@ -3179,10 +3172,12 @@ pub(in crate::probability_certificate) fn replay(
             .map(|root| (&root.key, &root.binding, root.initial.as_ref())),
         &document.certificate.values,
         &bound,
-        limits,
-        cancel,
-        &mut cx.meter,
-        &mut cx.storage,
+        &mut ScaleAdmission {
+            limits,
+            cancel,
+            meter: &mut cx.meter,
+            storage: &mut cx.storage,
+        },
     )
 }
 

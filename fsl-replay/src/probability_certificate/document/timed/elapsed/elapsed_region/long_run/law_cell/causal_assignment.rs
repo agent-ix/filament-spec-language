@@ -18,8 +18,8 @@ fn anchored(cell: &LawCell, budget: &mut Budget<'_>) -> Result<Zone, Error> {
     let dim = old.checked_add(1).ok_or(Error::KeySizeOverflow)?;
     budget.matrix(dim)?;
     let mut bounds = vec![None; dim.checked_mul(dim).ok_or(Error::KeySizeOverflow)?];
-    for index in 0..dim {
-        bounds[index] = Some((Integer::from(0_u64), false));
+    for bound in bounds.iter_mut().take(dim) {
+        *bound = Some((Integer::from(0_u64), false));
     }
     bounds[1] = Some((Integer::from(cell.shift).neg(), false));
     for left in 0..old {
