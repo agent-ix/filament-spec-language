@@ -47,12 +47,25 @@ impl Budget<'_> {
         )
     }
 
+    #[track_caller]
     pub(super) fn retain(&mut self, bytes: usize) -> Result<(), Error> {
-        crate::probability_certificate::document::timed::reserve_storage(
+        let result = crate::probability_certificate::document::timed::reserve_storage(
             self.storage,
             bytes,
             self.limits,
-        )
+        );
+        #[cfg(feature = "test-support")]
+        if result.is_err() {
+            let at = std::panic::Location::caller();
+            eprintln!(
+                "Replay General retain denial: {}:{} retained={} next={}",
+                at.file(),
+                at.line(),
+                self.storage,
+                bytes
+            );
+        }
+        result
     }
 
     fn integer(&self, value: &Integer) -> Result<(), Error> {
@@ -66,6 +79,7 @@ impl Budget<'_> {
         Ok(())
     }
 
+    #[track_caller]
     fn matrix(&mut self, dim: usize) -> Result<(), Error> {
         let cells = dim.checked_mul(dim).ok_or(Error::KeySizeOverflow)?;
         self.work(cells)?;

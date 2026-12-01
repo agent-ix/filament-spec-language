@@ -24,6 +24,18 @@ fn checked_subject(
     Result<(crate::GeneralLongRunDocument, SourceGraph, Bound), ExactProbabilityCertificateCheck>,
     Error,
 > {
+    macro_rules! phase {
+        ($name:literal) => {
+            #[cfg(feature = "test-support")]
+            eprintln!(
+                "Replay General phase={} retained={} certificate_bytes={}",
+                $name,
+                budget.storage,
+                bytes.len()
+            );
+        };
+    }
+    phase!("identity");
     let identity = document::general_long_run::identity_with_budget(
         bytes,
         budget.limits,
@@ -63,6 +75,7 @@ fn checked_subject(
     {
         return Err(unavailable());
     }
+    phase!("grid");
     let grid = grid::reconstruct(&timed, original, budget)?;
     let minimum = matches!(bound, Bound::AtLeast(_));
     let expected_optimization = if minimum {
@@ -75,6 +88,7 @@ fn checked_subject(
     } else {
         crate::ProbabilityLimitReading::Limsup
     };
+    phase!("document");
     let offered = document::general_long_run::read_with_metadata(
         bytes,
         budget.limits,
@@ -119,6 +133,7 @@ fn checked_subject(
     )? {
         return Err(Error::ObjectiveMismatch);
     }
+    phase!("source");
     let graph = enumerate_every_free(&timed, original, grid.scale, &grid.caps, budget)?;
     for (key, node) in &graph.nodes {
         budget.work(1)?;
@@ -130,6 +145,7 @@ fn checked_subject(
     }
     // An unknown continuation is not a physical lock or a payoff. Whole
     // support existence is independent of fairness and selected routing.
+    phase!("continuation");
     let continuation = continuation::classify(&graph, budget)?;
     let locks = graph.physical_lock_keys(&timed, grid.scale, budget)?;
     if graph.nodes.keys().any(|key| {
@@ -137,15 +153,18 @@ fn checked_subject(
     }) {
         return Err(unavailable());
     }
+    phase!("routing");
     if let Some(rejection) = graph.check_routing(&timed, original, &offered, budget)? {
         return Ok(Err(ExactProbabilityCertificateCheck::Rejected(rejection)));
     }
+    phase!("components");
     let components = graph.accepting_components(&timed, original, grid.scale, budget)?;
     // The family fixes the entire positive full-support cover recipe. Its
     // independently derived c_delta precedes every geometric error choice;
     // optimal cores may omit original fairness and observations.
     let half =
         Rational::new(Integer::from(1_u64), Integer::from(2_u64)).map_err(|_| unavailable())?;
+    phase!("realization");
     for (component, core) in components.iter().zip(&offered.certificate.components) {
         if realization::controller(
             &graph, component, core, minimum, &half, &half, grid.scale, budget,

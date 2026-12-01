@@ -1256,6 +1256,20 @@ impl SourceGraph {
             node.tail,
             budget,
         );
+        #[cfg(feature = "test-support")]
+        if let Err(error) = &result {
+            let stage = match node.control {
+                GeneralLongRunControl::Ready { .. } => "ready",
+                GeneralLongRunControl::Free { .. } => "free",
+                GeneralLongRunControl::Given { .. } => "given",
+                GeneralLongRunControl::Fire { .. } => "fire",
+                GeneralLongRunControl::Wait { .. } => "wait",
+                GeneralLongRunControl::Tied { .. } => "tied",
+                GeneralLongRunControl::Operation { .. } => "operation",
+            };
+            eprintln!("Replay General source key denial: states={} edges={} retained={} stage={} error={:?}",
+                self.nodes.len(), self.edges, budget.storage, stage, error);
+        }
         #[cfg(test)]
         if result.is_err() {
             let (stage, reference_bytes) = match &node.control {
