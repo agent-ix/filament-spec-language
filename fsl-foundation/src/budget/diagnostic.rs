@@ -10,6 +10,7 @@ use alloc::sync::{Arc, Weak};
 use alloc::vec;
 use alloc::vec::Vec;
 use filament_exact::{Cancel, CancelCause, Charge, Meter, ScalarLimits};
+use ix_trace_rs::implements;
 
 /// The admitted usage of one diagnostic owner, separate from verdict usage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,6 +33,7 @@ pub struct VerdictCancellation {
 impl VerdictCancellation {
     /// Capture the request's actual tripped state at the verdict boundary.
     #[must_use]
+    #[implements("FR-226-AC-13", "FR-276-AC-4")]
     pub fn capture(request: &Cancel) -> Self {
         Self {
             observed: request.tripped(),
@@ -40,6 +42,7 @@ impl VerdictCancellation {
 
     /// The genuine verdict-phase cancellation, if any.
     #[must_use]
+    #[implements("FR-226-AC-13")]
     pub fn cause(self) -> Option<CancelCause> {
         self.observed
     }
@@ -79,6 +82,7 @@ impl core::ops::DerefMut for DiagnosticMeter {
 impl DiagnosticMeter {
     /// The admitted request-wide usage, including this meter's work.
     #[must_use]
+    #[implements("FR-226-AC-13")]
     pub fn usage(&self) -> DiagnosticUsage {
         self.owner.usage()
     }
@@ -107,6 +111,7 @@ impl DiagnosticBudget {
     /// acquiring diagnostic polls or a diagnostic tripped state itself. The
     /// weak observer link avoids a cancellation-owner reference cycle.
     #[must_use]
+    #[implements("FR-226-AC-13")]
     pub fn new(retained_bytes: u64, accounting: ScalarLimits, request_cancel: &Cancel) -> Self {
         let request_cancel = request_cancel.clone();
         let cancel = Arc::new_cyclic(|weak: &Weak<Cancel>| {
@@ -124,12 +129,14 @@ impl DiagnosticBudget {
     }
 
     /// Charge retained storage before allocation, preserving the native stop.
+    #[implements("FR-226-AC-13")]
     pub fn retain(&self, bytes: u64) -> Result<(), BudgetStop> {
         self.budget.charge(Setting::AnalysisRetainedBytes, bytes)
     }
 
     /// A native expression meter drawing on this diagnostic owner's work.
     #[must_use]
+    #[implements("FR-226-AC-13")]
     pub fn meter(&self) -> DiagnosticMeter {
         DiagnosticMeter {
             meter: self.budget.meter(),
@@ -138,6 +145,7 @@ impl DiagnosticBudget {
     }
 
     /// Charge diagnostic traversal work using the kernel's actual charge type.
+    #[implements("FR-226-AC-13")]
     pub fn charge(&self, charge: Charge) -> Result<(), BudgetStop> {
         let result = self.meter().charge(charge);
         match (result, self.cancel.tripped()) {
@@ -148,12 +156,14 @@ impl DiagnosticBudget {
     }
 
     /// Cancel this diagnostic owner without cancelling the verdict/request.
+    #[implements("FR-226-AC-13")]
     pub fn cancel(&self, cause: CancelCause) {
         self.cancel.cancel(cause);
     }
 
     /// The cause observed by a diagnostic charge, if one has stopped on it.
     #[must_use]
+    #[implements("FR-226-AC-13")]
     pub fn cancellation_cause(&self) -> Option<CancelCause> {
         self.cancel.tripped()
     }
@@ -163,18 +173,21 @@ impl DiagnosticBudget {
     /// This is not the request's token. The evaluator retains the grant while
     /// using the token, so request-cause forwarding remains live.
     #[must_use]
+    #[implements("FR-226-AC-13")]
     pub fn cancellation_token(&self) -> Cancel {
         (*self.cancel).clone()
     }
 
     /// The actual retained-byte grant, retaining its existing setting name.
     #[must_use]
+    #[implements("FR-226-AC-13")]
     pub fn retained_bound(&self) -> u64 {
         self.budget.bound(Setting::AnalysisRetainedBytes)
     }
 
     /// Snapshot the cumulative admitted work and retained bytes of this owner.
     #[must_use]
+    #[implements("FR-226-AC-13")]
     pub fn usage(&self) -> DiagnosticUsage {
         DiagnosticUsage {
             work_units: self.budget.work_scope().consumed_work(),

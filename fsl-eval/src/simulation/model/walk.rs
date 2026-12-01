@@ -144,6 +144,7 @@ impl CandidateCount {
         Ok(())
     }
 
+    #[implements("FR-226-AC-13")]
     pub(super) fn scoped(max: u64, system: &ModelSystem<'_>) -> Self {
         let mut budget = Self::new(max);
         if let Some(diagnostic) = &system.diagnostic_budget {

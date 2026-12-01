@@ -3594,6 +3594,7 @@ fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
 }
 
 #[implements("FR-281-AC-1")]
+#[implements("FR-226-AC-13", "FR-276-AC-4")]
 fn run(
     engines: &Engines,
     item: AnalyzeItem<'_>,

@@ -3205,6 +3205,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// variant to a Boolean verdict.
     #[deny(clippy::wildcard_enum_match_arm)]
     #[implements("FR-063-AC-7")]
+    #[implements("FR-226-AC-13")]
     fn evaluate_loop_value(
         &self,
         body: &fsl_semantics::source::CheckedBody,
@@ -3254,6 +3255,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// `body` with `frame`, read over `observation`.
+    #[implements("FR-226-AC-13")]
     fn evaluate_in(
         &self,
         body: &fsl_semantics::source::CheckedBody,
@@ -3274,6 +3276,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Evaluate a protocol expression that yields a value rather than a
     /// Boolean predicate (FR-390, FR-731).
+    #[implements("FR-226-AC-13")]
     fn evaluate_value_in(
         &self,
         body: &fsl_semantics::source::CheckedBody,
@@ -3293,6 +3296,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// Evaluate an admitted native value slot with precisely its required binders.
+    #[implements("FR-226-AC-13")]
     fn evaluate_package_value(
         &self,
         slot: &crate::value::ProtocolSlot,
@@ -3360,6 +3364,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// Evaluate an admitted package predicate, including a choice case guard.
+    #[implements("FR-226-AC-13")]
     pub(super) fn evaluate_package_slot(
         &self,
         slot: &crate::value::ProtocolSlot,
@@ -3379,6 +3384,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// Evaluate the package finish constraint over its finish record.
+    #[implements("FR-226-AC-13")]
     pub(super) fn evaluate_package_finish(
         &self,
         frame: Vec<Option<Value>>,
@@ -3520,6 +3526,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// FR-211 and ADR-027 PD-1: the class of `state`. A state with no live
     /// instance is intended; otherwise the protocol's `terminal` member
     /// decides, read through the one clause evaluator.
+    #[implements("FR-226-AC-13")]
     fn classify(
         &self,
         state: &ProtocolState<M>,

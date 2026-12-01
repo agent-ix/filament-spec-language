@@ -18,6 +18,7 @@
 use filament_exact::Value;
 use filament_semantic_value::protocol::{ChannelDelivery, ChannelOverflow, LossSelector};
 use fsl_semantics::source::ProtocolNodeId;
+use ix_trace_rs::implements;
 
 use super::identity::{
     DeliveryIdentity, MessageOccurrence, ProtocolTransition, QueueEvent, QueueFlow, Removal,
@@ -119,6 +120,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// The queue `payload` goes to on channel `channel`: its FIFO key's
     /// value for a `fifo` channel, none for an `unordered` one. `Err` holds
     /// the finding of a key the evaluator does not decide.
+    #[implements("FR-226-AC-13")]
     fn queue_key(
         &self,
         channel: usize,

@@ -250,6 +250,7 @@ impl CertificateChecker {
 impl<T: SubjectTransition> ModelCheckRecord<T> {
     /// The request cancellation captured before late diagnostic work, when
     /// this settlement has a separate diagnostic phase.
+    #[implements("FR-226-AC-13")]
     pub fn verdict_cancellation(&self) -> Option<fsl_foundation::budget::VerdictCancellation> {
         self.verdict_cancellation
     }
@@ -488,6 +489,7 @@ pub fn settle_model_check_over_stutter_closure(
 /// production [`replay_protocol_trace`]).
 ///
 /// [`replay_protocol_trace`]: crate::model_check::replay::replay_protocol_trace
+#[implements("FR-226-AC-13")]
 pub fn settle_protocol_check(
     outcome: &ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,

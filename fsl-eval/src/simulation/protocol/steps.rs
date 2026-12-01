@@ -26,6 +26,7 @@ use filament_semantic_value::protocol::AccessOrdering;
 use fsl_semantics::source::{
     CheckedBody, CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId,
 };
+use ix_trace_rs::implements;
 
 use super::access::{
     EnabledApplication, EnabledReader, InstanceAccess, StateWeakAccesses, ThreadAttempt,
@@ -1486,6 +1487,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// ST-7's enabledness: the join policy holds over the dispositions of
     /// the labels it awaits, a branch counting once `completed`.
+    #[implements("FR-226-AC-13")]
     fn join_enabled(
         &self,
         instance: &Instance,

@@ -1155,6 +1155,7 @@ impl ModelSystem<'_> {
     /// states; initial-model admission and retained model storage remain the
     /// caller's responsibility.
     #[must_use]
+    #[implements("FR-226-AC-13")]
     pub fn for_diagnostics(
         mut self,
         budget: &fsl_foundation::budget::DiagnosticBudget,
@@ -1295,6 +1296,7 @@ impl ModelSystem<'_> {
 
     /// A fresh evaluation meter, sharing the diagnostic owner's work when
     /// installed, otherwise the probability item's work when applicable.
+    #[implements("FR-226-AC-13")]
     pub fn fresh_meter(&self) -> filament_exact::Meter {
         if let Some(budget) = &self.diagnostic_budget {
             return filament_exact::Meter::clone(&budget.meter());
