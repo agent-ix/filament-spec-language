@@ -88,7 +88,7 @@ fn at(binder: Option<usize>, spans: &ExpressionSpans, location: &Location) -> Op
 /// clause's form spans by declaration index.
 #[implements("FR-096-AC-1", "FR-495-AC-6", "FR-495-AC-9")]
 fn resolve<'s, 'd>(
-    span_at: impl Fn(&ExpressionSpans, &Location) -> Option<Span>,
+    mut span_at: impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
     document: Document<'d>,
     spans: impl Fn(usize) -> Option<&'s DeclarationSpans>,
     clause_spans: impl Fn(usize) -> Option<&'s DeclarationSpans>,
@@ -656,12 +656,28 @@ impl FslCheckedGraph {
             .map(SourceRegionRef::to_owned_region)
     }
 
-    /// Resolve one exact occurrence without allocating copies of source labels.
+    /// Resolve one exact occurrence while borrowing source labels. Span lookup
+    /// uses the ordinary reach cache; bounded callers use
+    /// [`Self::occurrence_region_ref_with`] instead.
     #[implements("FR-107-AC-23", "FR-109-AC-17")]
     pub fn occurrence_region_ref(
         &self,
         node: &filament_exact::NodeKey,
         origin: &filament_exact::Origin,
+    ) -> Option<SourceRegionRef<'_>> {
+        self.occurrence_region_ref_with(node, origin, &mut |spans, location| {
+            at(None, spans, location)
+        })
+    }
+
+    /// Resolve the same occurrence with the caller's span lookup, allowing an
+    /// admitted path without reach-cache entries. Document ownership and
+    /// embedding still use this resolver.
+    pub fn occurrence_region_ref_with(
+        &self,
+        node: &filament_exact::NodeKey,
+        origin: &filament_exact::Origin,
+        span_at: &mut impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
     ) -> Option<SourceRegionRef<'_>> {
         if let Some(span) = self.parameter_span(node.clone(), origin) {
             let function_index = (0..self.function_sources.len())
@@ -677,7 +693,7 @@ impl FslCheckedGraph {
         if let Some(region) = self.clause_declaration_region_ref(node, origin) {
             return Some(region);
         }
-        self.region_ref(self.occurrence(node.clone(), origin)?)
+        self.region_ref_with(self.occurrence(node.clone(), origin)?, span_at)
     }
 
     /// FR-096: the region of the checked unit that `location` names, by the
@@ -691,8 +707,16 @@ impl FslCheckedGraph {
 
     #[implements("FR-107-AC-23", "FR-096-AC-1")]
     fn region_ref(&self, location: &Location) -> Option<SourceRegionRef<'_>> {
+        self.region_ref_with(location, |spans, location| at(None, spans, location))
+    }
+
+    fn region_ref_with(
+        &self,
+        location: &Location,
+        span_at: impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
+    ) -> Option<SourceRegionRef<'_>> {
         resolve(
-            |spans, location| at(None, spans, location),
+            span_at,
             Document {
                 source: &self.source,
                 embedding: self.embedding.as_deref(),

@@ -270,6 +270,110 @@ fn observation_limits() -> ConsequentObservationLimits {
     }
 }
 
+fn native_observation(
+    body: &str,
+    limits: ConsequentObservationLimits,
+) -> (
+    fsl_package::CheckedPackage,
+    fsl_eval::value::ConsequentObservation,
+) {
+    let request = request_with_body(body, &[("a", None)]);
+    let text = event_unit(body);
+    let package = compose(
+        source(),
+        "clause-run.native",
+        text.as_bytes(),
+        &request.packages,
+        &DependencyInput::default(),
+        SpineLimits::default(),
+    )
+    .unwrap()
+    .package;
+    let clause = package.graph().state_clause("NoCycle").unwrap();
+    let observations = no_cycle_observations(
+        clause.identity(),
+        node_environment(package.graph().scope().types(), clause.context(), &["a"]),
+        node_reference(clause.context(), "a"),
+    );
+    let mut evaluation = package
+        .evaluate_clause_observed(
+            &QualifiedName::unqualified("NoCycle").unwrap(),
+            &observations,
+            &mut Meter::new(default_accounting(100_000)),
+            limits,
+        )
+        .unwrap();
+    (package, evaluation.take_consequent_observation().unwrap())
+}
+
+#[trace("FR-107-AC-23", "FR-109-AC-17", "FR-096-AC-1")]
+#[test]
+fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
+    use fsl_eval::value::ConsequentObservationRefusal;
+    use std::mem::size_of;
+    let (package, recorded) =
+        native_observation("true and (true implies true)", observation_limits());
+    let occurrence = recorded.events().unwrap()[0].implication.clone();
+    let expected = package
+        .graph()
+        .occurrence_region(occurrence.node().clone(), occurrence.origin())
+        .unwrap();
+    let depth = package
+        .graph()
+        .occurrence(occurrence.node().clone(), occurrence.origin())
+        .unwrap()
+        .depth();
+    assert!(depth > 0);
+    let capacity = depth.next_power_of_two();
+    let growths = u64::from(capacity.trailing_zeros()) + 1;
+    let pending_bytes = size_of::<&fsl_semantics::CheckedGraph>();
+    let scratch_bytes = pending_bytes + capacity * size_of::<usize>();
+    let label_bytes = expected.source().authority().len() + expected.source().identity().len();
+    let exact_bytes = u64::try_from(scratch_bytes + label_bytes).unwrap();
+    let exact_work = 2 * u64::try_from(depth).unwrap() + 4;
+    let _ = allocation_counter::measure(|| {});
+    for (bytes, work, allocations, completes) in [
+        (0, exact_work, 0, false),
+        (
+            u64::try_from(pending_bytes + size_of::<usize>() - 1).unwrap(),
+            exact_work,
+            1,
+            false,
+        ),
+        (exact_bytes - 1, exact_work, 1 + growths, false),
+        (exact_bytes, exact_work - 1, 1 + growths, false),
+        (exact_bytes, exact_work, 3 + growths, true),
+    ] {
+        // CheckedGraph cloning resets every derived ExpressionSpans reach cache.
+        let cold = package.graph().clone();
+        let (_, mut observation) = native_observation(
+            "true",
+            ConsequentObservationLimits {
+                retained_bytes: bytes,
+                work_units: work,
+            },
+        );
+        assert!(observation.events().unwrap().is_empty());
+        let mut result = None;
+        let measured = allocation_counter::measure(|| {
+            result = Some(super::super::observed_region(
+                &cold,
+                &occurrence,
+                &mut observation,
+            ))
+        });
+        assert_eq!(
+            measured.count_total, allocations,
+            "bytes={bytes}, work={work}: only admitted path/owner buffers and labels may allocate"
+        );
+        if completes {
+            assert_eq!(result.unwrap().unwrap(), Some(expected.clone()));
+        } else {
+            assert_eq!(result.unwrap(), Err(ConsequentObservationRefusal::Limit));
+        }
+    }
+}
+
 fn same_usage(actual: &crate::spine::ClauseRunUsage, expected: &crate::spine::ClauseRunUsage) {
     assert_eq!(actual.admission_consumed, expected.admission_consumed);
     assert_eq!(actual.evaluation_consumed, expected.evaluation_consumed);

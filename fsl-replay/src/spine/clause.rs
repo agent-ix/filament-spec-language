@@ -3238,9 +3238,22 @@ fn observed_region(
     while let Some(owner) = pending.pop() {
         observation.admit_output(0, 1)?;
         if owner.package_name() == occurrence.node().package() {
-            if let Some(region) =
-                owner.occurrence_region_ref(occurrence.node(), occurrence.origin())
-            {
+            let mut failure = None;
+            let region = owner.occurrence_region_ref_with(
+                occurrence.node(),
+                occurrence.origin(),
+                &mut |spans, location| match observed_span(spans, location, observation) {
+                    Ok(span) => span,
+                    Err(cause) => {
+                        failure = Some(cause);
+                        None
+                    }
+                },
+            );
+            if let Some(failure) = failure {
+                return Err(failure);
+            }
+            if let Some(region) = region {
                 if selected
                     .as_ref()
                     .is_some_and(|previous| previous != &region)
@@ -3259,6 +3272,32 @@ fn observed_region(
     selected
         .map(|region| observation.copy_region(region))
         .transpose()
+}
+
+fn observed_span(
+    spans: &fsl_forms::ExpressionSpans,
+    location: &filament_semantic_value::location::ExpressionLocation,
+    observation: &mut fsl_eval::value::ConsequentObservation,
+) -> Result<Option<fsl_foundation::Span>, fsl_eval::value::ConsequentObservationRefusal> {
+    use fsl_eval::value::ConsequentObservationRefusal;
+    observation.admit_output(0, 1)?;
+    let mut path = Vec::new();
+    let mut ancestry = location.ancestry();
+    for _ in 0..location.depth() {
+        observation.admit_output(0, 1)?;
+        let Some((_, index)) = ancestry.next() else {
+            return Ok(None);
+        };
+        observation.reserve_output(&mut path)?;
+        path.push(index);
+    }
+    path.reverse();
+    let work = u64::try_from(path.len())
+        .ok()
+        .and_then(|length| length.checked_add(1))
+        .ok_or(ConsequentObservationRefusal::Limit)?;
+    observation.admit_output(0, work)?;
+    Ok(spans.at(&path))
 }
 
 /// [`check_clause`]'s report, with the observations admission produced

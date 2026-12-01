@@ -1429,6 +1429,7 @@ dependencies = [
 name = "fsl-replay"
 version = "0.3.0"
 dependencies = [
+ "allocation-counter",
  "base64 0.22.1",
  "filament-checked",
  "filament-contract-model",
