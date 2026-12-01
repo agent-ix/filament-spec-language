@@ -691,7 +691,7 @@ pub fn protocol_view<'p>(
 /// # Errors
 ///
 /// [`ViewRefusal`] as [`protocol_view`] or [`control_body`].
-#[implements("FR-1048-AC-2", "FR-1048-AC-4")]
+#[implements("FR-1048-AC-2", "FR-1048-AC-4", "FR-1048-AC-8")]
 pub fn protocol_execution_view<'p>(
     package: &'p CheckedPackageV2,
     protocol: &CheckedNodeId,
@@ -864,6 +864,7 @@ fn declaration_ordinals(
 /// Returns the native view refusal for missing members, duplicate ancestry
 /// or a control outside the named protocol's run tree.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1048-AC-2", "FR-1048-AC-4", "FR-1048-AC-8")]
 pub(crate) fn control_site_path(
     package: &CheckedPackageV2,
     protocol: &str,
@@ -876,6 +877,7 @@ pub(crate) fn control_site_path(
 
 /// Every static control path, derived once from the admitted run topology.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1048-AC-2", "FR-1048-AC-4", "FR-1048-AC-8")]
 fn control_site_paths(
     package: &CheckedPackageV2,
     protocol: &str,
