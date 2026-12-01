@@ -627,7 +627,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         complete.keys(),
         "no node is removed, reindexed or assigned an earlier requirement ordinal"
     );
-    let admitted = crate::read_checked_package_v2(
+    let admitted = crate::checked_v2::read_checked_package_v2(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
