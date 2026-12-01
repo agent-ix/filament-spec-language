@@ -4622,7 +4622,7 @@ mod tests {
     fn a_library_limit_names_stage_limits_in_replay_output_only() {
         let library = || CompileRefusal::Dependency {
             path: vec![fsl_semantics::library::LibraryName::new("lib/a".to_owned()).unwrap()],
-            refusal: Box::new(CompileRefusal::Limit(LimitExceeded::new(
+            refusal: crate::spine::NestedRefusal::new(CompileRefusal::Limit(LimitExceeded::new(
                 Setting::S1Tokens,
                 3,
                 4,

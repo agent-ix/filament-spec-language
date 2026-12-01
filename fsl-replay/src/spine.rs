@@ -477,7 +477,7 @@ pub enum CompileRefusal {
         /// library that refused, that library last.
         path: Vec<LibraryName>,
         /// The library's own refusal; never itself a `Dependency`.
-        refusal: Box<CompileRefusal>,
+        refusal: NestedRefusal,
     },
     /// E4: the link step refused the unit's dependency closure.
     #[error("{0}")]
@@ -495,6 +495,68 @@ pub enum CompileRefusal {
     /// (ADR-011 §2.3).
     #[error("the checked-package/v2 wire would omit {} node(s)", .0.len())]
     Omitted(Vec<OmittedNode>),
+}
+
+/// A library's own refusal, held under its [`CompileRefusal::Dependency`].
+/// A refusal nested under many imports is a chain of these: dropping one
+/// walks the chain from a loop, so a deep chain never recurses. The owner
+/// is a newtype because `CompileRefusal` itself is taken apart by value.
+#[derive(Debug)]
+pub struct NestedRefusal(Box<CompileRefusal>);
+
+impl NestedRefusal {
+    /// Hold `refusal`.
+    pub fn new(refusal: CompileRefusal) -> Self {
+        Self(Box::new(refusal))
+    }
+
+    /// The held refusal, boxed.
+    pub fn into_boxed(mut self) -> Box<CompileRefusal> {
+        std::mem::replace(&mut self.0, Box::new(CompileRefusal::Omitted(Vec::new())))
+    }
+}
+
+impl From<Box<CompileRefusal>> for NestedRefusal {
+    fn from(refusal: Box<CompileRefusal>) -> Self {
+        Self(refusal)
+    }
+}
+
+impl AsRef<CompileRefusal> for NestedRefusal {
+    fn as_ref(&self) -> &CompileRefusal {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for NestedRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&*self.0, formatter)
+    }
+}
+
+impl std::ops::Deref for NestedRefusal {
+    type Target = CompileRefusal;
+    fn deref(&self) -> &CompileRefusal {
+        &self.0
+    }
+}
+
+impl Drop for NestedRefusal {
+    /// Each held refusal is emptied of its own nested refusal before it is
+    /// dropped, so the drop that follows finds nothing to descend into.
+    #[ix_trace_rs::implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        let mut next =
+            std::mem::replace(&mut self.0, Box::new(CompileRefusal::Omitted(Vec::new())));
+        while let CompileRefusal::Dependency { refusal, .. } = &mut *next {
+            let inner = std::mem::replace(
+                &mut refusal.0,
+                Box::new(CompileRefusal::Omitted(Vec::new())),
+            );
+            drop(next);
+            next = inner;
+        }
+    }
 }
 
 impl CompileRefusal {

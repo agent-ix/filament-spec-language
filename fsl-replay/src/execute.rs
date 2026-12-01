@@ -3562,7 +3562,7 @@ mod external_package_bound_tests {
         let nested = ReplayRefusal::Recompile {
             refusal: Box::new(CompileRefusal::Dependency {
                 path: vec![LibraryName::new("test/z").expect("a library name")],
-                refusal: Box::new(CompileRefusal::Limit(crossing())),
+                refusal: crate::spine::NestedRefusal::new(CompileRefusal::Limit(crossing())),
             }),
             pointer: None,
         };
@@ -3605,9 +3605,9 @@ mod deep_dependency_tests {
     use ix_trace_rs::trace;
 
     /// FR-356-AC-5: `replay_input_limit` sees through a 100,000-deep
-    /// dependency chain on a 512 KiB stack (the chain is leaked: dropping a
-    /// boxed refusal chain is a separate, derived recursion).
-    #[trace("FR-356-AC-5")]
+    /// dependency chain on a 512 KiB stack, and dropping the chain is
+    /// iterative too (FR-356-AC-8).
+    #[trace("FR-356-AC-5", "FR-356-AC-8")]
     #[test]
     fn replay_input_limit_walks_a_deep_dependency_chain_on_a_small_stack() {
         std::thread::Builder::new()
@@ -3622,7 +3622,6 @@ mod deep_dependency_tests {
                     };
                 }
                 assert!(replay_input_limit(&refusal).is_some());
-                std::mem::forget(refusal);
             })
             .expect("the thread starts")
             .join()

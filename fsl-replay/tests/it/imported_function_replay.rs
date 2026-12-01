@@ -574,7 +574,7 @@ fn supplied_dependency_internal_lists_reach_the_library_semantic_owner() {
         panic!("the refusal names its library owner: {refusal:?}")
     };
     assert_eq!(path[0].as_str(), "test/units");
-    let fsl_replay::CompileRefusal::Check { refusals, .. } = *refusal else {
+    let fsl_replay::CompileRefusal::Check { refusals, .. } = *refusal.into_boxed() else {
         panic!("the library semantic checker refuses: {refusal:?}")
     };
     let fsl_semantics::check::CheckCause::Refinement(refusal) = &*refusals[0].cause else {

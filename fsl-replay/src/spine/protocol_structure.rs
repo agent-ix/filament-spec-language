@@ -223,25 +223,7 @@ impl<'p> Reader<'p> {
         id: &CheckedNodeId,
         within: &mut Vec<CheckedNodeId>,
     ) -> Result<(), StructureError> {
-        enum Task {
-            Enter(CheckedNodeId),
-            Leave,
-        }
-        let mut tasks = vec![Task::Enter(id.clone())];
-        while let Some(task) = tasks.pop() {
-            match task {
-                Task::Enter(id) => {
-                    within.push(id.clone());
-                    let children = self.visit(&id, within)?;
-                    tasks.push(Task::Leave);
-                    tasks.extend(children.into_iter().rev().map(Task::Enter));
-                }
-                Task::Leave => {
-                    within.pop();
-                }
-            }
-        }
-        Ok(())
+        preorder(id, within, |id, within| self.visit(id, within))
     }
 
     /// Record the events of `id` (already pushed onto `within`) and name its
@@ -457,6 +439,35 @@ impl<'p> Reader<'p> {
     }
 }
 
+/// Visit `root` and then each node `visit` names, in pre-order, from an
+/// explicit heap stack. `within` holds the path of nodes being visited: a
+/// node is pushed before its visit and popped once its children are done.
+fn preorder<E>(
+    root: &CheckedNodeId,
+    within: &mut Vec<CheckedNodeId>,
+    mut visit: impl FnMut(&CheckedNodeId, &mut Vec<CheckedNodeId>) -> Result<Vec<CheckedNodeId>, E>,
+) -> Result<(), E> {
+    enum Task {
+        Enter(CheckedNodeId),
+        Leave,
+    }
+    let mut tasks = vec![Task::Enter(root.clone())];
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Enter(id) => {
+                within.push(id.clone());
+                let children = visit(&id, within)?;
+                tasks.push(Task::Leave);
+                tasks.extend(children.into_iter().rev().map(Task::Enter));
+            }
+            Task::Leave => {
+                within.pop();
+            }
+        }
+    }
+    Ok(())
+}
+
 impl GlobalStructure {
     /// The structure of the protocol clause `protocol`, from its FR-519
     /// view and causal relation (PA-3, PA-9). The caller has already
@@ -641,4 +652,75 @@ pub fn arena_names(
         view.clause().clone(),
         premises,
     ))
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn node(ordinal: u64) -> CheckedNodeId {
+        CheckedNodeId {
+            package: "p".into(),
+            path: Vec::new(),
+            ordinal,
+        }
+    }
+
+    /// FR-356-AC-5: `preorder`, the driver of `Reader::walk`, visits a
+    /// 100,000-deep chain of nodes on a 512 KiB stack, with the path of
+    /// open nodes growing to the full depth.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn preorder_walks_a_deep_chain_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut within = Vec::new();
+                let mut deepest = 0;
+                let mut visited = 0_u64;
+                let result: Result<(), ()> = preorder(&node(0), &mut within, |id, within| {
+                    visited += 1;
+                    deepest = deepest.max(within.len());
+                    Ok(if id.ordinal < 100_000 {
+                        vec![node(id.ordinal + 1)]
+                    } else {
+                        Vec::new()
+                    })
+                });
+                assert_eq!(result, Ok(()));
+                assert_eq!((visited, deepest), (100_001, 100_001));
+                assert!(within.is_empty());
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
+    }
+
+    /// FR-356-AC-5: `Reader::integer` finds the literal at the bottom of a
+    /// 100,000-deep aggregate on a 512 KiB stack. The term is leaked:
+    /// dropping it is the contract model's derived recursion.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn integer_reads_through_a_deep_aggregate_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut term = CheckedTerm::Literal {
+                    type_id: node(0),
+                    value_kind: LiteralKind::Integer,
+                    value: serde_json::Value::String("7".to_owned()),
+                };
+                for _ in 0..100_000 {
+                    term = CheckedTerm::Aggregate {
+                        members: vec![term],
+                    };
+                }
+                assert_eq!(Reader::integer(&term), Some(7));
+                std::mem::forget(term);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the read does not overflow the stack");
+    }
 }

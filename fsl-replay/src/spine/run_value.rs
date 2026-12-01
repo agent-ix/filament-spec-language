@@ -1501,9 +1501,90 @@ fn pair<const N: usize>(members: [(&str, Json); N]) -> Json {
 }
 
 fn order_key(form: &Json) -> Vec<u8> {
-    let mut normalized = form.clone();
+    let mut normalized = clone_form(form);
     normalize_decimals(&mut normalized);
-    normalized.to_string().into_bytes()
+    let text = print_form(&normalized);
+    fsl_foundation::node_wire::discard_node_json(normalized);
+    text.into_bytes()
+}
+
+/// A copy of `form`, built from an explicit stack so a form of any depth
+/// runs on a small native stack.
+fn clone_form(form: &Json) -> Json {
+    /// What is left to copy: a source value, or the container to close.
+    enum Task<'a> {
+        Copy(&'a Json),
+        CloseArray(usize),
+        CloseObject(&'a Map<String, Json>),
+    }
+    let mut tasks = vec![Task::Copy(form)];
+    let mut done: Vec<Json> = Vec::new();
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Copy(Json::Array(items)) => {
+                tasks.push(Task::CloseArray(items.len()));
+                tasks.extend(items.iter().rev().map(Task::Copy));
+            }
+            Task::Copy(Json::Object(members)) => {
+                tasks.push(Task::CloseObject(members));
+                tasks.extend(members.values().rev().map(Task::Copy));
+            }
+            Task::Copy(scalar) => done.push(scalar.clone()),
+            Task::CloseArray(length) => {
+                let items = done.split_off(done.len() - length);
+                done.push(Json::Array(items));
+            }
+            Task::CloseObject(source) => {
+                let values = done.split_off(done.len() - source.len());
+                done.push(Json::Object(
+                    source.keys().cloned().zip(values).collect::<Map<_, _>>(),
+                ));
+            }
+        }
+    }
+    done.pop().unwrap_or(Json::Null)
+}
+
+/// `form` as compact JSON text, written from an explicit stack.
+fn print_form(form: &Json) -> String {
+    /// What is left to write: a value, or the punctuation after one.
+    enum Piece<'a> {
+        Value(&'a Json),
+        Text(&'static str),
+        Name(&'a String),
+    }
+    let mut out = String::new();
+    let mut pending = vec![Piece::Value(form)];
+    while let Some(piece) = pending.pop() {
+        match piece {
+            Piece::Text(text) => out.push_str(text),
+            Piece::Name(name) => out.push_str(&Json::String(name.clone()).to_string()),
+            Piece::Value(Json::Object(members)) => {
+                out.push('{');
+                pending.push(Piece::Text("}"));
+                for (index, (name, member)) in members.iter().enumerate().rev() {
+                    pending.push(Piece::Value(member));
+                    pending.push(Piece::Text(":"));
+                    pending.push(Piece::Name(name));
+                    if index > 0 {
+                        pending.push(Piece::Text(","));
+                    }
+                }
+            }
+            Piece::Value(Json::Array(items)) => {
+                out.push('[');
+                pending.push(Piece::Text("]"));
+                for (index, item) in items.iter().enumerate().rev() {
+                    pending.push(Piece::Value(item));
+                    if index > 0 {
+                        pending.push(Piece::Text(","));
+                    }
+                }
+            }
+            Piece::Value(scalar) => out.push_str(&scalar.to_string()),
+        }
+    }
+    out
 }
 
 /// FR-106's canonical lowercase hexadecimal spelling of a Bytes payload.
@@ -2117,6 +2198,7 @@ mod tests {
                 assert!(forms.has_form(&value_type));
                 let mut form = forms.write(&value).expect("the deep value is writable");
                 normalize_decimals(&mut form);
+                assert!(order_key(&form).len() > 100_000);
                 fsl_foundation::node_wire::discard_node_json(form);
                 // Dropping a deep type is a derived recursion of its own.
                 std::mem::forget(value_type);

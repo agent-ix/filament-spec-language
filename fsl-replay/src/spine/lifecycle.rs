@@ -115,8 +115,8 @@ use ix_trace_rs::implements;
 
 use super::subject::StaticSubjectInput;
 use super::{
-    region, CompileRefusal, DependencyInput, ImportRefusal, SpineLimits, SuppliedLibrary,
-    UnitListRefusal,
+    region, CompileRefusal, DependencyInput, ImportRefusal, NestedRefusal, SpineLimits,
+    SuppliedLibrary, UnitListRefusal,
 };
 use super::{BuildProvenance, StaticSubject, SubjectUnavailable};
 
@@ -4898,7 +4898,7 @@ fn wrap(identity: &LibraryName, refusal: Box<CompileRefusal>) -> Box<CompileRefu
         }
         refusal => Box::new(CompileRefusal::Dependency {
             path: vec![identity.clone()],
-            refusal: Box::new(refusal),
+            refusal: NestedRefusal::new(refusal),
         }),
     }
 }
@@ -4917,16 +4917,16 @@ mod deep_dependency_tests {
         for _ in 0..levels {
             refusal = CompileRefusal::Dependency {
                 path: Vec::new(),
-                refusal: Box::new(refusal),
+                refusal: NestedRefusal::new(refusal),
             };
         }
         refusal
     }
 
     /// FR-356-AC-5: `limit_of` and `fault_of` see through a 100,000-deep
-    /// dependency chain on a 512 KiB stack. The chain is leaked: dropping a
-    /// boxed refusal chain is a separate, derived recursion.
-    #[trace("FR-356-AC-5")]
+    /// dependency chain on a 512 KiB stack, and dropping the chain is
+    /// iterative too (FR-356-AC-8).
+    #[trace("FR-356-AC-5", "FR-356-AC-8")]
     #[test]
     fn limit_and_fault_walk_a_deep_dependency_chain_on_a_small_stack() {
         std::thread::Builder::new()
@@ -4936,7 +4936,6 @@ mod deep_dependency_tests {
                 let limit = limit_of(&chain, &|_| None).expect("the leaf limit is reported");
                 assert_eq!(limit.setting(), Setting::ReplayInputBytes);
                 assert!(fault_of(&chain).is_none());
-                std::mem::forget(chain);
             })
             .expect("the thread starts")
             .join()

@@ -683,3 +683,45 @@ fn accounting_limit(incomplete: &CallIncomplete) -> ReachedLimit {
         bound: incomplete.record.limit,
     }
 }
+
+#[cfg(test)]
+mod deep_cause_tests {
+    use super::check_limit;
+    use fsl_foundation::Setting;
+    use fsl_semantics::check::{
+        CheckCause, CheckingLimitKind, CheckingStage, StageLimitCause, TerminalRefusal,
+    };
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: `check_limit` unwraps a 100,000-deep chain of terminal
+    /// wrappers to its limit leaf on a 512 KiB stack. The chain is leaked:
+    /// dropping the boxed `CheckCause` chain is `fsl-semantics`' derived
+    /// recursion.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn check_limit_unwraps_a_deep_wrapper_chain_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut cause = CheckCause::ResourceExhausted(Box::new(StageLimitCause {
+                    stage: CheckingStage::Typing,
+                    kind: CheckingLimitKind::Nodes,
+                    limit: 10,
+                    actual: 11,
+                    region: None,
+                }));
+                for _ in 0..100_000 {
+                    cause = CheckCause::Terminal(Box::new(TerminalRefusal {
+                        declaration: 0,
+                        cause,
+                    }));
+                }
+                let reached = check_limit(&cause).expect("the leaf limit is reported");
+                assert_eq!((reached.name, reached.bound), (Setting::S3Nodes.name(), 10));
+                std::mem::forget(cause);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
+    }
+}
