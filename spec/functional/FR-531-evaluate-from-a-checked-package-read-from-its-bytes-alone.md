@@ -370,6 +370,20 @@ layout SHALL be reported as an actual byte request. Denial or
 cancellation SHALL return no partial emission. The existing output-byte
 ceiling and later I2 reader allowances retain their separate scopes.
 
+The nominated IR/model cohort exposes the consumed work of a successfully
+constructed consuming-use cursor, but a failed cursor setup does not expose
+its paid prefix. At that precise boundary FSL SHALL return typed
+setup-accounting-unavailable with the original typed IR setup cause and
+tracking reference QSL-3930. It SHALL NOT infer the prefix from the attempted
+charge, reproduce the provider's private tariff, create a replacement
+allowance, or continue projecting the failed root. This narrow current-cohort
+boundary does not refuse unrelated items or successfully constructed cursors.
+For a constructed cursor FSL SHALL drain it exclusively under the original
+remaining allowance, debit its reported consumed work once before further
+projection, and retain the exact failed-advance charge and original native
+ledger denial. The provider upgrade belongs to the later dependency cohort;
+no current pin move is implied by this boundary.
+
 A cached complete emission may reuse its already retained metadata without
 inventing another traversal or allocation charge. Each returned artifact still
 undergoes its ordinary output-byte admission. Exact producer-boundary controls
@@ -1350,6 +1364,7 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-66 | A consuming use whose admitted source-map entry has multiple regions retains its explicitly selected original region, even when it is not the first listed region or its captured occurrence ordinal descends. Changing only a captured semantic source path changes the relative path rows and typed cursor result without changing graph identity or region. Removing a required row, changing its root/slot to a foreign use or selecting a region outside its source-map entry refuses at the provider's exact row locus before evaluation. | Test (TC-1331) |
 | FR-531-AC-67 | Deep and shared-use producer fixtures emit and read under finite caller limits without retaining every expanded full path. The measured complete native allowance succeeds; one-short work or storage admission preserves its typed first unpaid charge and yields no partial projection. A denied use-location cursor fuses, drops safely and restarts only under a fresh caller allowance. Existing function-body repeated-region/path and strict missing-row controls retain their original results. | Test (TC-1331) |
 | FR-531-AC-68 | For a fresh checked owner with multiple consuming roots and nested/shared formula and expression edges, the measured complete producer work and storage allowances each succeed exactly and one unit short returns the typed first unpaid producer locus, configured bound, attempted count and corresponding emit.use_location setting, with no emission. Roots that fit separately still deny when their combined spend exceeds the one operation allowance; explicit zero and original pre/during-operation cancellation are preserved. Native ID/text copies and path scratch/delta storage are admitted before allocation. Source cursor allocation failure and checked-size overflow retain distinct resource causes. Emission output bytes and later I2 limits remain independent. Public limits/configuration and the compatibility constructor expose the same finite published defaults; changing only one setting changes only its own allowance. | Test, Inspection |
+| FR-531-AC-69 | A successful exact-root cursor drains exclusively and charges its reported consumed work once on the original native ledger before source/key/path projection. A failed setup under the nominated IR cohort returns setup-accounting-unavailable with the unchanged typed IR cause and QSL-3930, without inventing a paid prefix or projecting a partial root. A later advance denial retains the reported paid prefix, first unpaid IR locus and corresponding original native denial; unrelated successful roots keep their ordinary result. | Test, Inspection |
 
 ## Dependencies
 
