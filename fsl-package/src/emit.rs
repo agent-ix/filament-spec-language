@@ -6087,6 +6087,7 @@ pub fn emit_checked_for_analysis(
 struct AnalysisGraphCapture {
     graph: Option<crate::EmissionGraph>,
     refusal: Option<EmitRefusal>,
+    unavailable: BTreeMap<NodeKey, EmitRefusal>,
 }
 
 /// [`emit_checked_with_temporal_selections_and_cancel`] for a library unit a
@@ -8902,8 +8903,6 @@ fn emit_package_nodes(
     ));
     let producer_node_ids =
         producer_node_ids_after_timed_rekey(&emitted_node_ids, &timed_substitutions)?;
-    let mut unavailable = BTreeMap::new();
-    let mut missing_selection = None;
     let temporal_rows = temporal_binding_rows(
         graph,
         &emitted_node_ids,
@@ -8911,12 +8910,9 @@ fn emit_package_nodes(
         &nodes,
         &source_map,
         temporal_selections,
-        retained_graph.as_ref().map(|_| &mut unavailable),
-        &mut missing_selection,
+        retained_graph.as_deref_mut(),
     );
-    if let Some(retained) = retained_graph.as_deref_mut() {
-        retained.refusal = missing_selection.clone();
-    }
+    let missing_selection = retained_graph.as_ref().and_then(|retained| retained.refusal.clone());
     let WrittenTemporalRows {
         bindings: temporal_bindings,
         names: temporal_clause_names,
@@ -9092,7 +9088,7 @@ fn emit_package_nodes(
             )
             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
             let mut final_unavailable = BTreeMap::new();
-            for (key, cause) in unavailable {
+            for (key, cause) in std::mem::take(&mut retained.unavailable) {
                 if let Some(id) = producer_node_ids.get(&key) {
                     let canonical = wire.key(id).map_err(|_| EmitRefusal::SourceMapInvariant)?;
                     final_unavailable.insert(canonical, cause.clone());
@@ -11068,8 +11064,7 @@ fn temporal_binding_rows(
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     selections: &[TemporalClockSelection],
-    unavailable: Option<&mut BTreeMap<NodeKey, EmitRefusal>>,
-    deferred: &mut Option<EmitRefusal>,
+    capture: Option<&mut AnalysisGraphCapture>,
 ) -> Result<WrittenTemporalRows, EmitRefusal> {
     use fsl_semantics::check::TemporalProfile;
 
@@ -11508,20 +11503,15 @@ fn temporal_binding_rows(
                 span: *span,
             },
         );
-    let retaining = unavailable.is_some();
-    if let Some(unavailable) = unavailable {
+    if let Some(capture) = capture {
         for (_, source_ref, span, declaration, node) in missing {
-            unavailable.entry(node).or_insert(EmitRefusal::MissingTemporalClockSelection {
+            capture.unavailable.entry(node).or_insert(EmitRefusal::MissingTemporalClockSelection {
                 declaration, source_ref, span,
             });
         }
-    }
-    if let Some(first) = first {
-        if retaining {
-            *deferred = Some(first);
-        } else {
-            return Err(first);
-        }
+        capture.refusal = first;
+    } else if let Some(first) = first {
+        return Err(first);
     }
     keyed.rows.sort_by(|(left_key, left), (right_key, right)| {
         (left_key, left.occurrence).cmp(&(right_key, right.occurrence))

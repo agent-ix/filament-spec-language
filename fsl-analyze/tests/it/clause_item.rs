@@ -895,7 +895,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
         "{item}"
     );
     assert_eq!(limited.document["items"][1], settled.document["items"][1]);
-    assert_eq!(limited.document["last_stage"], "S4");
+    assert_eq!(limited.document["last_stage"], "S6c");
     assert_eq!(
         limited.document["aggregate"]["gaps"]
             .as_array()

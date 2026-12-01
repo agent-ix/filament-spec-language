@@ -5425,6 +5425,10 @@ fn write_run(
     let mut records: Vec<TerminalRecord> = outcome.records;
     records.extend(settled.values().map(|(_, record)| record.clone()));
     records.sort_by_key(TerminalRecord::request_index);
+    let entered_stage = records.iter().map(|record|
+        super::item_stage(record, &outcome.counterexamples, routes.get(&record.request_index()).copied()))
+        .max_by_key(|stage| super::stage_rank(*stage))
+        .unwrap_or(fsl_replay::OutcomeStage::S4);
     let base = super::analyze_document_routed(&records, &outcome.counterexamples, routes)
         .map_err(|_| AnalyzeDocumentError::Fault)?;
     let mut document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
@@ -5573,6 +5577,10 @@ fn write_run(
         let base = super::analyze_document_routed(&records, &counterexamples, &routes)
             .map_err(|_| AnalyzeDocumentError::Fault)?;
         document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+        if document["category"] != "internal-failure" {
+            document["last_stage"] = serde_json::to_value(entered_stage)
+                .map_err(|_| AnalyzeDocumentError::Fault)?;
+        }
     }
     document["items"] = Value::Array(items.clone());
     document["aggregate"] = json!({
