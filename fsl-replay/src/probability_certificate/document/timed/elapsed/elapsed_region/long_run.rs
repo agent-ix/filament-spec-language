@@ -1695,6 +1695,7 @@ mod tests {
         limits.states = 2048;
         limits.edges = 16384;
         limits.storage_bytes = 256_000_000;
+        limits.accounting = system.meter_limits();
         let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
         let mut budget = Budget {

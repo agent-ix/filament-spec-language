@@ -1204,11 +1204,9 @@ mod tests {
             }),
         };
         let cancel = Cancel::new();
-        // Complete referenced keys are admitted repeatedly during source
-        // expansion. This source oracle supplies its own explicit allowance;
-        // production requests retain their configured accounting limits.
-        let mut accounting = system.meter_limits();
-        accounting.work_units = 20_000_000;
+        // Use the timed fixture's declared accounting for this complete source
+        // scan, rather than a separate standalone numeric-profile default.
+        let accounting = system.meter_limits();
         let limits = ProbabilityDocumentLimits {
             bytes: 1 << 24,
             storage_bytes: 1 << 30,
