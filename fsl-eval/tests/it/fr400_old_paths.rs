@@ -1,32 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! FR-400-AC-5: a moved value has no resolving path through its former owner.
+use crate::support::cargo_artifacts::{dependency_dirs, newest_rlib, search_arguments};
 use ix_trace_rs::trace;
 use std::process::Command;
 
 #[test]
 #[trace("FR-400-AC-5")]
 fn moved_checked_and_plain_values_have_no_fsl_paths() {
-    let dependency_dir = std::env::current_exe()
-        .expect("test executable path")
-        .parent()
-        .expect("test executable directory")
-        .to_owned();
+    let dependencies = dependency_dirs();
     let temp_dir = tempfile::tempdir().expect("temporary compile-fail directory");
     let temp_path = temp_dir.path();
 
-    let fsl_semantics_rlib = std::fs::read_dir(&dependency_dir)
-        .expect("dependency directory")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| {
-                    name.starts_with("libfsl_semantics-") && name.ends_with(".rlib")
-                })
-        })
-        .expect("compiled fsl_semantics rlib");
+    let fsl_semantics_rlib = newest_rlib(&dependencies, "fsl_semantics");
     let public_source = temp_path.join("public_path.rs");
     std::fs::write(
         &public_source,
@@ -41,8 +27,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
         .arg(&public_source)
         .arg("--extern")
         .arg(format!("fsl_semantics={}", fsl_semantics_rlib.display()))
-        .arg("-L")
-        .arg(format!("dependency={}", dependency_dir.display()))
+        .args(search_arguments(&dependencies))
         .arg("--out-dir")
         .arg(temp_path)
         .output()
@@ -98,23 +83,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
             format!("use {old_path} as OldValue;\npub fn old_path(_: Option<OldValue>) {{}}\n"),
         )
         .expect("compile-fail source");
-        let mut rlibs = std::fs::read_dir(&dependency_dir)
-            .expect("dependency directory")
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| {
-                        name.starts_with(&format!("lib{crate_name}-")) && name.ends_with(".rlib")
-                    })
-            })
-            .collect::<Vec<_>>();
-        rlibs.sort();
-        let rlib = rlibs
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| panic!("compiled {crate_name} rlib for {old_path}"));
+        let rlib = newest_rlib(&dependencies, crate_name);
         let output = Command::new("rustc")
             .arg("--edition=2021")
             .arg("--crate-type=lib")
@@ -123,8 +92,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
             .arg(&source)
             .arg("--extern")
             .arg(format!("{crate_name}={}", rlib.display()))
-            .arg("-L")
-            .arg(format!("dependency={}", dependency_dir.display()))
+            .args(search_arguments(&dependencies))
             .arg("--out-dir")
             .arg(temp_path)
             .output()
