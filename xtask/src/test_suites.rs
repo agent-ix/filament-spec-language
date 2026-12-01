@@ -3369,10 +3369,10 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         (worker.join().expect("reap worker"), pid)
     }
 
-    /// A child that exists but has not been waited for still has a `/proc`
-    /// entry; a reaped one does not. Looking never reaps.
+    /// `ps` lists a child that has exited but has not been waited for; a reaped
+    /// child is absent. Looking never reaps.
     fn is_unreaped(pid: u32) -> bool {
-        Path::new("/proc").join(pid.to_string()).exists()
+        process_state(pid).is_some()
     }
 
     #[test]
@@ -3393,17 +3393,24 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         assert!(!is_unreaped(pid), "a waited child is gone");
     }
 
-    /// Whether `/proc` shows the process as exited-but-unwaited (state `Z`).
+    /// Read the portable `ps` state for a process without waiting for it.
+    fn process_state(pid: u32) -> Option<String> {
+        let pid = pid.to_string();
+        let output = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let state = String::from_utf8(output.stdout).ok()?;
+        let state = state.trim();
+        (!state.is_empty()).then(|| state.to_owned())
+    }
+
+    /// Whether `ps` shows the process as exited-but-unwaited (state `Z`).
     fn is_zombie(pid: u32) -> bool {
-        let stat =
-            match std::fs::read_to_string(Path::new("/proc").join(pid.to_string()).join("stat")) {
-                Ok(stat) => stat,
-                Err(_) => return false,
-            };
-        let Some((_, fields)) = stat.rsplit_once(')') else {
-            return false;
-        };
-        fields.split_whitespace().next() == Some("Z")
+        process_state(pid).is_some_and(|state| state.starts_with('Z'))
     }
 
     fn stream_failure(what: &'static str, message: &str) -> Result<()> {
