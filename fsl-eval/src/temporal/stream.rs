@@ -1098,3 +1098,72 @@ fn refusal(stop: Stop) -> TemporalRefusal {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stream over the empty plan, holding `cells`; the state form reads
+    /// no plan.
+    fn holding(cells: Vec<Res>) -> ClauseStream {
+        ClauseStream {
+            plan: Plan {
+                nodes: Vec::new(),
+                root: 0,
+                atoms: Vec::new(),
+                left_floor: Vec::new(),
+            },
+            reading: Reading::Closed,
+            refutes: true,
+            activation: Activation::Origin,
+            read: None,
+            fairness: None,
+            tail: 0,
+            cells,
+            carries: Vec::new(),
+            len: 3,
+            opens: Vec::new(),
+            violated: None,
+            unknown: false,
+            admitted: true,
+            stopped: None,
+            undefined: None,
+            refused: None,
+            insufficient: None,
+            ended: None,
+        }
+    }
+
+    /// `Not` nested `depth` deep over an unknown.
+    fn nots(depth: usize) -> Res {
+        let mut res = Res::Tri(Tri::Unknown);
+        for _ in 0..depth {
+            res = Res::Not(Box::new(res));
+        }
+        res
+    }
+
+    /// Drop `res` one level at a time; `Res` has no iterative drop here.
+    fn unwind(mut res: Res) {
+        while let Res::Not(inner) = res {
+            res = *inner;
+        }
+    }
+
+    /// A residual 100,000 `Not` deep checkpoints on a 512 KiB stack.
+    #[test]
+    fn a_deep_residual_checkpoints_on_a_small_stack() {
+        let worker = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut stream = holding(vec![nots(100_000)]);
+                let state = stream.to_state();
+                for cell in std::mem::take(&mut stream.cells) {
+                    unwind(cell);
+                }
+                state.is_some()
+            })
+            .expect("spawn a 512 KiB thread");
+        assert!(worker.join().expect("to_state does not overflow"));
+    }
+}
