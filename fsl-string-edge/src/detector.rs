@@ -229,7 +229,7 @@ impl Scanner<'_> {
     #[implements("FR-356-AC-10")]
     fn pattern_has_string_operand(&self, pat: &syn::Pat) -> bool {
         struct Cases<'s, 'c>(&'s Scanner<'c>);
-        impl<'a> filament_walk::Walk for Cases<'_, '_> {
+        impl<'a> filament_walk::Walk for Cases<'a, '_> {
             type Node = &'a syn::Pat;
             type Frame = ();
             /// A case with a string operand.
@@ -884,5 +884,63 @@ mod tests {
             2,
             "one scope given both files resolves the constant for the second file too"
         );
+    }
+
+    /// The nesting the deep walks are driven at (FR-356-AC-10).
+    const DEEP: usize = 100_000;
+
+    /// FR-356-AC-10: a 100,000-deep or-pattern and a 100,000-deep
+    /// parenthesised expression, built directly, are walked on a 512 KiB
+    /// stack: the string operand innermost is found, and the innermost
+    /// expression is returned.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn deep_or_patterns_and_parentheses_walk_on_a_small_stack() {
+        let found = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut pattern: syn::Pat = syn::parse_quote!("value");
+                for _ in 0..DEEP {
+                    let mut cases = syn::punctuated::Punctuated::new();
+                    cases.push(pattern);
+                    cases.push(syn::parse_quote!(_));
+                    pattern = syn::Pat::Or(syn::PatOr {
+                        attrs: Vec::new(),
+                        leading_vert: None,
+                        cases,
+                    });
+                }
+                let mut expr: syn::Expr = syn::parse_quote!(innermost);
+                for _ in 0..DEEP {
+                    expr = syn::Expr::Paren(syn::ExprParen {
+                        attrs: Vec::new(),
+                        paren_token: syn::token::Paren::default(),
+                        expr: Box::new(expr),
+                    });
+                }
+                // Leaked: syn's own `Drop` is recursive.
+                let pattern: &'static syn::Pat = Box::leak(Box::new(pattern));
+                let expr: &'static syn::Expr = Box::leak(Box::new(expr));
+                let string_consts = BTreeSet::new();
+                let scanner = Scanner {
+                    file: "fixture.rs".to_owned(),
+                    string_consts: &string_consts,
+                    string_edge_depth: 0,
+                    condition_depth: 0,
+                    current_impl_self: None,
+                    current_trait: None,
+                    item_stack: Vec::new(),
+                    found: Vec::new(),
+                };
+                let inner = match peel_parens(expr) {
+                    syn::Expr::Path(path) => path.path.is_ident("innermost"),
+                    _ => false,
+                };
+                (scanner.pattern_has_string_operand(pattern), inner)
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(found, (true, true));
     }
 }

@@ -336,3 +336,43 @@ fn cfg_test_module_paths(files: &[(String, syn::File)]) -> Vec<PathBuf> {
 fn is_module_root_stem(stem: &Path) -> bool {
     matches!(stem.to_str(), Some("mod" | "lib" | "main"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-10: a 2,000-level directory chain holding one `.rs` file,
+    /// with a dangling link beside it, is walked on a 64 KiB stack.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_2000_level_directory_chain_walks_on_a_64_kib_stack() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let base = fs::canonicalize(temp.path()).expect("the base resolves");
+        let mut leaf = base.clone();
+        let mut name = Vec::new();
+        for _ in 0..2_000 {
+            leaf.push("a");
+            name.push("a");
+        }
+        fs::create_dir_all(&leaf).expect("create the directory chain");
+        fs::write(leaf.join("leaf.rs"), "").expect("write the leaf file");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base.join("missing"), base.join("notes"))
+            .expect("link to nothing");
+        name.push("leaf.rs");
+        let walked = base.clone();
+        let found = std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let mut files = Vec::new();
+                walk(&walked, &[walked.clone()], &walked, &walked, &mut files)
+                    .map(|()| files)
+                    .map_err(|error| error.to_string())
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(found, Ok(vec![name.join("/")]));
+    }
+}
