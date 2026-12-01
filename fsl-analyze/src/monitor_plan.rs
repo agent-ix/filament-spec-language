@@ -371,21 +371,22 @@ fn call_closure<'b>(
             walk.extend(node.children());
             let mut callees: Vec<(&CheckedGraph, usize)> = Vec::new();
             match node.kind() {
-                NodeKind::Call { function, .. } => callees.push((graph, function)),
+                NodeKind::Call { function, .. } => callees.push((graph, *function)),
                 NodeKind::ImportedCall {
                     callee, function, ..
                 } => {
-                    let library = graph
-                        .scope()
-                        .imported_graph(&callee)
-                        .ok_or(MonitorPlanRefusal::UnresolvedImportedCall { function })?;
-                    callees.push((library, function));
+                    let library = graph.scope().imported_graph(&callee).ok_or(
+                        MonitorPlanRefusal::UnresolvedImportedCall {
+                            function: *function,
+                        },
+                    )?;
+                    callees.push((library, *function));
                 }
                 NodeKind::Dispatch { table, .. } => {
                     let linked = graph
                         .dispatch_tables()
-                        .get(table)
-                        .ok_or(MonitorPlanRefusal::MissingDispatchTable { table })?;
+                        .get(*table)
+                        .ok_or(MonitorPlanRefusal::MissingDispatchTable { table: *table })?;
                     for (_, candidate) in linked.entries() {
                         callees.push((graph, candidate.body));
                         callees.extend(candidate.precondition.map(|index| (graph, index)));
