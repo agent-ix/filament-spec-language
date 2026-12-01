@@ -5,6 +5,8 @@ type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-741
     type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-286
+    type: verifies
   - target: ix://agent-ix/filament-spec-language/FR-1042
     type: verifies
   - target: ix://agent-ix/filament-spec-language/FR-1043
@@ -16,7 +18,7 @@ relationships:
 
 Verify every probability item class through a `native-analyze/1` request compiled from source.
 
-Scope: FR-741-AC-1 to FR-741-AC-4, FR-741-AC-7 (the steps of a protocol-analysis counterexample are excluded, QSL-3912), FR-1042-AC-6 and AC-15, FR-1043-AC-4.
+Scope: FR-741-AC-1 to FR-741-AC-4, FR-741-AC-7, FR-286-AC-41, FR-1042-AC-6 and AC-15, FR-1043-AC-4.
 
 ## Test Procedure
 
