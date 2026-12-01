@@ -110,6 +110,32 @@ fn consumer_refuses_unknown_reference_and_selected_wire_versions() {
 }
 
 #[test]
+#[trace("FSpec-FR-494-AC-2")]
+fn consumer_refuses_an_unsupported_semantic_profile() {
+    let (versions, wires, profiles, features) = support();
+    let mut candidate = artifact();
+    candidate.semantic_profile = Some(SemanticProfileRef {
+        identity: "filament.model.complete".into(),
+        version: "v2".into(),
+    });
+    let error = consume_semantic_reference(
+        candidate,
+        "source",
+        SemanticReferenceSupport {
+            artifact_ref_versions: &versions,
+            wire_versions: &wires,
+            semantic_profiles: &profiles,
+            required_features: &features,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.code,
+        SemanticReferenceErrorCode::UnsupportedSemanticProfile
+    );
+}
+
+#[test]
 #[trace("FSpec-FR-032-AC-3")]
 fn consumer_refuses_any_unsupported_required_feature() {
     let (versions, wires, profiles, features) = support();
