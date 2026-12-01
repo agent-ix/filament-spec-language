@@ -877,8 +877,8 @@ pub(super) fn write_claim_bodies(
 #[cfg(test)]
 mod stack_safety {
     use super::*;
-    use filament_exact::PathSegment;
     use crate::term_scan::deep::{dismantle, on_small_stack, DEPTH};
+    use filament_exact::PathSegment;
 
     fn key(ordinal: u64) -> NodeKey {
         NodeKey::new("pkg", vec![PathSegment::Text("k".to_owned())], ordinal).expect("a node key")
