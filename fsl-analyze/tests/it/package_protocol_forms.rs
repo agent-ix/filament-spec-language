@@ -918,11 +918,7 @@ fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus
                     &Cancel::new(),
                 )
                 .expect("the protocol check runs");
-                let ModelCheckOutcome::Violated {
-                    counterexample,
-                    stats,
-                } = &outcome
-                else {
+                let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
                     panic!("an undefined lifetime predicate must refute: {outcome:?}");
                 };
                 let CounterexampleKind::UndefinedEvaluation(undefined) = &counterexample.kind
@@ -933,15 +929,10 @@ fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus
                     matches!(&undefined.site.locus, UndefinedLocus::Protocol(node) if node == "r"),
                     "the undefined lifetime names its role predicate: {undefined:?}"
                 );
-                let settled = (
-                    counterexample.clone(),
-                    stats.product_states,
-                    stats.product_edges,
-                );
                 if let Some(expected) = &expected {
-                    assert_eq!(&settled, expected);
+                    assert_eq!(&outcome, expected);
                 } else {
-                    expected = Some(settled);
+                    expected = Some(outcome);
                 }
             }
         }
