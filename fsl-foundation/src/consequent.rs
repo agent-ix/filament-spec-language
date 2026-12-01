@@ -5,9 +5,11 @@
 
 use alloc::{sync::Arc, vec::Vec};
 use filament_semantic_value::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 
 /// Caller-owned observation allowances. Both are required; zero admits nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[implements("FR-107-AC-23")]
 pub struct ConsequentObservationLimits {
     /// Cumulative logical bytes retained by recording and output conversion.
     pub retained_bytes: u64,
@@ -17,6 +19,7 @@ pub struct ConsequentObservationLimits {
 
 /// The native state of one authored implication consequent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[implements("FR-107-AC-21", "FR-109-AC-11")]
 pub enum ConsequentState {
     /// A false antecedent skipped the consequent.
     Skipped,
@@ -28,6 +31,7 @@ pub enum ConsequentState {
 
 /// One actual nested body evaluation.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[implements("FR-107-AC-21", "FR-107-AC-22")]
 pub enum ConsequentContextKind {
     /// A binder's body at its native zero-based visit position.
     Element {
@@ -43,6 +47,7 @@ pub enum ConsequentContextKind {
 
 /// An actual element/call context; its index in the arena identifies this visit.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[implements("FR-107-AC-21", "FR-107-AC-22")]
 pub struct ConsequentContext {
     /// The enclosing actual context, or the root clause.
     pub parent: Option<usize>,
@@ -54,6 +59,7 @@ pub struct ConsequentContext {
 
 /// A context reference sharing one arena with the other output events.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[implements("FR-107-AC-22", "FR-109-AC-16")]
 pub struct ConsequentContextRef {
     /// This visit's arena index.
     pub index: usize,
