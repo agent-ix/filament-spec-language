@@ -204,9 +204,11 @@ fn timed_error(error: TimedStop) -> BuildError {
 /// with an empty frame, and operations disabled at the current reset point.
 /// Delay cells are obtained from all symbolic guards, not a delay grid.
 #[implements("FR-204-AC-42", "FR-204-AC-43", "FR-204-AC-44", "FR-204-AC-45")]
+#[implements("FR-480-AC-22")]
 pub(crate) fn source(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
+    subject: &fsl_semantics::check::ModelSubjectRef,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     meter: &mut Meter,
@@ -227,7 +229,7 @@ pub(crate) fn source(
         .probabilistic
         .delays()
         .iter()
-        .any(|delay| delay.operation().model() == timed.source().model.as_str())
+        .any(|delay| subject.owns_operation(delay.operation().model(), delay.operation().key()))
     {
         // every delay must be free.
         return Err(BuildError::OutsideStage);

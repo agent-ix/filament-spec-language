@@ -1550,6 +1550,7 @@ fn law_at(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-921-AC-25", "FR-921-AC-29")]
+#[implements("FR-480-AC-22")]
 fn source_graph(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1692,10 +1693,13 @@ fn source_graph(
         for action in &actions {
             cx.work(1)?;
             if system.input().probabilistic.delays().iter().any(|delay| {
-                system.operation_text(
-                    delay.operation().declaring().clone(),
-                    delay.operation().name(),
-                ) == Some(action.identity.operation.as_str())
+                claim
+                    .subject
+                    .owns_operation(delay.operation().model(), delay.operation().key())
+                    && system.operation_text(
+                        delay.operation().declaring().clone(),
+                        delay.operation().name(),
+                    ) == Some(action.identity.operation.as_str())
             }) {
                 return Err(general_route());
             }
@@ -2623,6 +2627,7 @@ fn worker_failure(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-920-AC-9", "FR-921-AC-24", "FR-921-AC-29")]
+#[implements("FR-480-AC-22")]
 fn checked_subject(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2656,7 +2661,7 @@ fn checked_subject(
     }
     let input = system.input();
     let model = input
-        .timed_model(&claim.subject.alias)
+        .timed_model_in(&claim.subject.alias, &claim.subject.package.identity)
         .ok_or_else(general_route)?;
     let source = input
         .time_sources
@@ -2690,7 +2695,7 @@ fn checked_subject(
     let worker = system
         .scoped_probability_worker(cx.scope.clone(), cx.cancel)
         .map_err(|failure| worker_failure(failure, cx.cancel))?;
-    let timed = TimedSystem::new(&worker, &claim.subject.alias).map_err(|_| general_route())?;
+    let timed = TimedSystem::for_subject(&worker, &claim.subject).map_err(|_| general_route())?;
     let graph = source_graph(&worker, &timed, claim, predicate, scale, cx)?;
     if let Some(rejection) = validate_graph(&document, &graph, cx)? {
         return Ok(SubjectCheck::Rejected(rejection));
