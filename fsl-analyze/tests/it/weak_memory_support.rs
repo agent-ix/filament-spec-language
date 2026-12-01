@@ -266,6 +266,8 @@ impl Case {
     ) {
         let outcome = check_protocol(
             ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &self.temporal_clock_selections,
                 subject: self.subject_within(selection, max_candidates, absent),
@@ -333,6 +335,8 @@ impl Case {
     ) -> ModelCheckOutcome<ProtocolTransition> {
         check_protocol(
             ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &self.temporal_clock_selections,
                 subject: self.subject(selection),

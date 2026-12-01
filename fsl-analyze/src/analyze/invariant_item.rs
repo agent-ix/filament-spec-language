@@ -71,6 +71,8 @@ pub(super) fn invariant_item<'a>(
         clause: fsl_replay::InvariantClause::of(clause),
     };
     let request = ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
         workers: 1,
         temporal_clock_selections: &[],
         subject: subject(binding),
@@ -220,6 +222,8 @@ impl<'a> PackageInvariantSubject<'a> {
             proof_bounds: self.form.proof_bounds.clone(),
         };
         let request = ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(),

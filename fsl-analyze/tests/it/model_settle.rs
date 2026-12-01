@@ -791,6 +791,8 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
         .expect("the invariant is checked");
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(

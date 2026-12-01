@@ -120,6 +120,8 @@ where
     let world = World::new(model, &body, &[&objects]);
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: world.subject(&["x"], UNLIMITED),
             workers: 1,
             temporal_clock_selections: &[],

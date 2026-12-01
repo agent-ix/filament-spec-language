@@ -175,6 +175,8 @@ impl Case {
     ) -> ModelCheckOutcome<ProtocolTransition> {
         check_protocol(
             ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers,
                 temporal_clock_selections: &[],
                 subject: self.subject(protocol),
@@ -708,6 +710,8 @@ fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
         limits.limits.max_states = 1;
         let outcome = check_protocol(
             ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 temporal_clock_selections: &[],
                 subject: case.subject("Fill"),
                 item: ModelCheckItem::DeadlockFreedom,
@@ -1444,6 +1448,8 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
     };
     let item = ProtocolItem {
         request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: case.subject("Fill"),
@@ -1542,6 +1548,8 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
     let calls = std::cell::Cell::new(0);
     let item = ProtocolItem {
         request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: case.subject("Fill"),
@@ -1804,6 +1812,8 @@ fn a_protocol_model_check_is_deterministic() {
     );
     let refusal = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: counted.subject("P"),
@@ -1934,6 +1944,8 @@ fn a_finite_field_record_binder_steps_in_domain_order() {
     let wide = event_unit("record Wide { n: Int[0, 1]; t: Integer; }", "Wide");
     let refusal = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: wide.subject("P"),
@@ -2083,6 +2095,8 @@ fn an_unbound_symbolic_capacity_requires_a_bound() {
     let refusal = |case: &Case| {
         check_protocol(
             ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: case.subject("P"),
@@ -2156,6 +2170,8 @@ fn a_capacity_binding_defect_refuses_before_root_classification() {
     let refused = |case: &Case| {
         let refusal = check_protocol(
             ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: case.subject("P"),
@@ -2246,6 +2262,8 @@ fn analyzed(
     };
     let item = ProtocolItem {
         request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: case.subject("P"),
@@ -3051,6 +3069,8 @@ fn a_replay_over_an_unbounded_protocol_subject_refuses_requires_bound() {
     );
     let refusal = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: unbounded.subject("Fill"),

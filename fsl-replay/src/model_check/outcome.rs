@@ -199,6 +199,18 @@ pub enum ModelCheckOutcome<T: SubjectTransition = ModelTransition> {
         /// The run's counts.
         stats: RunStats,
     },
+    /// FR-126-AC-33: an inexact fingerprint search completed without finding
+    /// decisive evidence. It carries neither a proof basis nor a certificate.
+    FingerprintComplete {
+        /// The selected fingerprint width, in bits.
+        fingerprint_bits: u8,
+        /// The exact 32-byte HMAC seed.
+        fingerprint_seed: [u8; 32],
+        /// Every canonical-key input occurrence, including repeats.
+        fingerprint_key_inputs: u64,
+        /// The completed search's counts.
+        stats: RunStats,
+    },
     /// A run under reductions settled `inconclusive` (ADR-021 RV-2 to RV-4)
     /// or `unsupported` (RV-6).
     Reduction {

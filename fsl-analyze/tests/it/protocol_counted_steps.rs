@@ -102,6 +102,8 @@ impl Case {
     ) -> ModelCheckOutcome<ProtocolTransition> {
         check_protocol(
             ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &self.temporal_clock_selections,
                 subject: self.subject(protocol),
@@ -211,6 +213,8 @@ impl Case {
         };
         ProtocolItem {
             request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &self.temporal_clock_selections,
                 subject: self.subject(protocol),
@@ -692,6 +696,8 @@ fn a_model_subject_counts_every_step() {
         let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&case.checked);
         let outcome = check_model(
             ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
                 subject: model_subject(

@@ -101,6 +101,8 @@ fn outcome_with(
     };
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(&package, &documents, initial, &["a", "b"], UNLIMITED),

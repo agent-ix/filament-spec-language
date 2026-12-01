@@ -159,6 +159,8 @@ impl Unit {
     ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
         check_protocol_constrained(
             ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(selection),
@@ -183,6 +185,8 @@ impl Unit {
     ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
         check_protocol(
             ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(selection),
@@ -1472,6 +1476,8 @@ fn a_protocol_liveness_run_stops_at_a_one_byte_retention_allowance() {
     let tso = unit.tso();
     let mut item = ProtocolItem {
         request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: unit.subject(&tso),
