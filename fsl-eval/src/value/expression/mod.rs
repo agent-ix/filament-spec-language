@@ -1965,6 +1965,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     /// FR-265: the result carries, beside the evaluation, what the
     /// evaluation recorded on the claim's own level: each decision and each
     /// quantifier stop report ([`ClauseEvaluation`]).
+    #[implements("FR-107-AC-23")]
     fn evaluate_clause(
         &self,
         clause: &QualifiedName,
@@ -1976,6 +1977,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
 
     /// Evaluate once with explicit additional native consequent observation.
     /// Observation denial never changes semantic evaluation or its meter.
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
     fn evaluate_clause_observed(
         &self,
         clause: &QualifiedName,
@@ -1987,6 +1989,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     }
 
     /// Shared implementation of the ordinary and observed clause entries.
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
     fn evaluate_clause_with_observation(
         &self,
         clause: &QualifiedName,
@@ -3397,6 +3400,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         .map_err(CallFailure::Fault)
     }
 
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
     fn evaluate_clause_with_observation(
         &self,
         clause: &QualifiedName,

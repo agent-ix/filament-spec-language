@@ -1413,6 +1413,7 @@ pub enum ConsequentEventRefusal {
 
 impl ConsequentEventRefusal {
     /// The stable code of this refusal.
+    #[implements("FR-109-AC-17")]
     pub const fn code(self) -> &'static str {
         match self {
             Self::ObservationLimit => "consequent-events-observation-limit",
@@ -1817,6 +1818,7 @@ pub fn run_clause(request: ClauseRunRequest) -> Result<ClauseRunReport, ClauseRu
 
 /// Run the same clause pipeline with explicitly bounded native consequent
 /// observation inside actual binder and called-function body occurrences.
+#[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 pub fn run_clause_observed(
     request: ClauseRunRequest,
     limits: ConsequentObservationLimits,
@@ -1958,6 +1960,7 @@ fn run_clause_reading_with_source_map(
 /// unit has compiled.
 #[ix_trace_rs::implements("NFR-141-AC-10")]
 #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-6")]
+#[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 fn run_compiling(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -3072,6 +3075,7 @@ fn check_clause_with_path(
 /// the evaluator's checked-node decision trail. The trail covers only the
 /// claim's own level, so a consequent whose decision it cannot hold is
 /// refused unless an enclosing recorded decision proves it unreached.
+#[implements("FR-109-AC-11", "FR-109-AC-12", "FR-109-AC-17")]
 fn derive_consequent_source_events(
     graph: &CheckedGraph,
     clause: &CheckedStateClause,
@@ -3149,6 +3153,7 @@ fn derive_consequent_source_events(
     ConsequentSourceEvents::Produced(events)
 }
 
+#[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 fn observed_source_events(
     graph: &CheckedGraph,
     mut observation: fsl_eval::value::ConsequentObservation,
@@ -3207,6 +3212,7 @@ fn observed_source_events(
     ConsequentSourceEvents::Produced(events)
 }
 
+#[implements("FR-109-AC-16", "FR-109-AC-17")]
 fn observed_region(
     graph: &CheckedGraph,
     occurrence: &OccurrenceKey,
@@ -3290,6 +3296,7 @@ pub(crate) struct FrameCheck<'a> {
     "FR-107-AC-8",
     "FR-107-AC-9"
 )]
+#[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 pub(crate) fn check_clause_admitted(
     run: &CompiledRun<'_>,
     clause: &CheckedStateClause,

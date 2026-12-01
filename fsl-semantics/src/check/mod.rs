@@ -10301,6 +10301,7 @@ impl FslCheckedGraph {
     }
 
     /// The actual checked graphs of this package's admitted direct imports.
+    #[implements("FR-109-AC-16")]
     pub fn imported_graphs(&self) -> impl Iterator<Item = &Self> {
         self.scope()
             .imported_packages()

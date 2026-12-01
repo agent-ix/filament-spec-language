@@ -30,6 +30,7 @@ use fsl_semantics::source::{ApplicationTerm, BodyTerm, Operator};
 use fsl_semantics::CheckedGraph;
 
 use filament_eval::Evaluation;
+use ix_trace_rs::implements;
 
 /// FSpec FR-207's selected observation identity of `document`.
 pub(crate) fn observation_identity(document: &DocumentRef) -> ObservationIdentity {
@@ -91,11 +92,13 @@ pub struct ClauseEvaluation {
 
 impl ClauseEvaluation {
     /// The requested native consequent observation; absent for ordinary runs.
+    #[implements("FR-107-AC-21", "FR-107-AC-22")]
     pub fn consequent_observation(&self) -> Option<&super::super::ConsequentObservation> {
         self.trail.consequents.as_ref()
     }
 
     /// Transfer the optional observation to its output adapter.
+    #[implements("FR-107-AC-23")]
     pub fn take_consequent_observation(&mut self) -> Option<super::super::ConsequentObservation> {
         self.trail.consequents.take()
     }
@@ -331,6 +334,7 @@ pub(crate) struct Trail {
 }
 
 impl Trail {
+    #[implements("FR-107-AC-23")]
     pub(crate) fn new(observation: ObservationIdentity, pre: Option<ObservationIdentity>) -> Self {
         Self {
             consequents: None,

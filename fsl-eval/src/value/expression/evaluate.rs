@@ -2682,6 +2682,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Ok(())
     }
 
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
     fn step(&mut self, task: Task<'a, N>) -> Result<(), Halt> {
         match task {
             Task::Eval(node) => self.eval(node),
@@ -2970,6 +2971,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     #[implements("FR-1040-AC-10")]
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
     fn eval(&mut self, node: N) -> Result<(), Halt> {
         self.observe_implication(node, None);
         match node.kind() {
@@ -4989,6 +4991,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// FR-139: bind the next integer and evaluate the element, charging one
     /// work unit per element; the sequence is empty when `high < low`.
+    #[implements("FR-107-AC-21")]
     fn iterate_seq(&mut self, mut iteration: Box<SeqIteration<N>>) -> Result<(), Halt> {
         let node = iteration.node;
         let NodeKind::Seq { slot, body, .. } = node.kind() else {
@@ -5569,6 +5572,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }))
     }
 
+    #[implements("FR-107-AC-21")]
     fn iterate(&mut self, mut iteration: Box<Iteration<N>>) -> Result<(), Halt> {
         let node = iteration.node;
         let spec = match Self::iteration_spec(node) {
@@ -5678,6 +5682,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// FR-265: record `value` as the decision of the `and`, `or`,
     /// `implies` or `if` at `node`, on the claim's own level.
+    #[implements("FR-107-AC-21", "FR-265-AC-10")]
     fn decide(&mut self, node: N, value: bool) {
         if matches!(
             node.kind(),
@@ -5696,10 +5701,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 
+    #[implements("FR-107-AC-23")]
     fn consequent_observer(&mut self) -> Option<&mut ConsequentObservation> {
         self.trail.as_mut()?.consequents.as_mut()
     }
 
+    #[implements("FR-107-AC-22", "FR-107-AC-23")]
     fn observation_site(&self, node: N) -> Option<OccurrenceKey> {
         if !self.trail.as_ref()?.consequents.as_ref()?.active() {
             return None;
@@ -5708,11 +5715,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .or_else(|| occurrence_at(self.world.graph()?, node.location()?, None))
     }
 
+    #[implements("FR-107-AC-23")]
     fn observation_task(&mut self) -> bool {
         self.consequent_observer()
             .is_some_and(|observation| observation.admit(std::mem::size_of::<Task<'a, N>>(), 1))
     }
 
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
     fn observe_body(&mut self, site: Option<OccurrenceKey>, body: N, index: Option<u64>) {
         if !self.observation_task() {
             return;
@@ -5736,6 +5745,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
     fn observe_implication(&mut self, node: N, state: Option<ConsequentState>) {
         let NodeKind::Connective(Connective::Implies, ConnectiveOrigin::Authored, _, consequent) =
             node.kind()
@@ -5758,6 +5768,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
     fn observe_skipped(&mut self, root: N) {
         let Some(observation) = self.consequent_observer() else {
             return;

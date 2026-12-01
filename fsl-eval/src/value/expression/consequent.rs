@@ -6,6 +6,7 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use filament_semantic_value::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 
 /// Caller-owned observation allowances. Both are required; zero admits nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -94,6 +95,7 @@ pub struct ConsequentObservation {
 }
 
 impl ConsequentObservation {
+    #[implements("FR-107-AC-23")]
     pub(crate) fn new(limits: ConsequentObservationLimits) -> Self {
         Self {
             limits,
@@ -108,11 +110,13 @@ impl ConsequentObservation {
     }
 
     /// Actual body visits, available for native source/package comparisons.
+    #[implements("FR-107-AC-21", "FR-107-AC-22")]
     pub fn contexts(&self) -> &[ConsequentContext] {
         &self.contexts
     }
 
     /// A complete stream, or its whole-observation refusal.
+    #[implements("FR-107-AC-23")]
     pub fn events(&self) -> Result<&[ObservedConsequent], ConsequentObservationRefusal> {
         if let Some(failure) = self.failed {
             return Err(failure);
@@ -124,12 +128,14 @@ impl ConsequentObservation {
     }
 
     /// Transfer a complete native stream without cloning its identity records.
+    #[implements("FR-107-AC-23")]
     pub fn take_events(&mut self) -> Result<Vec<ObservedConsequent>, ConsequentObservationRefusal> {
         self.events()?;
         Ok(std::mem::take(&mut self.events))
     }
 
     /// Admit output ownership/work from the same allowance as native recording.
+    #[implements("FR-107-AC-23")]
     pub fn admit_output(
         &mut self,
         bytes: usize,
@@ -140,14 +146,17 @@ impl ConsequentObservation {
             .ok_or(self.failed.unwrap_or(ConsequentObservationRefusal::Limit))
     }
 
+    #[implements("FR-107-AC-23")]
     pub(crate) fn active(&self) -> bool {
         self.failed.is_none()
     }
 
+    #[implements("FR-107-AC-23")]
     pub(crate) fn fail(&mut self, failure: ConsequentObservationRefusal) {
         self.failed.get_or_insert(failure);
     }
 
+    #[implements("FR-107-AC-23")]
     pub(crate) fn admit(&mut self, bytes: usize, work: u64) -> bool {
         if !self.active() {
             return false;
@@ -171,10 +180,12 @@ impl ConsequentObservation {
         }
     }
 
+    #[implements("FR-107-AC-23")]
     fn occurrence_bytes(site: &OccurrenceKey) -> usize {
         site.origin().role().as_str().len()
     }
 
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
     pub(crate) fn enter(
         &mut self,
         site: OccurrenceKey,
@@ -204,6 +215,7 @@ impl ConsequentObservation {
         previous
     }
 
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
     pub(crate) fn implication(
         &mut self,
         implication: OccurrenceKey,
@@ -238,6 +250,7 @@ impl ConsequentObservation {
         });
     }
 
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
     pub(crate) fn decide(&mut self, value: bool) {
         if !self.admit(0, 1) {
             return;
@@ -256,6 +269,7 @@ impl ConsequentObservation {
     }
 
     /// Move actual contexts into the output's shared parent arena.
+    #[implements("FR-107-AC-23")]
     pub fn take_contexts(
         &mut self,
     ) -> Result<Arc<Vec<ConsequentContext>>, ConsequentObservationRefusal> {

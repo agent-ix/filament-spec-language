@@ -679,6 +679,7 @@ fn evaluate_state_clause(
 }
 
 #[implements("FR-940-AC-39")]
+#[implements("FR-107-AC-23")]
 pub(crate) fn evaluate_state_clause_with_types(
     package: &BarePackage<'_>,
     name: &QualifiedName,
@@ -689,6 +690,7 @@ pub(crate) fn evaluate_state_clause_with_types(
     evaluate_state_clause_observed(package, name, observations, types, meter, None)
 }
 
+#[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
 fn evaluate_state_clause_observed(
     package: &BarePackage<'_>,
     name: &QualifiedName,
@@ -1455,6 +1457,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         Err(unmet(self, SOURCE_CHECKED_FORM))
     }
 
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
     fn evaluate_clause_with_observation(
         &self,
         clause: &QualifiedName,
