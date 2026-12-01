@@ -833,7 +833,8 @@ fn both_mapped_relationship_extents_complete_the_selected_call() {
         ],
         Some(selection),
     );
-    let document = result(&output);
+    let document: Value = serde_json::from_slice(&output.stdout)
+        .expect("both mapped relationship extents produce a native-run outcome");
     assert_eq!(output.status.code(), Some(0), "{document}");
     assert_eq!(document["outcome"]["kind"], "completed", "{document}");
     assert_eq!(
