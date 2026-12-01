@@ -82,6 +82,9 @@ impl Encode for Enc {
     /// no native frame either, and a map of one entry or none needs no key
     /// bytes at all.
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        let limits = Limits::new(u64::MAX);
+        let canonical = Canonicalizer::default();
+        let mut orders = Orders::new();
         let mut steps = vec![Step::Value(self)];
         while let Some(step) = steps.pop() {
             let value = match step {
@@ -137,24 +140,32 @@ impl Encode for Enc {
                 Self::Map(entries) => {
                     // A key with no encoding sorts first, so writing it
                     // refuses before any other entry is written.
-                    let limits = Limits::new(u64::MAX);
-                    let canonical = Canonicalizer::default();
-                    let mut keyed: Vec<(Vec<u8>, &Enc, &Enc)> = Vec::with_capacity(entries.len());
-                    for (key, value) in entries {
-                        // Only an order among several entries needs the
-                        // bytes of a key.
-                        let bytes = if entries.len() > 1 {
-                            canonical.written(key, limits).unwrap_or_default()
-                        } else {
-                            Vec::new()
-                        };
-                        keyed.push((bytes, key, value));
-                    }
-                    keyed.sort_by(|left, right| left.0.cmp(&right.0));
+                    let id: *const [(Enc, Enc)] = entries.as_slice();
+                    // Only an order among several entries needs the bytes of
+                    // a key. A map nested in a key had its order found with
+                    // that key's bytes, so it is not encoded again.
+                    let order: Vec<usize> = match orders.get(&id) {
+                        Some(order) => order.clone(),
+                        None if entries.len() > 1 => {
+                            let mut keyed: Vec<(Vec<u8>, usize)> = entries
+                                .iter()
+                                .enumerate()
+                                .map(|(index, (key, _))| {
+                                    let bytes = canonical
+                                        .written_recording(key, limits, &mut orders)
+                                        .unwrap_or_default();
+                                    (bytes, index)
+                                })
+                                .collect();
+                            keyed.sort_by(|left, right| left.0.cmp(&right.0));
+                            keyed.into_iter().map(|(_, index)| index).collect()
+                        }
+                        None => (0..entries.len()).collect(),
+                    };
                     events.push(Step::BeginObject);
                     events.push(Step::Name("entries"));
                     events.push(Step::BeginArray);
-                    for (_, key, value) in keyed {
+                    for (key, value) in order.iter().filter_map(|index| entries.get(*index)) {
                         events.push(Step::BeginObject);
                         events.push(Step::Name("key"));
                         events.push(Step::Value(key));
@@ -574,6 +585,10 @@ impl Out {
     }
 }
 
+/// The order found for each map of two entries or more written while a key
+/// was: the indices of its entries, ascending by their keys' bytes.
+type Orders = HashMap<*const [(Enc, Enc)], Vec<usize>>;
+
 /// One step of [`Canonicalizer`]'s work list.
 enum Task<'a> {
     /// Write this value.
@@ -648,6 +663,20 @@ impl Canonicalizer {
         out.finish()
     }
 
+    /// [`Self::written`], noting in `orders` the order of each map it
+    /// finished ordering, so a caller that writes the value itself does not
+    /// find that order again.
+    fn written_recording(
+        &self,
+        value: &Enc,
+        limits: Limits,
+        orders: &mut Orders,
+    ) -> Option<Vec<u8>> {
+        let mut out = Out::new(limits.max_bytes());
+        self.run(vec![Task::Value(value)], &mut out, Some(orders))?;
+        out.finish()
+    }
+
     /// The RFC 8785 bytes of the object of `members` and the member `name`,
     /// whose value is the RFC 8785 bytes `bytes`, when they can be written
     /// directly within `limits`.
@@ -673,19 +702,24 @@ impl Canonicalizer {
         tasks.push(Task::MemberEnd(name));
         tasks.push(Task::ObjectEnd);
         tasks.reverse();
-        self.run(tasks, &mut out)?;
+        self.run(tasks, &mut out, None)?;
         out.finish()
     }
 
     fn write(&self, value: &Enc, out: &mut Out) -> Option<()> {
-        self.run(vec![Task::Value(value)], out)
+        self.run(vec![Task::Value(value)], out, None)
     }
 
     /// Runs `tasks` (the last is next), writing into `out`. A work list
     /// stands in for the recursion over the nesting of values, so the depth
     /// of a tree, of the maps nested through map keys included, costs heap
     /// and never thread stack.
-    fn run<'a>(&self, mut tasks: Vec<Task<'a>>, out: &mut Out) -> Option<()> {
+    fn run<'a>(
+        &self,
+        mut tasks: Vec<Task<'a>>,
+        out: &mut Out,
+        mut orders: Option<&mut Orders>,
+    ) -> Option<()> {
         let bound = out.bound;
         // The buffers of the keys being written, above `out`.
         let mut buffers: Vec<Out> = Vec::new();
@@ -752,22 +786,23 @@ impl Canonicalizer {
                 Task::KeyEnd => keys.push(buffers.pop()?.bytes),
                 Task::MapEnd(entries) => {
                     let from = keys.len().checked_sub(entries.len())?;
-                    let mut keyed: Vec<(Vec<u8>, &Enc)> = keys
-                        .split_off(from)
-                        .into_iter()
-                        .zip(entries.iter().map(|(_, value)| value))
-                        .collect();
+                    let mut keyed: Vec<(Vec<u8>, usize)> =
+                        keys.split_off(from).into_iter().zip(0..).collect();
                     keyed.sort_by(|left, right| left.0.cmp(&right.0));
+                    if let Some(orders) = orders.as_deref_mut() {
+                        let id: *const [(Enc, Enc)] = entries;
+                        orders.insert(id, keyed.iter().map(|(_, index)| *index).collect());
+                    }
                     ordered.push(Task::Lit(b"{\"entries\":["));
-                    for (index, (key, value)) in keyed.into_iter().enumerate() {
-                        ordered.push(Task::Lit(if index > 0 {
+                    for (position, (key, index)) in keyed.into_iter().enumerate() {
+                        ordered.push(Task::Lit(if position > 0 {
                             b",{\"key\":"
                         } else {
                             b"{\"key\":"
                         }));
                         ordered.push(Task::Owned(key));
                         ordered.push(Task::Lit(b",\"value\":"));
-                        ordered.push(Task::Value(value));
+                        ordered.push(Task::Value(&entries.get(index)?.1));
                         ordered.push(Task::Lit(b"}"));
                     }
                     ordered.push(Task::Lit(b"],\"type\":\"map\"}"));
@@ -2712,6 +2747,22 @@ mod tests {
         on_small_stack(|| {
             let limits = Limits::new(u64::MAX);
             let tree = keyed_chain(DEEP, &[]);
+            let encoded = quire_canonical::to_vec(&tree, limits).expect("the chain encodes");
+            assert_eq!(
+                Canonicalizer::default().written(&tree, limits),
+                Some(encoded)
+            );
+        });
+    }
+
+    /// Maps of two entries nested through map keys, thousands deep, encode on
+    /// a small stack in time that follows their number, and the encoder and
+    /// the direct writer give the same bytes.
+    #[test]
+    fn deep_multi_entry_maps_nested_through_keys_encode_on_a_small_stack() {
+        on_small_stack(|| {
+            let limits = Limits::new(u64::MAX);
+            let tree = keyed_chain(4_000, &[Enc::text("z")]);
             let encoded = quire_canonical::to_vec(&tree, limits).expect("the chain encodes");
             assert_eq!(
                 Canonicalizer::default().written(&tree, limits),
