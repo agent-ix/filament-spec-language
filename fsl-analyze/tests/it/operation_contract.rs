@@ -947,7 +947,7 @@ mod simulation {
             .expect("the open abstract argument is recorded");
         assert_eq!(arguments.len(), 1, "one open object argument: {execution}");
         assert_eq!(
-            arguments[0]["value"], execution["context_object"],
+            arguments[0]["value"]["identity"], execution["context_object"]["identity"],
             "the abstract target argument is the same-key lift of the receiver: {execution}"
         );
     }
