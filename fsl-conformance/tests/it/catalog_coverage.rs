@@ -342,6 +342,8 @@ source_cases! {
     string_keyed_map => sourced!("string-keyed-map", &[], &[("composite_type", "map")]),
     synthesis_request => sourced!("synthesis-request", &[], &[("claim", "synthesis_request")]),
     dimension_equivalence => sourced!("dimension-equivalence", &[], &[("scalar_type", "dimension_equivalence")]),
+    #[trace("FR-350-AC-24", "FR-092-AC-30")]
+    bounded_quantity => sourced!("bounded-quantity", &[], &[("scalar_type", "bounded_quantity")]),
     tuple_value_type => sourced!("tuple-value-type", &[], &[("model", "tuple_value_type")]),
     event_type => sourced!("event-type", &[], &[("model", "event_type")]),
     implementation_guarantee => sourced!("implementation-guarantee", &[], &[("correspondence", "abstraction_relation"), ("correspondence", "implementation_guarantee")]),
@@ -802,6 +804,52 @@ fn resolved_package_graph(admitted: &CheckedPackageV2, _: &[u8]) -> Result<Value
     serde_json::to_value(admitted.resolved_graph())
         .map(|graph| serde_json::json!({"semantic_graph": graph}))
         .map_err(|error| Refusal::new("admit", error))
+}
+
+#[test]
+#[trace("FR-350-AC-24", "FR-092-AC-30")]
+fn source_quantity_bounds_survive_the_strict_reader_exactly() {
+    let case = CASES
+        .iter()
+        .find(|case| case.name == "bounded-quantity")
+        .unwrap();
+    let inputs = pool_with(case.documents);
+    let package = try_compile_supplied_inspecting(
+        case.name,
+        case.source,
+        &inputs,
+        case.supplies,
+        resolved_package_graph,
+    )
+    .expect("the existing bounded quantity source passes the strict reader");
+    let bounded: Vec<_> = graph_nodes(&package)
+        .iter()
+        .filter(|node| {
+            node["node_tag"] == "scalar_type" && node["semantic_form"] == "bounded_quantity"
+        })
+        .collect();
+    assert_eq!(
+        bounded.len(),
+        1,
+        "parameter and result share the bounded type"
+    );
+    let node = bounded[0];
+    assert_eq!(node["semantic_type"], node["node_id"]);
+    let members = node["body"]["members"].as_array().unwrap();
+    assert_eq!(
+        members
+            .iter()
+            .map(|member| member["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["unit", "min", "max"]
+    );
+    assert_eq!(members[1]["value"]["value"], "0");
+    assert_eq!(members[2]["value"]["value"], "10");
+    assert_eq!(members[1]["value"]["type"], members[2]["value"]["type"]);
+    let dependencies = node["dependencies"].as_array().unwrap();
+    assert_eq!(dependencies.len(), 2);
+    assert!(dependencies.contains(&members[0]["value"]["target"]));
+    assert!(dependencies.contains(&members[1]["value"]["type"]));
 }
 
 #[test]
@@ -1472,15 +1520,6 @@ const UNPRODUCED: &[Unproduced] = &[
         probe: Probe {
             source: "",
             detect: Detect::Form("composite_type/alias"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
-        id: "scalar_type/bounded_quantity",
-        keys: &["QSL-3055"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("scalar_type/bounded_quantity"),
             expect: Expect::Unprobed,
         },
     },
