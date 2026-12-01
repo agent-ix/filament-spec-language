@@ -273,8 +273,9 @@ fn qsl_3444_reference_evaluates_the_strict_two_clock_witness() {
 /// QSL-3445's `Skew` model, hand-derived. The definitional reference cannot
 /// fire this model: its operations guard on data (`phase`, `inflight`), which
 /// the reference refuses (`timed guard with data or quantified clock
-/// access`), so this test does not carry the FR-1051-AC-17 tag; it states the
-/// derivation the replayed witness test checks against analysis.
+/// access`; checked by the refusal test below), so the value 0 comes from this
+/// derivation, which the FR-1051-AC-17 clause for QSL-3445 states, and the
+/// replayed witness test checks it against analysis.
 ///
 /// `first` at t = 1/2 ms. Lost: `left` needs `y >= 2`; `inflight` holds from
 /// 1/2 and `late` from 2, so the measure is 3/2. Kept: `start` needs `y >= 1`
@@ -282,6 +283,7 @@ fn qsl_3444_reference_evaluates_the_strict_two_clock_witness() {
 /// reset by `first`, so `late` holds from absolute time 5/2 and the measure
 /// from `start` is 5/2 - 1 = 3/2. Both exceed 1 ms: the mass at or below 1 ms is 0, below the 0.4
 /// quantile bound, and the claim is false.
+#[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_3445_hand_derivation_gives_zero_mass_for_the_elapsed_quantile_bound() {
     use filament_exact::{Integer, Rational};
@@ -306,6 +308,38 @@ fn qsl_3445_hand_derivation_gives_zero_mass_for_the_elapsed_quantile_bound() {
     )
     .expect("the two path weights sum exactly to one");
     assert_eq!(mass, Rational::from_integer(Integer::zero()));
+}
+
+/// The exception in FR-1051-AC-17's QSL-3445 clause, checked: the definitional
+/// reference refuses THIS model, naming the construct `timed guard with data
+/// or quantified clock access` (the guards of `first`, `start`, `left` and
+/// `right` read `phase` and `inflight`). If the reference ever gains that
+/// construct this test fails, and the AC-17 clause for QSL-3445 (value 0 by
+/// hand derivation, witness replayed by analysis) must be revisited so that
+/// the reference computes the value instead.
+#[trace("FR-1051-AC-17")]
+#[test]
+fn qsl_3445_reference_refuses_the_skew_model_with_the_data_guard_construct() {
+    use filament_exact::{Integer, Rational};
+
+    let world = crate::false_claim_timed::seed_3445_world();
+    let timed = &world.package.graph().timed_models()[0];
+    let rational = |n: i64, d: i64| {
+        Rational::new(Integer::from(n), Integer::from(d)).expect("nonzero rational denominator")
+    };
+    let start = fsl_definitional_reference::ReferenceClockState::new(
+        timed,
+        vec![rational(0, 1), rational(0, 1)],
+    )
+    .expect("both clocks start at zero");
+    let at_first = start.delay(&rational(1, 2)).expect("wait to t=1/2");
+    let refusal = at_first
+        .satisfies_guard(timed, 0)
+        .expect_err("the reference refuses the guard of `first`");
+    assert_eq!(
+        refusal.construct,
+        "timed guard with data or quantified clock access"
+    );
 }
 
 /// QSL-3478's trapped phase has no transition to phase 2; its checked
