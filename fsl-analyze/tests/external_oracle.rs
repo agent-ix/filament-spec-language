@@ -20,6 +20,8 @@ pub(crate) mod external_oracle;
 mod external_oracle_rows;
 #[path = "it/external_oracle_timed.rs"]
 mod external_oracle_timed;
+#[path = "it/fixture_ids.rs"]
+mod fixture_ids;
 #[path = "it/long_run_certificate.rs"]
 mod long_run_certificate;
 #[path = "it/long_run_support.rs"]
