@@ -639,7 +639,7 @@ fn package_temporal_run_uses_the_prepared_caller_budget_for_source_attribution()
     let snapshot = |identity: &str, version: &str| {
         json!({"format": "filament.state.snapshot/v1",
             "identity": {"authority": "agent-ix", "identity": identity},
-            "observation": identity,
+            "observation": "current",
             "anchor": {"kind": "handler", "name": "validate"},
             "model": {"identity": "example/config-version"},
             "populations": [{"population": "ix://example/config-version/config_history",
