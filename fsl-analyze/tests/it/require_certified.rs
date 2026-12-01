@@ -26,6 +26,41 @@ fn counter_run(name: &str, body: &str, items: Value, required: bool) -> Run {
     )
 }
 
+/// Analyze a bounded claim with an uncertified source constraint, optionally
+/// selecting the assurance profile in the program header.
+fn assurance_profile_run(name: &str, selected: bool, require_certified: Option<bool>) -> Run {
+    let ws = Workspace::new(name);
+    let body = format!(
+        "constraint Wide using v on M::Counter at current {{ self.value <= 10 }}\n{}",
+        bounded()
+    );
+    let items = json!([{"claim": "Bounded", "reductions": {"constraint": "Wide"}}]);
+    let mut members = request_members(Some(items));
+    if let Some(required) = require_certified {
+        members["require_certified"] = json!(required);
+    }
+    let path = counter_request_with(&ws, &body, members);
+    if selected {
+        let program = ws.path("program.fsl");
+        let source = std::fs::read_to_string(&program).expect("program source is present");
+        let anchor = concat!(
+            r#"profile t0 = "filament.temporal.infinite-trace/v1";"#,
+            "\n"
+        );
+        let assurance = "profile assurance = \"filament.assurance.certified/v1\";\n";
+        assert!(
+            source.contains(anchor),
+            "the program has its temporal profile"
+        );
+        std::fs::write(
+            &program,
+            source.replacen(anchor, &format!("{anchor}{assurance}"), 1),
+        )
+        .expect("assurance selection is written");
+    }
+    analyze(&path)
+}
+
 /// The state-constraint proof and the process provider's proof are not
 /// certified; the closure-certificate proof beside them is, and stays.
 #[trace("TC-3240", "FR-1052-AC-3", "FR-1052-AC-4", "FR-1052-AC-5")]
@@ -69,6 +104,29 @@ fn constrained_and_trusted_proofs_are_withheld_and_a_certified_proof_stays() {
         "{}",
         default.item(1)
     );
+}
+
+#[trace("TC-3240", "FR-1052-AC-17")]
+#[test]
+fn assurance_profile_defaults_to_certification_and_explicit_false_overrides_it() {
+    let unprofiled = assurance_profile_run("assurance-profile-unselected", false, None);
+    let defaulted = assurance_profile_run("assurance-profile-default", true, None);
+    let overridden = assurance_profile_run("assurance-profile-false", true, Some(false));
+    let required = assurance_profile_run("assurance-profile-true", true, Some(true));
+
+    for run in [&unprofiled, &overridden] {
+        let item = run.item(0);
+        assert_eq!(label(&item), "proved", "{item}");
+        assert_eq!(item["record"]["certification"], "uncertified", "{item}");
+    }
+    for run in [&defaulted, &required] {
+        let item = run.item(0);
+        assert_eq!(label(&item), "inconclusive", "{item}");
+        assert_eq!(
+            item["record"]["cause"]["kind"], "proof-not-certified",
+            "{item}"
+        );
+    }
 }
 
 #[trace("TC-3240", "FR-1052-AC-5")]
