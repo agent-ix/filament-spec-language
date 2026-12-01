@@ -468,8 +468,12 @@ struct Node<State, Transition> {
     /// Present while the node is waiting for expansion; expanded nodes are
     /// reconstructed from their first-parent path when a witness needs them.
     state: Option<State>,
-    key: fsl_eval::simulation::StateKey,
-    state_key: StateKey,
+    /// Exact state key in exact mode, fixed-width HMAC identity in
+    /// fingerprint mode. The exact replay key is reconstructed only when
+    /// evidence is produced (FR-126-AC-33).
+    identity: Vec<u8>,
+    /// This node's index in the owning run.
+    index: usize,
     depth: usize,
     /// The counted steps from the initial state (ADR-027 PB-3): the depth
     /// when every step counts.
@@ -538,7 +542,7 @@ type Finding = (CounterexampleKind, usize);
 type Reading = (Vec<StateId>, Vec<BoundedState>, Option<Finding>);
 
 /// Each instance's atom observations by canonical model state.
-type AtomReadings = BTreeMap<StateKey, BTreeMap<usize, Vec<Option<AtomReading>>>>;
+type AtomReadings = BTreeMap<Vec<u8>, BTreeMap<usize, Vec<Option<AtomReading>>>>;
 
 const ATOM_READING_CACHE_ENTRY_OVERHEAD_BYTES: usize = 128;
 
@@ -569,7 +573,7 @@ fn atom_reading_retained_bytes(reading: &AtomReading) -> usize {
 fn retain_atom_reading(
     atom_readings: &mut AtomReadings,
     retained: &Budget,
-    state_key: &StateKey,
+    state_key: &[u8],
     instance: usize,
     index: usize,
     atom_count: usize,
@@ -583,8 +587,7 @@ fn retain_atom_reading(
         .saturating_add(if has_state {
             0
         } else {
-            std::mem::size_of::<(StateKey, AtomReadings)>()
-                .saturating_add(state_key.as_bytes().len())
+            std::mem::size_of::<(Vec<u8>, AtomReadings)>().saturating_add(state_key.len())
         })
         .saturating_add(if has_instance {
             0
@@ -598,7 +601,7 @@ fn retain_atom_reading(
         .charge(Setting::AnalysisRetainedBytes, widen(bytes))
         .map_err(AtomReadingCacheStop::Budget)?;
     let slot = atom_readings
-        .entry(state_key.clone())
+        .entry(state_key.to_vec())
         .or_default()
         .entry(instance)
         .or_insert_with(|| vec![None; atom_count])
@@ -614,13 +617,12 @@ enum AtomReadingCacheStop {
 }
 
 /// One successor of an expansion: the transition identity's order bytes, the
-/// successor's state-key bytes and state key, the transition (none for the
+/// successor's state-key bytes, the transition (none for the
 /// terminal stutter), the canonical state and the permutation that
 /// canonicalised it.
 type Successor<S> = (
     Vec<u8>,
     Vec<u8>,
-    StateKey,
     Option<<S as TransitionSystem>::TransitionId>,
     <S as TransitionSystem>::State,
     Permutation,
@@ -2941,17 +2943,17 @@ struct Run<'r, S: SubjectSystem> {
     /// The distinct model states, by state key, whose expansion cut a step at
     /// the memory bound (ADR-025 MB-3); a model state read under several
     /// monitor states counts once.
-    bound_limited: BTreeSet<StateKey>,
+    bound_limited: BTreeSet<Vec<u8>>,
     /// The protocol-channel bound and states where a send reached it.
     message_bound: Option<MemoryBound>,
-    message_bound_limited: BTreeSet<StateKey>,
+    message_bound_limited: BTreeSet<Vec<u8>>,
     /// The instance bound the subject's `activation on each` runs under
     /// (ADR-027 AE-4); `None` for a subject with none.
     instance_bound: Option<InstanceBound>,
     /// The distinct model states, by state key, left with an `activate` step
     /// unexpanded at the instance bound (ADR-027 AE-4); a model state read
     /// under several monitor states counts once.
-    instance_limited: BTreeSet<StateKey>,
+    instance_limited: BTreeSet<Vec<u8>>,
 }
 
 struct DeferredLocalAccess {
@@ -2969,11 +2971,7 @@ where
     fn snapshot_worker_frontier(&self, active: usize) {
         let frontier = std::iter::once(active)
             .chain(self.queue.iter().copied())
-            .filter_map(|index| {
-                self.nodes
-                    .get(index)
-                    .map(|node| node.key.as_bytes().to_vec())
-            })
+            .filter_map(|index| self.nodes.get(index).map(|node| node.identity.clone()))
             .collect();
         WORKER_TEST_FRONTIER.with(|slot| *slot.borrow_mut() = frontier);
     }
@@ -3029,7 +3027,7 @@ where
     /// Recover an expanded product node's model payload from its canonical
     /// first-parent path. The cached copy is used only while the node is on
     /// the BFS frontier.
-    #[implements("FR-126-AC-27")]
+    #[implements("FR-126-AC-27", "FR-126-AC-33")]
     fn state_at(&self, index: usize) -> Step<S::State> {
         let Some(node) = self.nodes.get(index) else {
             return Err(fault("a-parent-path-names-a-node").into());
@@ -3075,18 +3073,21 @@ where
                 .map_err(|stop| self.expansion_stop(stop))?
                 .0;
             let target = &self.nodes[child];
-            let mut replayed = None;
+            let mut successors = Vec::with_capacity(expansion.successors.len());
             for (candidate, successor) in expansion.successors {
-                if candidate != transition {
-                    continue;
-                }
+                let order = self.system.transition_key(&candidate)?;
                 let (canonical, _) = self.canonical(successor)?;
-                if self.system.state_key(&canonical)?.1 == target.state_key {
-                    replayed = Some(canonical);
-                    break;
-                }
+                let (key, _) = self.system.state_key(&canonical)?;
+                successors.push((order, key, candidate, canonical));
             }
-            state = replayed.ok_or_else(|| fault("a-parent-transition-replays-to-its-key"))?;
+            successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+            state = successors
+                .into_iter()
+                .find_map(|(_, key, candidate, canonical)| {
+                    (candidate == transition && self.state_identity(&key) == target.identity)
+                        .then_some(canonical)
+                })
+                .ok_or_else(|| fault("a-parent-transition-replays-to-its-identity"))?;
         }
         Ok(state)
     }
@@ -3188,7 +3189,7 @@ where
                 Translation::Safety(translation) => {
                     let key = translation.key(SafetyState::Carried)?;
                     states.extend(self.nodes.iter().map(|node| ProductStateRef {
-                        model_state: node.key.clone(),
+                        model_state: StateKey::from_canonical_bytes(node.identity.clone()),
                         automaton_state: key.clone(),
                     }));
                 }
@@ -3206,7 +3207,7 @@ where
                             return Err(fault("a-proved-run-reaches-no-rejecting-state"));
                         }
                         states.push(ProductStateRef {
-                            model_state: node.key.clone(),
+                            model_state: StateKey::from_canonical_bytes(node.identity.clone()),
                             automaton_state: translation.key(&configurations)?,
                         });
                     }
@@ -3225,7 +3226,7 @@ where
                             return Err(fault("a-proved-run-reaches-no-rejecting-state"));
                         }
                         states.push(ProductStateRef {
-                            model_state: node.key.clone(),
+                            model_state: StateKey::from_canonical_bytes(node.identity.clone()),
                             automaton_state: translation.key(*state)?,
                         });
                     }
@@ -3258,7 +3259,7 @@ where
     #[implements("FR-126-AC-7", "FR-255-AC-40")]
     fn retain_atom_reading(
         &mut self,
-        state_key: &StateKey,
+        state_key: &[u8],
         instance: usize,
         index: usize,
         atom_count: usize,
@@ -3518,8 +3519,8 @@ where
             self.limits.limits.max_states,
             |_, state| {
                 let (state, permutation) = self.canonical(state)?;
-                let (key, state_key) = self.system.state_key(&state)?;
-                Ok::<_, Halt>((key, (state_key, state, permutation)))
+                let (key, _) = self.system.state_key(&state)?;
+                Ok::<_, Halt>((key, (state, permutation)))
             },
         )
         .map_err(|refused| match refused {
@@ -3540,14 +3541,14 @@ where
             Refused::Keying(halt) => halt,
         })?;
         let before = vec![start; self.item.instance_count()];
-        for (key, index, (state_key, state, permutation)) in initial {
+        for (key, index, (state, permutation)) in initial {
             if self.first_bad.is_some() && !self.has_unresolved_local_access() {
                 break;
             }
             let node = Node {
                 state: Some(state),
-                key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
-                state_key,
+                identity: self.state_identity(&key),
+                index: 0,
                 depth: 0,
                 distance: 0,
                 parent: None,
@@ -3654,7 +3655,7 @@ where
                 self.record_weak_access_classification(&expansion.findings)?;
                 self.contracts(at, &expansion.findings)?;
                 if cut.memory {
-                    self.bound_limited.insert(self.nodes[at].state_key.clone());
+                    self.bound_limited.insert(self.nodes[at].identity.clone());
                     // ADR-025 MB-3: a state whose only enabled steps are cut
                     // stores is a boundary state: never stutter-extended and
                     // never a deadlock.
@@ -3664,7 +3665,7 @@ where
                 }
                 if cut.messages {
                     self.message_bound_limited
-                        .insert(self.nodes[at].state_key.clone());
+                        .insert(self.nodes[at].identity.clone());
                     if expansion.successors.is_empty() {
                         continue;
                     }
@@ -3674,7 +3675,7 @@ where
                 // never closed, stutter-extended or a deadlock.
                 if cut.instances {
                     self.instance_limited
-                        .insert(self.nodes[at].state_key.clone());
+                        .insert(self.nodes[at].identity.clone());
                     if expansion.successors.is_empty() {
                         continue;
                     }
@@ -3710,16 +3711,15 @@ where
                 for (transition, state) in expansion.successors {
                     let order = self.system.transition_key(&transition)?;
                     let (state, permutation) = self.canonical(state)?;
-                    let (key, state_key) = self.system.state_key(&state)?;
-                    steps.push((order, key, state_key, Some(transition), state, permutation));
+                    let (key, _) = self.system.state_key(&state)?;
+                    steps.push((order, key, Some(transition), state, permutation));
                 }
                 steps.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
                 if terminal && self.stutters() {
-                    let (key, state_key) = self.system.state_key(&state)?;
+                    let (key, _) = self.system.state_key(&state)?;
                     steps.push((
                         Vec::new(),
                         key,
-                        state_key,
                         None,
                         state.clone(),
                         Permutation::identity(),
@@ -3731,13 +3731,11 @@ where
                     // A terminal stutter that coalesces with an explored product
                     // state leaves nothing unexplored.
                     let unexplored = match steps.pop() {
-                        Some((_, key, state_key, None, state, permutation)) => {
+                        Some((_, key, None, state, permutation)) => {
                             let node = Node {
                                 state: Some(state),
-                                key: fsl_eval::simulation::StateKey::from_canonical_bytes(
-                                    key.clone(),
-                                ),
-                                state_key,
+                                identity: self.state_identity(&key),
+                                index: usize::MAX,
                                 depth: depth.saturating_add(1),
                                 distance: self.distance_after(at, None),
                                 parent: Some((at, None)),
@@ -3762,7 +3760,7 @@ where
                     continue;
                 }
                 let mut reads = self.ample(at, &state, &before, &mut steps)?.into_iter();
-                for (_, key, state_key, transition, state, permutation) in steps {
+                for (_, key, transition, state, permutation) in steps {
                     if self.edges >= self.limits.limits.max_transitions {
                         return Err(Self::stopped(
                             ModelCheckLimit::MaxTransitions,
@@ -3776,8 +3774,8 @@ where
                     }
                     let node = Node {
                         state: Some(state),
-                        key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
-                        state_key,
+                        identity: self.state_identity(&key),
+                        index: usize::MAX,
                         depth: depth.saturating_add(1),
                         distance: self.distance_after(at, transition.as_ref()),
                         parent: Some((at, transition)),
@@ -3815,7 +3813,7 @@ where
             return Ok(vec![None; steps.len()]);
         };
         let mut enabled: Vec<S::TransitionId> = Vec::new();
-        for transition in steps.iter().filter_map(|step| step.3.as_ref()) {
+        for transition in steps.iter().filter_map(|step| step.2.as_ref()) {
             if !enabled.contains(transition) {
                 enabled.push(transition.clone());
             }
@@ -3828,11 +3826,11 @@ where
         let depth = self.nodes[at].depth;
         let mut fresh: Vec<bool> = Vec::with_capacity(steps.len());
         let mut readings: Vec<Reading> = Vec::with_capacity(steps.len());
-        for (_, key, state_key, transition, state, permutation) in steps.iter() {
+        for (_, key, transition, state, permutation) in steps.iter() {
             let node = Node {
                 state: Some(state.clone()),
-                key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
-                state_key: state_key.clone(),
+                identity: self.state_identity(key),
+                index: usize::MAX,
                 depth: depth.saturating_add(1),
                 distance: self.distance_after(at, transition.as_ref()),
                 parent: Some((at, transition.clone())),
@@ -3857,7 +3855,7 @@ where
             steps
                 .iter()
                 .zip(&fresh)
-                .any(|(step, fresh)| step.3.as_ref() == Some(transition) && !fresh)
+                .any(|(step, fresh)| step.2.as_ref() == Some(transition) && !fresh)
         };
         let chosen = chooser
             .choose(state, &enabled, &|transition| !reaches_known(transition))
@@ -3865,7 +3863,7 @@ where
         let kept: Vec<bool> = steps
             .iter()
             .map(|step| {
-                step.3
+                step.2
                     .as_ref()
                     .is_none_or(|transition| chosen.contains(transition))
             })
@@ -4126,6 +4124,12 @@ where
     /// at two distances up to the horizon is two product states; otherwise
     /// the distance is not part of the key.
     #[implements("FR-126-AC-33")]
+    #[implements("FR-126-AC-33")]
+    fn state_identity(&self, key: &[u8]) -> Vec<u8> {
+        self.fingerprint
+            .map_or_else(|| key.to_vec(), |options| fingerprint(options, key))
+    }
+
     fn product(
         &self,
         key: Vec<u8>,
@@ -4133,10 +4137,7 @@ where
         distance: usize,
         canonical: &[BoundedState],
     ) -> ProductKey {
-        let key = match self.fingerprint {
-            Some(options) => fingerprint(options, &key),
-            None => key,
-        };
+        let key = self.state_identity(&key);
         let reach = match self.item {
             Item::Clause {
                 counting: Counting::ByKind,
@@ -4177,6 +4178,8 @@ where
         before: &[StateId],
         read: Option<Reading>,
     ) -> Step<()> {
+        node.index = self.nodes.len();
+        node.identity = self.state_identity(&key);
         if self.fingerprint.is_some() {
             self.fingerprint_key_inputs = self.fingerprint_key_inputs.saturating_add(1);
             #[cfg(feature = "engine-probe")]
@@ -4222,7 +4225,7 @@ where
                     // at this state, which is not a boundary state.
                     Ok(ConstraintValue::Undefined { cause, .. }) => {
                         let site =
-                            Self::site(&node, UndefinedLocus::Constraint(name.to_owned()), None);
+                            self.site(&node, UndefinedLocus::Constraint(name.to_owned()), None)?;
                         bad = Some((
                             CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                                 site,
@@ -4246,7 +4249,7 @@ where
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
             probe.product_state();
-            probe.model_key(node.state_key.as_bytes());
+            probe.model_key(&node.identity);
         }
         let at = self.nodes.len();
         self.nodes.push(node);
@@ -4272,14 +4275,14 @@ where
     #[implements("FR-255-AC-40")]
     fn retain(
         &self,
-        (key, monitor, _, canonical_key): &ProductKey,
+        (_, monitor, _, canonical_key): &ProductKey,
         node: &Node<S::State, S::TransitionId>,
         canonical: &[BoundedState],
     ) -> Step<()> {
         let sequence = |len: usize, element: usize| widen(len).saturating_mul(widen(element));
         let bytes = [
-            // The model state's key, held by the node and by the index.
-            sequence(key.len(), 2),
+            // The node's exact key or fixed-width fingerprint identity.
+            sequence(node.identity.len(), 2),
             sequence(node.monitor.len() + monitor.len(), size_of::<StateId>()),
             sequence(
                 canonical.len() + canonical_key.len(),
@@ -4451,7 +4454,7 @@ where
                 AtomReading::True => letter = letter.with(when),
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
-                    let site = Self::site(node, UndefinedLocus::Activation, None);
+                    let site = self.site(node, UndefinedLocus::Activation, None)?;
                     let kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site,
                         cause,
@@ -4492,7 +4495,7 @@ where
                     .into(),
                 })?;
             if let CaptureReading::Undefined { capture, cause } = reading {
-                let site = Self::site(node, UndefinedLocus::Capture(capture), None);
+                let site = self.site(node, UndefinedLocus::Capture(capture), None)?;
                 let kind =
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause });
                 return Ok((from, Some(kind), None, false));
@@ -4506,7 +4509,7 @@ where
             self.poll()?;
             let cached = self
                 .atom_readings
-                .get(&node.state_key)
+                .get(&node.identity)
                 .and_then(|instances| instances.get(&instance))
                 .and_then(|readings| readings.get(index))
                 .and_then(Option::as_ref)
@@ -4540,13 +4543,7 @@ where
                             )
                             .into(),
                         })?;
-                    self.retain_atom_reading(
-                        &node.state_key,
-                        instance,
-                        index,
-                        atoms.len(),
-                        reading,
-                    )?
+                    self.retain_atom_reading(&node.identity, instance, index, atoms.len(), reading)?
                 }
             };
             match reading {
@@ -4556,7 +4553,7 @@ where
                 }
                 AtomReading::False => holds = holds.or(Some(false)),
                 AtomReading::Undefined(cause) => {
-                    let site = Self::site(node, UndefinedLocus::Atom(*formula_atom), None);
+                    let site = self.site(node, UndefinedLocus::Atom(*formula_atom), None)?;
                     let kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site,
                         cause,
@@ -4588,18 +4585,25 @@ where
         Ok(())
     }
 
+    #[implements("FR-126-AC-33")]
     fn site(
+        &self,
         node: &Node<S::State, S::TransitionId>,
         locus: UndefinedLocus,
         transition: Option<ModelTransition>,
-    ) -> UndefinedSite {
-        UndefinedSite {
+    ) -> Step<UndefinedSite> {
+        let state = match node.state.as_ref() {
+            Some(state) => state.clone(),
+            None => self.state_at(node.index)?,
+        };
+        let (_, state_key) = self.system.state_key(&state)?;
+        Ok(UndefinedSite {
             position: widen(node.depth),
-            state_key: node.key.clone(),
+            state_key,
             locus,
             transition,
             time: None,
-        }
+        })
     }
 
     /// ADR-018 UE-6 and V-6 (ADR-027 TS-4): the first contract conjunction
@@ -4614,11 +4618,11 @@ where
         }
         match guard_stop(findings) {
             Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
-                let site = Self::site(
+                let site = self.site(
                     &self.nodes[at],
                     UndefinedLocus::Contract(contract.clause),
                     contract.guard_of,
-                );
+                )?;
                 return Err(Finish::violated(
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site,
@@ -4630,7 +4634,7 @@ where
                 .into());
             }
             Some(GuardStop::Undefined(GuardSite::Protocol { node, cause })) => {
-                let site = Self::site(&self.nodes[at], UndefinedLocus::Protocol(node), None);
+                let site = self.site(&self.nodes[at], UndefinedLocus::Protocol(node), None)?;
                 return Err(Finish::violated(
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
                     at,
@@ -4713,7 +4717,7 @@ where
             Ok(ConstraintValue::Holds) => None,
             Ok(ConstraintValue::Boundary) => Some((CounterexampleKind::Formula, 0)),
             Ok(ConstraintValue::Undefined { cause, .. }) => {
-                let site = Self::site(node, UndefinedLocus::Invariant(name.to_owned()), None);
+                let site = self.site(node, UndefinedLocus::Invariant(name.to_owned()), None)?;
                 Some((
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
                     0,
@@ -4765,7 +4769,7 @@ where
             TerminalClass::NotTerminal | TerminalClass::Intended => false,
             TerminalClass::Deadlocked => true,
             TerminalClass::Undefined { model, cause } => {
-                let site = Self::site(&self.nodes[at], UndefinedLocus::Terminal(model), None);
+                let site = self.site(&self.nodes[at], UndefinedLocus::Terminal(model), None)?;
                 return Err(Finish::violated(
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
                     at,
@@ -5101,6 +5105,45 @@ mod worker_determinism_tests {
                 cancelled
             );
         }
+    }
+
+    #[test]
+    #[trace("FR-126-AC-33", "TC-3244")]
+    fn fingerprint_mode_reconstructs_exact_keys_for_found_violations() {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = counter::Documents::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"], counter::UNLIMITED);
+        let fingerprint = FingerprintOptions {
+            bits: super::super::FingerprintBits::Bits64,
+            seed: super::super::FingerprintSeed::from_hex(&"cd".repeat(32))
+                .expect("a valid fixed seed"),
+        };
+
+        let outcome = check_model(
+            ModelCheckRequest {
+                subject,
+                workers: 1,
+                temporal_clock_selections: &[],
+                item: ModelCheckItem::DeadlockFreedom,
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                fingerprint: Some(fingerprint),
+                spill_memory_ceiling_bytes: None,
+                reductions: Reductions::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            },
+            &Cancel::new(),
+        )
+        .expect("the bounded counter model admits");
+        let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+            panic!("the value-3 terminal state must be reported as a deadlock: {outcome:?}");
+        };
+        assert_eq!(counterexample.prefix.len(), 3);
+        assert!(!counterexample.prefix[0].post_state.as_bytes().is_empty());
+        assert!(!counterexample.prefix[2].post_state.as_bytes().is_empty());
     }
 
     /// FR-126-AC-27: a search of the earlier instances that stops on a limit
@@ -5500,7 +5543,7 @@ mod atom_reading_cache_tests {
         let result = retain_atom_reading(
             &mut readings,
             &budget,
-            &state_key,
+            state_key.as_bytes(),
             0,
             0,
             1,
