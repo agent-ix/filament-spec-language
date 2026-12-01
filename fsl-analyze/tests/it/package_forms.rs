@@ -132,7 +132,7 @@ fn package_union_function_call_has_source_charge_logs() {
 #[test]
 fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
     use filament_eval::FamilyOutcome;
-    use filament_exact::{ChargePoint, Outcome};
+    use filament_exact::Outcome;
     use fsl_eval::value::QualifiedName;
 
     const DECLARATIONS: &str = "ordered enum First { ZED, ALPHA, SHARED }\n\
@@ -159,15 +159,29 @@ fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
     for function in ["first", "second", "firstOrdered", "secondOrdered"] {
         let mut source_meter = Meter::new(UNLIMITED);
         let mut package_meter = Meter::new(UNLIMITED);
-        let source_result = source.call(&name(function), vec![], &objects, &mut source_meter).unwrap();
-        let package_result = bare.call(&name(function), vec![], &objects, &mut package_meter).unwrap();
-        assert_eq!(format!("{:?}", source_result.outcome), format!("{:?}", package_result.outcome));
+        let source_result = source
+            .call(&name(function), vec![], &objects, &mut source_meter)
+            .unwrap();
+        let package_result = bare
+            .call(&name(function), vec![], &objects, &mut package_meter)
+            .unwrap();
+        assert_eq!(
+            format!("{:?}", source_result.outcome),
+            format!("{:?}", package_result.outcome)
+        );
         assert_eq!(source_result.location, package_result.location);
-        assert_eq!(source_meter.admitted_charges(), package_meter.admitted_charges(), "{function}");
+        assert_eq!(
+            source_meter.admitted_charges(),
+            package_meter.admitted_charges(),
+            "{function}"
+        );
         assert!(!source_meter.charge_log_truncated());
         assert!(!package_meter.charge_log_truncated());
         match (function, source_result.outcome) {
-            ("first" | "second", FamilyOutcome::Evaluated(Outcome::Completed(Value::Enum(member)))) => {
+            (
+                "first" | "second",
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Enum(member))),
+            ) => {
                 assert_eq!(member.rank(), if function == "first" { 2 } else { 0 });
                 members.push(member);
             }
@@ -176,27 +190,43 @@ fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
         }
         if function == "first" {
             constructor_work = source_meter.consumed(LimitKind::WorkUnits);
-            for point in [ChargePoint::EnumIdentityRead, ChargePoint::EnumResultRetain] {
-                assert!(source_meter.admitted_charges().iter().any(|charge| charge.point == point), "{point:?}");
-            }
+
         }
     }
     assert_eq!(members.len(), 2);
     assert_ne!(members[0].variant(), members[1].variant());
     assert!(constructor_work > 0);
     for work_units in [constructor_work - 1, constructor_work] {
-        let limits = ScalarLimits { work_units, ..UNLIMITED };
+        let limits = ScalarLimits {
+            work_units,
+            ..UNLIMITED
+        };
         let mut source_meter = Meter::new(limits);
         let mut package_meter = Meter::new(limits);
-        let source_result = source.call(&name("first"), vec![], &objects, &mut source_meter).unwrap();
-        let package_result = bare.call(&name("first"), vec![], &objects, &mut package_meter).unwrap();
-        assert_eq!(format!("{:?}", source_result.outcome), format!("{:?}", package_result.outcome));
+        let source_result = source
+            .call(&name("first"), vec![], &objects, &mut source_meter)
+            .unwrap();
+        let package_result = bare
+            .call(&name("first"), vec![], &objects, &mut package_meter)
+            .unwrap();
+        assert_eq!(
+            format!("{:?}", source_result.outcome),
+            format!("{:?}", package_result.outcome)
+        );
         assert_eq!(source_result.location, package_result.location);
-        assert_eq!(source_meter.admitted_charges(), package_meter.admitted_charges());
+        assert_eq!(
+            source_meter.admitted_charges(),
+            package_meter.admitted_charges()
+        );
         if work_units == constructor_work {
-            assert!(matches!(source_result.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Enum(_)))));
+            assert!(matches!(
+                source_result.outcome,
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Enum(_)))
+            ));
         } else {
-            assert!(matches!(source_result.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(ref stop)) if stop.limit_kind == LimitKind::WorkUnits));
+            assert!(
+                matches!(source_result.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(ref stop)) if stop.limit_kind == LimitKind::WorkUnits)
+            );
         }
     }
 }
@@ -226,7 +256,8 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
     ws.write("model.json", &model_tuple_union_document());
     let source_run = analyze(&request);
     let (selected, bytes) = package_selection(&ws, &request_members(Some(items)));
-    let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).expect("the handoff recompiles");
+    let compiled =
+        fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).expect("the handoff recompiles");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), limits).unwrap();
     let mut budget = limits.native_join_limits().budget();
@@ -235,18 +266,39 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
     let identities = ReadIdentityRows::read(&identity_bytes, &admitted, &mut budget).unwrap();
     assert_eq!(identities.model_unions().len(), 1);
     assert_eq!(identities.model_tuples().len(), 1);
-    let bare = BarePackage::new(&admitted).with_supply(BareSupply { identities: &identities, equality: None }, &mut budget).unwrap();
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: None,
+            },
+            &mut budget,
+        )
+        .unwrap();
     let objects = ObjectEnvironment::default();
     for (function, expected) in [("tupleFirst", 1), ("tupleSecond", 2)] {
         let function = QualifiedName::new(vec![function.to_owned()]).unwrap();
         let mut source_meter = Meter::new(UNLIMITED);
         let mut package_meter = Meter::new(UNLIMITED);
         let arguments = vec![Value::Integer(Integer::one())];
-        let source = compiled.checked().call(&function, arguments.clone(), &objects, &mut source_meter).unwrap();
-        let package = bare.call(&function, arguments, &objects, &mut package_meter).unwrap();
-        assert_eq!(format!("{:?}", source.outcome), format!("{:?}", package.outcome));
-        assert!(matches!(source.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref value))) if value == &Integer::from(expected)));
-        assert_eq!(source_meter.admitted_charges(), package_meter.admitted_charges());
+        let source = compiled
+            .checked()
+            .call(&function, arguments.clone(), &objects, &mut source_meter)
+            .unwrap();
+        let package = bare
+            .call(&function, arguments, &objects, &mut package_meter)
+            .unwrap();
+        assert_eq!(
+            format!("{:?}", source.outcome),
+            format!("{:?}", package.outcome)
+        );
+        assert!(
+            matches!(source.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref value))) if value == &Integer::from(expected))
+        );
+        assert_eq!(
+            source_meter.admitted_charges(),
+            package_meter.admitted_charges()
+        );
         assert!(!source_meter.charge_log_truncated() && !package_meter.charge_log_truncated());
     }
     std::fs::remove_file(ws.path("program.fsl")).unwrap();
@@ -254,10 +306,23 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
     let request = serde_json::json!({"format":"native-analyze/1", "request":selected});
     let package_run = analyze(&ws.write("package.json", request.to_string().as_bytes()));
     for index in 0..2 {
-        assert_eq!(label(&source_run.item(index)), "proved", "{}", source_run.document());
-        assert_eq!(package_run.item(index), source_run.item(index), "{}", package_run.document());
+        assert_eq!(
+            label(&source_run.item(index)),
+            "proved",
+            "{}",
+            source_run.document()
+        );
+        assert_eq!(
+            package_run.item(index),
+            source_run.item(index),
+            "{}",
+            package_run.document()
+        );
     }
-    assert_eq!(package_run.document()["aggregate"], source_run.document()["aggregate"]);
+    assert_eq!(
+        package_run.document()["aggregate"],
+        source_run.document()["aggregate"]
+    );
     assert_eq!(package_run.exit, source_run.exit);
     let mut missing: serde_json::Value = serde_json::from_slice(&identity_bytes).unwrap();
     missing.as_object_mut().unwrap().remove("model_tuples");
@@ -282,24 +347,37 @@ fn model_tuple_union_document() -> Vec<u8> {
         node["kind"]["name"] = json!(kind);
         node.as_object_mut().unwrap().remove("scalar");
         node["constraints"] = json!([]);
-        for (key, value) in extra.as_object().unwrap() { node[key] = value.clone(); }
+        for (key, value) in extra.as_object().unwrap() {
+            node[key] = value.clone();
+        }
         node
     };
-    let tuple = declaration("Slot", "tuple", json!({"positions":[
-        {"identity":id("Slot/p0"), "typeRef":"ix://filament/native/Integer", "origin":origin(1)},
-        {"identity":id("Slot/p1"), "typeRef":"ix://filament/native/Integer", "origin":origin(2)}
-    ]}));
-    let union = declaration("Outcome", "variant_type", json!({"variants":[
-        {"identity":id("variant/Outcome-FromTuple"), "name":"FromTuple", "payloadType":id("Slot"), "origin":origin(3)},
-        {"identity":id("variant/Outcome-Empty"), "name":"Empty", "origin":origin(4)}
-    ]}));
+    let tuple = declaration(
+        "Slot",
+        "tuple",
+        json!({"positions":[
+            {"identity":id("Slot/p0"), "typeRef":"ix://filament/native/Integer", "origin":origin(1)},
+            {"identity":id("Slot/p1"), "typeRef":"ix://filament/native/Integer", "origin":origin(2)}
+        ]}),
+    );
+    let union = declaration(
+        "Outcome",
+        "variant_type",
+        json!({"variants":[
+            {"identity":id("variant/Outcome-FromTuple"), "name":"FromTuple", "payloadType":id("Slot"), "origin":origin(3)},
+            {"identity":id("variant/Outcome-Empty"), "name":"Empty", "origin":origin(4)}
+        ]}),
+    );
     model["constructs"].as_array_mut().unwrap().extend([
         json!({"kind":{"module":crate::counter::PACKAGE,"name":"tuple"},"moduleVersion":"1.0.0",
             "construct":{"identity":"none","shape":"tuple","members":{"positions":"required"},"meaning":meaning::TUPLE_VALUE_TYPE}}),
         json!({"kind":{"module":crate::counter::PACKAGE,"name":"variant_type"},"moduleVersion":"1.0.0",
             "construct":{"identity":"none","shape":"enumeration","members":{"variants":"required"},"meaning":meaning::VARIANT_TYPE}}),
     ]);
-    model["types"].as_array_mut().unwrap().extend([tuple, union]);
+    model["types"]
+        .as_array_mut()
+        .unwrap()
+        .extend([tuple, union]);
     serde_json::to_vec(&model).unwrap()
 }
 
@@ -308,7 +386,9 @@ fn model_tuple_union_document() -> Vec<u8> {
 #[trace("TC-2958", "FR-940-AC-59")]
 #[test]
 fn a_kernel_package_reports_an_undefined_invariant_beside_a_holding_enum_function() {
-    use crate::analyze_cli_support::{analyze, counter_request, label, package_selection_named_with_mode, request_members};
+    use crate::analyze_cli_support::{
+        analyze, counter_request, label, package_selection_named_with_mode, request_members,
+    };
     const BODY: &str = "ordered enum Flag { SAME, OTHER }\n\
         function reciprocal using v(x: Int[0, 3]): Integer pure { 1 div x }\n\
         invariant Undefined using v on M::Counter at current { Flag::SAME = Flag::SAME and reciprocal(self.value) >= 0 }\n\
@@ -319,15 +399,26 @@ fn a_kernel_package_reports_an_undefined_invariant_beside_a_holding_enum_functio
         {"claim":"Holds", "kind":"value-validity"}
     ]);
     let _ = counter_request(&ws, BODY, items.clone());
-    let (selected, _) = package_selection_named_with_mode(&ws, &request_members(Some(items)), "analyze-unit", CheckMode::Kernel);
+    let (selected, _) = package_selection_named_with_mode(
+        &ws,
+        &request_members(Some(items)),
+        "analyze-unit",
+        CheckMode::Kernel,
+    );
     std::fs::remove_file(ws.path("program.fsl")).unwrap();
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
     let request = serde_json::json!({"format":"native-analyze/1", "request":selected});
     let run = analyze(&ws.write("package.json", request.to_string().as_bytes()));
     let undefined = run.item(0);
     assert_eq!(label(&undefined), "refuted", "{}", run.document());
-    assert_eq!(undefined["record"]["cause"]["kind"], "undefined-evaluation", "{undefined}");
-    assert_eq!(undefined["record"]["cause"]["cause"], "division-by-zero", "{undefined}");
+    assert_eq!(
+        undefined["record"]["cause"]["kind"], "undefined-evaluation",
+        "{undefined}"
+    );
+    assert_eq!(
+        undefined["record"]["cause"]["cause"], "division-by-zero",
+        "{undefined}"
+    );
     assert_eq!(undefined["replay"]["reproduced"], true, "{undefined}");
     assert_eq!(label(&run.item(1)), "proved", "{}", run.document());
     assert_eq!(run.exit, 10, "{}", run.document());

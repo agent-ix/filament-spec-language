@@ -71,9 +71,11 @@ fn unread(package: &BarePackage<'_>, node: &CheckedSemanticNodeV2) -> Option<Unr
             // identity supply that the evaluator's world reads (FR-531).
             let read = package.supply().is_some_and(|supply| {
                 supply.identities.holds_model_enum(&node.node_id)
-                    || supply.identities.model_unions().iter().any(|row| {
-                        row.structural_node == node.node_id
-                    })
+                    || supply
+                        .identities
+                        .model_unions()
+                        .iter()
+                        .any(|row| row.structural_node == node.node_id)
             });
             (!read).then_some(UnreadModelForm::Variant)
         }
