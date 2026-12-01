@@ -797,14 +797,40 @@ fn locate_output_limit(refusal: EmitRefusal, graph: &CheckedGraph) -> EmitRefusa
 impl EmitRefusal {
     /// The original consuming-use owner charge and native nonowning locus.
     #[implements("FR-531-AC-68")]
-    pub fn native_use_charge(&self) -> Option<(filament_contract_model::NativeJoinDeniedCharge, filament_contract_model::NativeJoinLocus)> {
-        let Self::UseLocationLimit { limit, native_amount, native_form, .. } = self else { return None; };
+    pub fn native_use_charge(
+        &self,
+    ) -> Option<(
+        filament_contract_model::NativeJoinDeniedCharge,
+        filament_contract_model::NativeJoinLocus,
+    )> {
+        let Self::UseLocationLimit {
+            limit,
+            native_amount,
+            native_form,
+            ..
+        } = self
+        else {
+            return None;
+        };
         let kind = match limit.setting() {
-            fsl_foundation::Setting::EmitUseLocationWorkUnits => filament_contract_model::NativeJoinChargeKind::Work,
-            fsl_foundation::Setting::EmitUseLocationStorage => filament_contract_model::NativeJoinChargeKind::Storage,
+            fsl_foundation::Setting::EmitUseLocationWorkUnits => {
+                filament_contract_model::NativeJoinChargeKind::Work
+            }
+            fsl_foundation::Setting::EmitUseLocationStorage => {
+                filament_contract_model::NativeJoinChargeKind::Storage
+            }
             _ => return None,
         };
-        Some((filament_contract_model::NativeJoinDeniedCharge { kind, amount: *native_amount }, filament_contract_model::NativeJoinLocus { source: filament_contract_model::NativeJoinLocusSource::AuthorityRow, form: native_form }))
+        Some((
+            filament_contract_model::NativeJoinDeniedCharge {
+                kind,
+                amount: *native_amount,
+            },
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::AuthorityRow,
+                form: native_form,
+            },
+        ))
     }
 
     /// The original caller ceiling reached by this emission operation.
