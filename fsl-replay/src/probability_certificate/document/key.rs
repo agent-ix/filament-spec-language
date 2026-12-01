@@ -214,8 +214,8 @@ pub(crate) fn same_model_state_key(
         let right = read(right.as_bytes(), limits.bytes, &admission)?;
         let left = model_member(left.root())?;
         let right = model_member(right.root())?;
-        let left = writer::encode_reserved(left, limits.bytes, &admission)?;
-        let right = writer::encode_reserved(right, limits.bytes, &admission)?;
+        let left = writer::encode_reserved(&left, limits.bytes, &admission)?;
+        let right = writer::encode_reserved(&right, limits.bytes, &admission)?;
         Ok(left == right)
     })();
     *storage = admission.borrow().used();
