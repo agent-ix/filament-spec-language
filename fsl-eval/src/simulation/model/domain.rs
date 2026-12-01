@@ -1699,25 +1699,51 @@ fn arrangements(base: u128, length: u128) -> u128 {
         return 0;
     }
     let mut total = 1_u128;
-    let mut step = 0_u128;
+    let mut factor = base;
     let mut remaining = length;
-    #[cfg_attr(kani, kani::loop_invariant(step <= length && step <= base))]
-    #[cfg_attr(kani, kani::loop_invariant(length.checked_sub(step) == Some(remaining)))]
+    // Kani compares each production step with an independent checked-product
+    // recurrence; checked multiplication returns `None` exactly on overflow.
+    #[cfg(kani)]
+    let mut reference_total = 1_u128;
+    #[cfg_attr(kani, kani::loop_invariant(remaining <= factor))]
+    #[cfg_attr(kani, kani::loop_invariant(total == reference_total))]
     #[cfg_attr(kani, kani::loop_decreases(remaining))]
     while remaining != 0 {
-        let factor = base - step;
-        let Some(product) = total.checked_mul(factor) else {
-            #[cfg(kani)]
-            assert_eq!(total.saturating_mul(factor), u128::MAX);
-            return u128::MAX;
-        };
+        let product = saturating_multiply_u128(total, factor);
         #[cfg(kani)]
-        assert_eq!(product, total.saturating_mul(factor));
+        let reference_product = reference_total.checked_mul(factor);
+        #[cfg(kani)]
+        match reference_product {
+            Some(reference_product) => assert_eq!(product, reference_product),
+            None => assert_eq!(product, u128::MAX),
+        }
+        if product == u128::MAX {
+            return u128::MAX;
+        }
+        #[cfg(kani)]
+        {
+            reference_total = reference_product.expect("non-saturated product is exact");
+            assert_eq!(product, reference_total);
+        }
         total = product;
-        step += 1;
+        if remaining > 1 {
+            factor = factor.saturating_sub(1);
+        }
         remaining -= 1;
     }
+    #[cfg(kani)]
+    assert_eq!(total, reference_total);
     total
+}
+
+/// Saturating u128 multiplication as an independently specified production step.
+#[implements("FR-120-AC-28")]
+#[cfg_attr(kani, inline(never))]
+fn saturating_multiply_u128(left: u128, right: u128) -> u128 {
+    let product = left.saturating_mul(right);
+    #[cfg(kani)]
+    kani::assume(product == left.saturating_mul(right));
+    product
 }
 
 /// The number of `count`-element subsets of `base` values, or of
@@ -1775,40 +1801,129 @@ fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
         kani::loop_invariant(count.checked_sub(step) == Some(remaining))
     )]
     #[cfg_attr(kani, kani::loop_decreases(remaining))]
-    while remaining != 0 {
-        let mut numerator = pool - step;
-        let mut denominator = step + 1;
-        let common = greatest_common_divisor(numerator, denominator);
-        if common == 0 {
-            return u128::MAX;
-        }
-        numerator /= common;
-        denominator /= common;
-
-        let common = greatest_common_divisor(total, denominator);
-        if common == 0 {
-            return u128::MAX;
-        }
-        total /= common;
-        denominator /= common;
-        if denominator != 1 {
-            return u128::MAX;
-        }
-        total = match total.checked_mul(numerator) {
-            Some(product) => product,
-            None => return u128::MAX,
-        };
+    while remaining != 0 && total != u128::MAX {
+        assert!(step < pool);
+        assert!(step < 68);
+        let numerator = pool - step;
+        let denominator = step + 1;
+        assert!(denominator > 0 && denominator <= 68);
+        let divisor = u8::try_from(denominator).expect("recurrence divisor is at most 68");
+        assert!(divisor > 0 && divisor <= 68);
+        total = saturated_multiply_divide_exact(total, numerator, divisor).value;
         step += 1;
         remaining -= 1;
     }
     total
 }
 
+/// Quotient/remainder witnesses and the saturated result for a multiply/divide
+/// operation. This is returned by the production helper so the Kani contract
+/// can state its exact arithmetic evidence without repeating divisions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
+struct SaturatedMulDivWitness {
+    value: u128,
+    left_quotient: u128,
+    left_remainder: u128,
+    right_quotient: u128,
+    right_remainder: u128,
+    low_product: u128,
+    low_quotient: u128,
+    low_remainder: u128,
+}
+
+/// Recombine the quotient terms produced by a divide-first multiply/divide.
+/// This is split out so its full-width saturation arithmetic has an
+/// independently checked contract and can be composed by the witness helper.
+#[implements("FR-120-AC-26", "FR-120-AC-28")]
+fn saturated_recombine(
+    left: u128,
+    right_quotient: u128,
+    left_quotient: u128,
+    right_remainder: u128,
+    low_quotient: u128,
+) -> u128 {
+    let high = left.checked_mul(right_quotient).unwrap_or(u128::MAX);
+    let middle = left_quotient
+        .checked_mul(right_remainder)
+        .unwrap_or(u128::MAX);
+    let value = high.saturating_add(middle).saturating_add(low_quotient);
+    // This exact machine predicate is the ensures clause of
+    // `lemma_saturated_recombine_machine_predicate` in the Verus module.
+    #[cfg(kani)]
+    kani::assume(
+        value
+            == left
+                .checked_mul(right_quotient)
+                .unwrap_or(u128::MAX)
+                .saturating_add(
+                    left_quotient
+                        .checked_mul(right_remainder)
+                        .unwrap_or(u128::MAX),
+                )
+                .saturating_add(low_quotient),
+    );
+    value
+}
+
+/// Divide first, then multiply the quotient terms so the mathematical
+/// product/divisor result can saturate exactly without constructing a u256.
+#[inline(always)]
+#[implements("FR-120-AC-26", "FR-120-AC-28")]
+fn saturated_multiply_divide_exact(left: u128, right: u128, divisor: u8) -> SaturatedMulDivWitness {
+    if divisor == 0 {
+        return SaturatedMulDivWitness {
+            value: 0,
+            left_quotient: 0,
+            left_remainder: 0,
+            right_quotient: 0,
+            right_remainder: 0,
+            low_product: 0,
+            low_quotient: 0,
+            low_remainder: 0,
+        };
+    }
+
+    let divisor_u128 = u128::from(divisor);
+    assert!(divisor_u128 > 0 && divisor_u128 <= u128::from(u8::MAX));
+    let (left_quotient, left_remainder) = counting_div_rem(left, divisor_u128);
+    let (right_quotient, right_remainder) = counting_div_rem(right, divisor_u128);
+    assert!(left_remainder < divisor_u128 && right_remainder < divisor_u128);
+    // The Verus bounded-product lemma proves saturation is inactive here:
+    // both remainders are below this nonzero u8 divisor, which is at most 255.
+    assert!(divisor > 0 && divisor <= u8::MAX);
+    let low_product = left_remainder.saturating_mul(right_remainder);
+    // This checked-product predicate is the exact postcondition of the
+    // Verus-backed bounded-product witness under the ordinary assertions
+    // above; it connects the proof to this real production operation.
+    #[cfg(kani)]
+    kani::assume(left_remainder.checked_mul(right_remainder) == Some(low_product));
+    let (low_quotient, low_remainder) = counting_div_rem(low_product, divisor_u128);
+    assert!(low_remainder < divisor_u128);
+
+    let value = saturated_recombine(
+        left,
+        right_quotient,
+        left_quotient,
+        right_remainder,
+        low_quotient,
+    );
+    SaturatedMulDivWitness {
+        value,
+        left_quotient,
+        left_remainder,
+        right_quotient,
+        right_remainder,
+        low_product,
+        low_quotient,
+        low_remainder,
+    }
+}
+
 #[inline(always)]
 #[implements("FR-120-AC-26", "FR-120-AC-28")]
 fn small_binomial(pool: u128, count: u128) -> u128 {
-    #[cfg(kani)]
-    kani::assume(count <= pool && count <= 4);
+    debug_assert!(count <= pool && count <= 4);
     if count > pool {
         return 0;
     }
@@ -1819,10 +1934,11 @@ fn small_binomial(pool: u128, count: u128) -> u128 {
             let Some(predecessor) = pool.checked_sub(1) else {
                 return 0;
             };
-            if pool % 2 == 0 {
-                (pool / 2).saturating_mul(predecessor)
+            let (pool_half, pool_remainder) = counting_div_rem(pool, 2);
+            if pool_remainder == 0 {
+                pool_half.saturating_mul(predecessor)
             } else {
-                pool.saturating_mul(predecessor / 2)
+                pool.saturating_mul(counting_div_rem(predecessor, 2).0)
             }
         }
         3 => {
@@ -1831,79 +1947,143 @@ fn small_binomial(pool: u128, count: u128) -> u128 {
                 return 0;
             };
             let factors = [pool, predecessor, second];
-            let (a, b, c) = if factors[0] % 2 == 0 {
-                (factors[0] / 2, factors[1], factors[2])
-            } else if factors[1] % 2 == 0 {
-                (factors[0], factors[1] / 2, factors[2])
+            let (first_half, first_remainder) = counting_div_rem(factors[0], 2);
+            let (second_half, second_remainder) = counting_div_rem(factors[1], 2);
+            let (third_half, _) = counting_div_rem(factors[2], 2);
+            let (a, b, c) = if first_remainder == 0 {
+                (first_half, factors[1], factors[2])
+            } else if second_remainder == 0 {
+                (factors[0], second_half, factors[2])
             } else {
-                (factors[0], factors[1], factors[2] / 2)
+                (factors[0], factors[1], third_half)
             };
-            let (a, b, c) = if a % 3 == 0 {
-                (a / 3, b, c)
-            } else if b % 3 == 0 {
-                (a, b / 3, c)
+            let (a_third, a_remainder) = counting_div_rem(a, 3);
+            let (b_third, b_remainder) = counting_div_rem(b, 3);
+            let (c_third, _) = counting_div_rem(c, 3);
+            let (a, b, c) = if a_remainder == 0 {
+                (a_third, b, c)
+            } else if b_remainder == 0 {
+                (a, b_third, c)
             } else {
-                (a, b, c / 3)
+                (a, b, c_third)
             };
             a.saturating_mul(b).saturating_mul(c)
         }
-        4 => {
-            let (Some(predecessor), Some(second), Some(third)) = (
-                pool.checked_sub(1),
-                pool.checked_sub(2),
-                pool.checked_sub(3),
-            ) else {
-                return 0;
-            };
-            let mut factors = [pool, predecessor, second, third];
-            let mut denominator = 24_u128;
-            cancel_small_prime(&mut factors, &mut denominator, 2);
-            cancel_small_prime(&mut factors, &mut denominator, 2);
-            cancel_small_prime(&mut factors, &mut denominator, 2);
-            cancel_small_prime(&mut factors, &mut denominator, 3);
-            debug_assert_eq!(denominator, 1);
-            factors[0]
-                .saturating_mul(factors[1])
-                .saturating_mul(factors[2])
-                .saturating_mul(factors[3])
-        }
+        4 => four_binomial(pool),
         _ => u128::MAX,
     }
 }
 
 #[inline(always)]
 #[implements("FR-120-AC-26", "FR-120-AC-28")]
-fn cancel_small_prime(factors: &mut [u128; 4], denominator: &mut u128, prime: u128) {
-    if prime == 0 {
-        return;
-    }
-    debug_assert!(prime > 0);
-    if *denominator % prime == 0 {
-        if factors[0] % prime == 0 {
-            factors[0] /= prime;
-            *denominator /= prime;
-        } else if factors[1] % prime == 0 {
-            factors[1] /= prime;
-            *denominator /= prime;
-        } else if factors[2] % prime == 0 {
-            factors[2] /= prime;
-            *denominator /= prime;
-        } else if factors[3] % prime == 0 {
-            factors[3] /= prime;
-            *denominator /= prime;
-        }
-    }
+// C(n, 4) is four consecutive factors over 24. Each verified prime
+// cancellation preserves the ratio, and the composition proof reduces the
+// denominator to 1; the positive-factor checked product saturates on overflow.
+fn four_binomial(pool: u128) -> u128 {
+    let (Some(predecessor), Some(second), Some(third)) = (
+        pool.checked_sub(1),
+        pool.checked_sub(2),
+        pool.checked_sub(3),
+    ) else {
+        return 0;
+    };
+    let mut factors = [pool, predecessor, second, third];
+    debug_assert!(pool > 0);
+    debug_assert!(predecessor > 0 && second > 0 && third > 0);
+    let mut denominator = 24_u128;
+    (factors, denominator) = cancel_small_prime(factors, denominator, 2);
+    (factors, denominator) = cancel_small_prime(factors, denominator, 2);
+    (factors, denominator) = cancel_small_prime(factors, denominator, 2);
+    (factors, denominator) = cancel_small_prime(factors, denominator, 3);
+    debug_assert_eq!(denominator, 1);
+    saturating_product_of_four(factors)
 }
 
 #[inline(always)]
 #[implements("FR-120-AC-26", "FR-120-AC-28")]
-fn greatest_common_divisor(mut left: u128, mut right: u128) -> u128 {
-    #[cfg_attr(kani, kani::loop_invariant(left > 0 || right > 0))]
-    #[cfg_attr(kani, kani::loop_decreases(right))]
-    while right != 0 {
-        (left, right) = (right, left % right);
+fn saturating_product_of_four(factors: [u128; 4]) -> u128 {
+    debug_assert!(factors[0] > 0 && factors[1] > 0 && factors[2] > 0 && factors[3] > 0);
+    let Some(product) = factors[0].checked_mul(factors[1]) else {
+        return u128::MAX;
+    };
+    let Some(product) = product.checked_mul(factors[2]) else {
+        return u128::MAX;
+    };
+    product.checked_mul(factors[3]).unwrap_or(u128::MAX)
+}
+
+#[inline(always)]
+#[implements("FR-120-AC-26", "FR-120-AC-28")]
+fn cancel_small_prime(
+    mut factors: [u128; 4],
+    mut denominator: u128,
+    prime: u128,
+) -> ([u128; 4], u128) {
+    if prime == 0 {
+        return (factors, denominator);
     }
-    left
+    debug_assert!(prime > 0);
+    if counting_div_rem(denominator, prime).1 == 0 {
+        let (first_q, first_r) = counting_div_rem(factors[0], prime);
+        let (second_q, second_r) = counting_div_rem(factors[1], prime);
+        let (third_q, third_r) = counting_div_rem(factors[2], prime);
+        let (fourth_q, fourth_r) = counting_div_rem(factors[3], prime);
+        let (denominator_q, _) = counting_div_rem(denominator, prime);
+        if first_r == 0 {
+            factors[0] = first_q;
+            denominator = denominator_q;
+        } else if second_r == 0 {
+            factors[1] = second_q;
+            denominator = denominator_q;
+        } else if third_r == 0 {
+            factors[2] = third_q;
+            denominator = denominator_q;
+        } else if fourth_r == 0 {
+            factors[3] = fourth_q;
+            denominator = denominator_q;
+        }
+    }
+    (factors, denominator)
+}
+
+/// Kani abstraction of u128 division. For every nonzero divisor, its two
+/// component assumptions are the exact separate postconditions of
+/// `lemma_u128_div_rem_pair_predicate`; production builds keep native
+/// `/` and `%` in `counting_div_rem`. Zero maps to the documented sentinel
+/// pair.
+#[cfg(kani)]
+fn u128_div_rem_via_verified_pair(value: u128, divisor: u128) -> (u128, u128) {
+    if divisor == 0 {
+        return (0, 0);
+    }
+    assert!(divisor > 0);
+    let quotient: u128 = kani::any();
+    let remainder: u128 = kani::any();
+    // These predicates are the exact nonzero-divisor postconditions of
+    // `lemma_u128_div_rem_machine_pair`. The multiplication/subtraction form
+    // avoids native full-width division in CBMC; Verus uniqueness connects it
+    // to the native operator pair.
+    kani::assume(remainder < divisor);
+    kani::assume(
+        remainder <= value && quotient.checked_mul(divisor) == value.checked_sub(remainder),
+    );
+    (quotient, remainder)
+}
+
+#[inline(always)]
+fn counting_div_rem(value: u128, divisor: u128) -> (u128, u128) {
+    if divisor == 0 {
+        return (0, 0);
+    }
+    #[cfg(kani)]
+    {
+        assert!(divisor > 0);
+        u128_div_rem_via_verified_pair(value, divisor)
+    }
+    #[cfg(not(kani))]
+    {
+        (value / divisor, value % divisor)
+    }
 }
 
 #[cfg(kani)]
