@@ -86,7 +86,7 @@ pub fn replay_model_graph_with_cancel(
 
 /// [`replay_model_graph_with_temporal_selections`] with the caller's
 /// cancellation handle.
-#[implements("FR-170-AC-5", "FR-170-AC-7")]
+#[implements("FR-170-AC-5", "FR-170-AC-7", "FR-255-AC-50")]
 pub fn replay_model_graph_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -343,6 +343,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
 ///
 /// [`ReplayRefusal`] as [`replay_model_graph`] refuses, and a fault when the
 /// bytes or supply the analysis admitted do not admit again.
+#[implements("FR-255-AC-50")]
 pub fn replay_model_graph_from_package(
     wire: ReplayRequestWire,
     supply: crate::HandoffSupply<'_>,
@@ -533,6 +534,7 @@ pub fn replay_model_graph_from_package(
 
 /// The limit a state-graph certificate re-check stopped at, with its value:
 /// the replay settles `Stopped` naming it, and so its setting (FR-255-AC-50).
+#[implements("FR-255-AC-50")]
 fn recheck_stop(verdict: &ZoneCertificateVerdict) -> Option<ReachedLimit> {
     match verdict {
         ZoneCertificateVerdict::Stopped(crate::IncompleteCause::LimitReached {

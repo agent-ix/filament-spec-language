@@ -1787,6 +1787,7 @@ enum Source<'a> {
 /// The caller's certificate-check bounds as the replay request's
 /// `stage_limits`, so the replay re-checks its certificate under the bounds
 /// the item's own check ran under (FR-255-AC-50).
+#[implements("FR-255-AC-50")]
 fn recheck_stage_limits(bounds: &super::EngineBounds) -> std::collections::BTreeMap<String, u64> {
     [
         fsl_foundation::Setting::CertificateCheckMaxCertificateEdges,
