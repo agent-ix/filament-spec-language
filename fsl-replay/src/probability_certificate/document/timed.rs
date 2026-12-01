@@ -7635,6 +7635,10 @@ type Apart<'a> =
 /// choice are dropped and the choices and mass re-derived from the rest until
 /// the set is stable. `None` (Parity) when a path is not a distinct walk to
 /// the forbidden decided state, or the final mass does not exceed `threshold`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the graph, the scheduler, the payoff, the paths, the apart check and the meter limits are each stated by the caller"
+)]
 fn price_witness_paths(
     graph: &CheckerGraph,
     scheduler: &BTreeMap<ProbabilityProductKey, usize>,

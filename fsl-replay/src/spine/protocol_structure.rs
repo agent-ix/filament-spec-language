@@ -232,7 +232,7 @@ impl<'p> Reader<'p> {
     fn visit(
         &mut self,
         id: &CheckedNodeId,
-        within: &mut Vec<CheckedNodeId>,
+        within: &[CheckedNodeId],
     ) -> Result<Vec<CheckedNodeId>, StructureError> {
         let mut next: Vec<CheckedNodeId> = Vec::new();
         let enter = PortRef {
@@ -267,7 +267,7 @@ impl<'p> Reader<'p> {
                             .collect(),
                         carriers,
                     },
-                    within: within.clone(),
+                    within: within.to_vec(),
                 });
                 next = cases.iter().map(|(_, body)| (*body).clone()).collect();
             }
@@ -280,7 +280,7 @@ impl<'p> Reader<'p> {
                     kind: GlobalEventKind::Region {
                         branches: bodies.clone(),
                     },
-                    within: within.clone(),
+                    within: within.to_vec(),
                 });
                 self.input.events.push(GlobalEvent {
                     at: exit.clone(),
@@ -315,7 +315,7 @@ impl<'p> Reader<'p> {
                             _ => unreachable!("checked outstanding policy is cancel or continue"),
                         }),
                     },
-                    within: within.clone(),
+                    within: within.to_vec(),
                 });
                 next = branches.iter().map(|(_, body)| (*body).clone()).collect();
             }
@@ -325,7 +325,7 @@ impl<'p> Reader<'p> {
                     at: enter,
                     out: exit,
                     kind: GlobalEventKind::Send(comm),
-                    within: within.clone(),
+                    within: within.to_vec(),
                 });
             }
             ControlBody::Receive { channel, of, .. } => {
@@ -335,7 +335,7 @@ impl<'p> Reader<'p> {
                     at: enter,
                     out: exit,
                     kind: GlobalEventKind::Receive(comm),
-                    within: within.clone(),
+                    within: within.to_vec(),
                 });
             }
             ControlBody::Attempt { .. }
@@ -356,7 +356,7 @@ impl<'p> Reader<'p> {
                         record_type: self.record_type(node),
                         repeat: None,
                     },
-                    within: within.clone(),
+                    within: within.to_vec(),
                 });
             }
             ControlBody::Other(operation) => {
@@ -411,7 +411,7 @@ impl<'p> Reader<'p> {
                             record_type,
                             repeat,
                         },
-                        within: within.clone(),
+                        within: within.to_vec(),
                     });
                 }
                 let children = match operation {
