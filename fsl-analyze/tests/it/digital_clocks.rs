@@ -1615,9 +1615,13 @@ fn delay_weighting_and_elapsed_quantiles_check_over_retx() {
     }
 }
 
-/// G11's held timed-form boundary: the existing Delay route remains unchanged
-/// while FR-199-AC-6 covers weighted every-scheduler Reward support.
-#[trace("TC-2169", "FR-186-AC-15")]
+/// FR-421's digital-clock table decides a `weighted by delay` long-run
+/// fraction over given delays (FR-407-AC-7), and #4260 computes it exactly for a
+/// reset subject. Here every run ends delivered (`late` forever), so the
+/// time-weighted long-run fraction is 1 and `<= 0.5` is refuted by EN-5. A
+/// Reward weight under every scheduler stays EN-5's typed unsupported
+/// disposition (see the reward-weighted test below).
+#[trace("TC-2169", "FR-186-AC-15", "FR-407-AC-7")]
 #[test]
 fn long_run_weighting_guards_keep_typed_unsupported_and_deciding_engine() {
     let claims = "probabilistic DelayLongRun using ev on M over (c: M::Call) under every scheduler on origin \
@@ -1634,7 +1638,36 @@ fn long_run_weighting_guards_keep_typed_unsupported_and_deciding_engine() {
             ..
         }
     ));
-    assert_en5_not_yet(&world, &[("DelayLongRun", "FR-186-AC-15 / FSpec FR-407")]);
+    let claim = model.claim("DelayLongRun").expect("delay claim checks");
+    let item = exact_probabilistic_item(
+        fsl_foundation::RequestIndex::new(0),
+        ProductRequest {
+            subject: ModelSubject {
+                simulation: world.request(),
+                proof_bounds: Vec::new(),
+            },
+            claim,
+            limits: ExactProbLimits::default(),
+        },
+    );
+    let record = analyze_items(
+        &Engines::fsl().expect("the linked EN-5 engine is admitted"),
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let terminal = record
+        .terminal()
+        .unwrap_or_else(|| panic!("DelayLongRun (FR-186-AC-15 / FR-407-AC-7): {record:?}"));
+    assert!(
+        matches!(terminal.value(), TerminalValue::Refuted),
+        "{record:?}"
+    );
+    assert_eq!(
+        terminal.backend().map(|backend| backend.as_str()),
+        Some("en-5")
+    );
 }
 
 /// A timed long-run fraction weighted by a reward under every scheduler, whose
