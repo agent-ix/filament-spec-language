@@ -1130,6 +1130,36 @@ pub(crate) fn package_provider_item<'a>(
     )
 }
 
+/// The package route's `composition` item at its admitted package bytes,
+/// with the derived target and routed request. No source package is needed.
+#[implements("FR-940-AC-64")]
+pub(crate) fn package_composition_provider_item<'a>(
+    index: RequestIndex,
+    backend: &BackendId,
+    admitted: std::sync::Arc<AdmittedPackage>,
+    family: Option<fsl_semantics::check::DeclarationFamily>,
+    packages: &'a PackageInput,
+    routed: Option<RequirementItem>,
+    (emit, read): (EmitLimits, fsl_package::V2ReadLimits),
+    target: CompositionTarget,
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new_with_provider(
+        index,
+        family,
+        Capability::Composition,
+        backend.as_str(),
+        ProviderWork {
+            package: WorkPackage::Admitted(admitted),
+            shared: None,
+            packages,
+            routed,
+            emit,
+            read,
+            selection: ProviderSelection::Composition(target),
+        },
+    )
+}
+
 /// What [`package_provider_item`] builds an item from.
 pub(crate) struct PackageProviderInput<'a> {
     pub(crate) family: Option<fsl_semantics::check::DeclarationFamily>,

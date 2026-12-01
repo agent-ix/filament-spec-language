@@ -1035,7 +1035,8 @@ fn settle_package_run_inner(
         // A provider's request over the package carries the admitted bytes
         // and their dependency closure, read once for every item it decides.
         let provider_decides = |item: &NegotiatedItem| {
-            matches!(routes.get(&item.item.request_index), Some(Route::Value(_)))
+            (matches!(routes.get(&item.item.request_index), Some(Route::Value(_)))
+                || matches!(&item.item.form, Some(ItemForm::Composition(_))))
                 && item.disposition.target().is_some_and(|backend| {
                     engines
                         .get(backend.id())
@@ -3964,6 +3965,7 @@ impl<'a> WorkInputs<'_, 'a> {
     #[implements("FR-940-AC-53")]
     #[implements("FR-940-AC-54")]
     #[implements("FR-940-AC-55")]
+    #[implements("FR-940-AC-64")]
     fn item(&self, route: Option<Route<'a>>, negotiated: &NegotiatedItem) -> AnalyzeItem<'a> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
@@ -3979,6 +3981,40 @@ impl<'a> WorkInputs<'_, 'a> {
         };
         let family = (self.family)(temporal_kind, &item.claim);
         let mut built = match (&item.form, route) {
+            (Some(ItemForm::Composition(form)), _) if item.kind == Capability::Composition => {
+                let provider = negotiated.disposition.target().filter(|backend| {
+                    self.engines
+                        .get(backend.id())
+                        .is_some_and(|engine| engine.provider().is_some())
+                });
+                match (provider, &self.admitted) {
+                    (Some(backend), Some(admitted)) => {
+                        let routed = crate::provider::routed_composition_item(
+                            self.engines.registrations(),
+                            item.request_index,
+                            &item.claim,
+                            item.backend.as_ref(),
+                        )
+                        .map(|routed| routed.with_options(item.options.backend_options.clone()));
+                        crate::provider::package_composition_provider_item(
+                            item.request_index,
+                            backend.id(),
+                            std::sync::Arc::clone(admitted),
+                            family,
+                            self.binding.packages,
+                            routed,
+                            (self.limits.emit, self.limits.read),
+                            crate::provider::CompositionTarget::new(
+                                item.claim.clone(),
+                                form.premises.clone(),
+                                form.assumptions.clone(),
+                                form.components.clone(),
+                            ),
+                        )
+                    }
+                    _ => AnalyzeItem::unadapted(item.request_index, item.kind, family),
+                }
+            }
             (Some(ItemForm::Probabilistic(form)), Some(Route::Probability))
                 if item.kind == Capability::ProbabilisticSatisfaction =>
             {

@@ -1554,9 +1554,9 @@ fn an_explicit_package_composition_matches_the_source_after_source_removal() {
         by_source.document()["items"][0]["request"]["assumptions"],
         json!([[], []])
     );
-    assert_eq!(by_source.document()["items"][1]["claim_name"], "Bounded");
-    assert_eq!(by_source.document()["items"][2]["claim_name"], "Capped");
-    assert_eq!(by_source.document()["items"][3]["claim_name"], "Local");
+    assert_eq!(by_source.document()["items"][1]["claim_name"], "Local");
+    assert_eq!(by_source.document()["items"][2]["claim_name"], "Bounded");
+    assert_eq!(by_source.document()["items"][3]["claim_name"], "Capped");
 
     std::fs::remove_file(ws.path("program.fsl")).expect("the unit source is removed");
     std::fs::remove_dir_all(ws.path("handoff/sources"))
@@ -1582,7 +1582,7 @@ fn package_composition_name_refusals_match_the_source() {
         Some(json!([
             composition("Typo"),
             {"claim": "Local", "kind": "composition"},
-            {"claim": "Sys"}
+            composition("Sys")
         ])),
     );
     let handoff = package_handoff(&ws, &path);
@@ -1593,7 +1593,8 @@ fn package_composition_name_refusals_match_the_source() {
         by_source.document()["items"]
     );
     assert_eq!(by_package.exit, by_source.exit);
-    let items = by_package.document()["items"].as_array().expect("items");
+    let package_document = by_package.document();
+    let items = package_document["items"].as_array().expect("items");
     assert_eq!(cause(&items[0]), "unknown-claim", "{}", items[0]);
     assert_eq!(cause(&items[1]), "inapplicable-kind", "{}", items[1]);
     assert_eq!(label(&items[2]), "unsupported", "{}", items[2]);
@@ -1607,7 +1608,7 @@ fn package_composition_name_refusals_match_the_source() {
 #[test]
 fn a_package_named_composition_uses_the_same_provider_request() {
     let ws = Workspace::new("compose-package-named-provider");
-    let path = request_for(&ws, &system(), BOUNDED, Some(json!([composition("Sys")])));
+    let path = request_for(&ws, &system(), BOUNDED, Some(json!([provided("Sys")])));
     let handoff = package_handoff(&ws, &path);
     let by_source_seen = Seen::default();
     let by_source = analyze_with_providers(
@@ -1625,15 +1626,19 @@ fn a_package_named_composition_uses_the_same_provider_request() {
             fixed(ProviderVerdict::Unknown),
         )],
     );
+    let source_calls = by_source_seen.lock().expect("provider calls").clone();
+    let package_calls = by_package_seen.lock().expect("provider calls").clone();
+    assert_eq!(source_calls.len(), 1, "the source route dispatches once");
+    assert_eq!(package_calls.len(), 1, "the package route dispatches once");
+    assert_eq!(
+        package_calls, source_calls,
+        "both routes send the same request"
+    );
     assert_eq!(
         by_package.document()["items"],
         by_source.document()["items"]
     );
     assert_eq!(by_package.exit, by_source.exit);
-    assert_eq!(
-        *by_package_seen.lock().expect("provider calls"),
-        *by_source_seen.lock().expect("provider calls")
-    );
     assert_eq!(label(&by_package.document()["items"][0]), "inconclusive");
 }
 
