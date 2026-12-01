@@ -410,10 +410,11 @@ fn rational_sum_prefixes(
         .map(|(denominator_power, numerator_power)| {
             (denominator_power, numerator_factor.mul(&numerator_power))
         });
-    // Every admitted denominator divides the least common multiple of the
-    // denominator range, so that multiple is also a common denominator. It
-    // is far smaller than the product bound, and every summand numerator
-    // over it is at most A * lcm / smallest denominator.
+    // The product bound is only sufficient. When it fails, fall back to the
+    // least common multiple of the denominator range: every admitted
+    // denominator divides it, so it is also a common denominator, and every
+    // summand numerator over it is at most A * lcm / smallest denominator.
+    // That multiple can be smaller or larger than the product bound.
     let (denominator_power, maximum_numerator) = match product_bound {
         Some(bound) => bound,
         None => {

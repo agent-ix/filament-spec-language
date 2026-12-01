@@ -74,6 +74,39 @@ fn decimal_prefixes_keep_reachable_lower_bounds_and_bound_scale_alignment() {
 fn rational_sum_proves_prefixes_over_the_common_denominator_of_a_range() {
     let summand = rational((0, 10), (1, 2));
     assert!(rational_sum_prefixes(&summand, &rational((-80, 80), (1, 2)), &size(0, 4)).is_some());
-    assert!(rational_sum_prefixes(&summand, &rational((-79, 79), (1, 2)), &size(0, 4)).is_none());
+    // The largest reachable reduced numerator is 69 (three 10s and 9/2 make
+    // 69/2), so 68 is a genuine overflow; the proof's own bound is 80.
+    assert!(rational_sum_prefixes(&summand, &rational((-68, 68), (1, 2)), &size(0, 4)).is_none());
     assert!(rational_sum_prefixes(&summand, &rational((-80, 80), (1, 1)), &size(0, 4)).is_none());
+}
+
+/// Negative and mixed-sign summands take the same fallback: the numerator
+/// bound is k * A * lcm / smallest denominator = 4 * 10 * 2 = 80 on both sides.
+#[trace("FR-046-AC-5")]
+#[test]
+fn rational_sum_fallback_handles_negative_and_mixed_sign_summands() {
+    for numerator in [(-10, 10), (-10, 0)] {
+        let summand = rational(numerator, (1, 2));
+        assert!(
+            rational_sum_prefixes(&summand, &rational((-80, 80), (1, 2)), &size(0, 4)).is_some(),
+            "{numerator:?}"
+        );
+        // 69/2 and -69/2 are reachable, so 68 is a genuine overflow.
+        assert!(
+            rational_sum_prefixes(&summand, &rational((-68, 68), (1, 2)), &size(0, 4)).is_none(),
+            "{numerator:?}"
+        );
+    }
+}
+
+/// Denominators in [2, 3]: lcm 6, summand numerators at most 6 over the
+/// smallest denominator 2, so three summands are bounded by 3 * 6 * 6 / 2 = 54
+/// over 6. A result denominator below 6 is a genuine refusal (1/2 + 1/3 = 5/6).
+#[trace("FR-046-AC-5")]
+#[test]
+fn rational_sum_fallback_handles_a_denominator_range_above_one() {
+    let summand = rational((0, 6), (2, 3));
+    assert!(rational_sum_prefixes(&summand, &rational((-54, 54), (1, 6)), &size(0, 3)).is_some());
+    assert!(rational_sum_prefixes(&summand, &rational((-53, 53), (1, 6)), &size(0, 3)).is_none());
+    assert!(rational_sum_prefixes(&summand, &rational((-54, 54), (1, 5)), &size(0, 3)).is_none());
 }
