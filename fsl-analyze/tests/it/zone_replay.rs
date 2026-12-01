@@ -36,6 +36,7 @@ use crate::zone_search::{
 };
 use crate::zone_support::exact;
 
+#[path = "zone_replay/replay_boundary_cases.rs"]
 mod replay_boundary_cases;
 
 /// Replay `payload` over `world`'s timed subject: as its first clause's

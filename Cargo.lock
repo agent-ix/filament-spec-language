@@ -1096,6 +1096,7 @@ dependencies = [
  "quire-canonical",
  "serde",
  "serde_json",
+ "semver",
  "sha2",
  "thiserror",
  "toml",

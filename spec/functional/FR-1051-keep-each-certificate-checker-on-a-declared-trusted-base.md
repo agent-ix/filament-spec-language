@@ -680,10 +680,19 @@ locked-run mapping of B-10 is on main (QSL-3494, FSL PR #4079); the simulation c
 removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds six seeds with a forged certificate (QSL-923, QSL-3324, QSL-3414, QSL-3444, QSL-3445, QSL-3478), each rejected by the semantic rule its entry states and never settled `proved`.
 QSL-3445's forged certificate is a region certificate (R-18): every row at the margin `1/10`, rejected `InequalityFails`; its digital route declines the elapsed form with the ADR-038 reason `later-position`, read from the claim's own route conditions. Its reference entry is the hand derivation (value 0) with the witness `first` at 1/2 ms replayed by analysis, because the definitional reference refuses the model's data guards (`timed guard with data or quantified clock access`); The AC-17 clause for QSL-3445 states this: the refusal is checked by a test, and the value 0 is the hand derivation with the replayed witness. QSL-3468 is not a seed, because "The corpus seeds are the false claims that reached `proved`", and QSL-3468 was a true claim certified refuted. All 62 routes have a corpus entry and the AC-16 gate test runs (QSL-3550); AC-16 is met. R-26 and R-28 carry the producer's own certificate, decided violated, rather than a forgery: for `always possible` and `unique path` the check entry decides the claim from the certificate of the real closed graph, and there is nothing to forge. R-29 (zone liveness) is covered by the strong-fairness certificate of FR-430-AC-4's `Blink` offered for its weakly fair twin (same product, same claim identity), rejected `WitnessFails` at component 0. R-37 (protocol components) is covered over the lossy channel of the R-36 fixture: the default unit's component certificate for `eventually holds(k.v = 1)` offered for the `scheduling adversarial` unit (same product, same claim), rejected `WitnessFails` at the first state of the loop component. The routes marked "not yet" in the Reference column keep hand-derived truth in their entries.
 
-The agreement evidence (QSL-3502) is partly built: AC-27, AC-29, AC-30,
-AC-32 and AC-33 need no external tool. AC-28, AC-31, AC-34 and AC-35 are
-PLANNED: they wait for the pinned tools on a build host, and CI does not run
-the external criteria until a workflow job provides the tools.
+The agreement evidence (QSL-3502) is implemented: AC-27, AC-29, AC-30,
+AC-32 and AC-33 need no external tool; AC-28, AC-31, AC-34 and AC-35 run in a
+separate Cargo test target marked `test = false`, invoked by the explicit
+`make external-oracle` target. The candidate Titan host-job run used source
+commit `41ae8c7b4d837f211490da76a75d4a25b2c0db0d` from archive SHA-256
+`c7abdad645484418962e2aafebb0234f14c34858639e8047671bbe6a0549e49a`; it ran
+Storm 2.0.0 from OCI digest
+`sha256:99d5a50daba4b814f34667d7383a720c723cde71fe7d572022443ab7ffd67eaf` and
+TChecker source commit `fa36f8aa26bc642510d92b56def4b6220845a588` with
+`tck-reach` SHA-256
+`8c61124e1210582774c2c10c30e201e28c98896b6fb277251882833dfbb6cd4a`. The run
+record is on QSL-3502/SWM-666. The CI workflow remains unconfigured; the
+accepted verification route is the host job.
 
 ## Dependencies
 
