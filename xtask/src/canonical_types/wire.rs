@@ -8,7 +8,9 @@
 //! the caller, from the types.
 
 use std::collections::BTreeSet;
+use std::ops::ControlFlow;
 
+use arch_lint::walk;
 use ix_trace_rs::implements;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::visit::Visit;
@@ -91,57 +93,17 @@ impl<'a> WireVisit<'a> {
 
     /// The string literals and objects of a `json!` invocation's tokens.
     #[implements("FR-272-AC-6", "FR-272-AC-7")]
+    #[implements("FR-356-AC-10")]
     fn json(&mut self, tokens: &TokenStream) {
-        for tree in tokens.clone() {
-            match tree {
-                TokenTree::Literal(literal) => {
-                    if let Ok(text) = syn::parse2::<syn::LitStr>(TokenStream::from(
-                        TokenTree::Literal(literal.clone()),
-                    )) {
-                        self.label(&text.value(), literal.span().start().line);
-                    }
-                }
-                TokenTree::Group(group) => {
-                    if group.delimiter() == Delimiter::Brace {
-                        self.object(&group.stream(), group.span().start().line);
-                    }
-                    self.json(&group.stream());
-                }
-                TokenTree::Ident(_) | TokenTree::Punct(_) => {}
-            }
-        }
+        let ControlFlow::Continue(()) = walk::token_levels(tokens.clone(), Read::Json, self);
     }
 
     /// The string literals of any other macro's tokens, and the `json!`
     /// invocations inside them.
     #[implements("FR-272-AC-6", "FR-272-AC-7")]
-    #[ix_trace_rs::string_edge]
+    #[implements("FR-356-AC-10")]
     fn tokens(&mut self, tokens: &TokenStream) {
-        let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
-        let mut at = 0;
-        while at < trees.len() {
-            match &trees[at] {
-                TokenTree::Ident(ident) if ident == "json" => {
-                    if let (Some(TokenTree::Punct(bang)), Some(TokenTree::Group(group))) =
-                        (trees.get(at + 1), trees.get(at + 2))
-                    {
-                        if bang.as_char() == '!' {
-                            self.json(&group.stream());
-                            at += 3;
-                            continue;
-                        }
-                    }
-                }
-                TokenTree::Literal(literal) => {
-                    if let Some(text) = string_of(&trees[at]) {
-                        self.label(&text, literal.span().start().line);
-                    }
-                }
-                TokenTree::Group(group) => self.tokens(&group.stream()),
-                TokenTree::Ident(_) | TokenTree::Punct(_) => {}
-            }
-            at += 1;
-        }
+        let ControlFlow::Continue(()) = walk::token_levels(tokens.clone(), Read::Tokens, self);
     }
 
     /// One `json!` object: `"type": "transition"` among its members, or
@@ -169,6 +131,82 @@ impl<'a> WireVisit<'a> {
                 site,
             });
         }
+    }
+}
+
+/// How [`WireVisit`] reads one level of a macro's tokens.
+#[derive(Clone, Copy)]
+enum Read {
+    /// A `json!` invocation's tokens: its string literals and objects.
+    Json,
+    /// Any other macro's tokens: its string literals and the `json!`
+    /// invocations inside them.
+    Tokens,
+}
+
+impl walk::TokenLevels for WireVisit<'_> {
+    type Mode = Read;
+    type Stop = std::convert::Infallible;
+
+    #[ix_trace_rs::string_edge]
+    fn visit(
+        &mut self,
+        trees: &[TokenTree],
+        from: usize,
+        read: &Read,
+    ) -> ControlFlow<Self::Stop, walk::Next<Read>> {
+        let mut at = from;
+        while let Some(tree) = trees.get(at) {
+            match (read, tree) {
+                (Read::Json, TokenTree::Literal(literal)) => {
+                    if let Some(text) = string_of(tree) {
+                        self.label(&text, literal.span().start().line);
+                    }
+                }
+                (Read::Json, TokenTree::Group(group)) => {
+                    if group.delimiter() == Delimiter::Brace {
+                        self.object(&group.stream(), group.span().start().line);
+                    }
+                    return ControlFlow::Continue(walk::Next::Descend {
+                        index: at,
+                        mode: Read::Json,
+                        resume: at + 1,
+                    });
+                }
+                (Read::Tokens, TokenTree::Ident(ident)) if ident == "json" => {
+                    if let (Some(TokenTree::Punct(bang)), Some(TokenTree::Group(_))) =
+                        (trees.get(at + 1), trees.get(at + 2))
+                    {
+                        if bang.as_char() == '!' {
+                            return ControlFlow::Continue(walk::Next::Descend {
+                                index: at + 2,
+                                mode: Read::Json,
+                                resume: at + 3,
+                            });
+                        }
+                    }
+                }
+                (Read::Tokens, TokenTree::Literal(literal)) => {
+                    if let Some(text) = string_of(tree) {
+                        self.label(&text, literal.span().start().line);
+                    }
+                }
+                (Read::Tokens, TokenTree::Group(_)) => {
+                    return ControlFlow::Continue(walk::Next::Descend {
+                        index: at,
+                        mode: Read::Tokens,
+                        resume: at + 1,
+                    });
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+        ControlFlow::Continue(walk::Next::Done)
+    }
+
+    fn after(&mut self, _: &[TokenTree], _: usize, _: &Read) -> ControlFlow<Self::Stop> {
+        ControlFlow::Continue(())
     }
 }
 
@@ -237,14 +275,41 @@ fn test_only(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
+/// Call `found` with every identifier of `tokens`, at any group depth.
+#[implements("FR-356-AC-10")]
 fn names(tokens: &TokenStream, found: &mut impl FnMut(&str)) {
-    for tree in tokens.clone() {
-        match tree {
-            TokenTree::Ident(ident) => found(&ident.to_string()),
-            TokenTree::Group(group) => names(&group.stream(), found),
-            TokenTree::Literal(_) | TokenTree::Punct(_) => {}
+    struct Names<'f, F>(&'f mut F);
+    impl<F: FnMut(&str)> walk::TokenLevels for Names<'_, F> {
+        type Mode = ();
+        type Stop = std::convert::Infallible;
+
+        fn visit(
+            &mut self,
+            trees: &[TokenTree],
+            from: usize,
+            (): &(),
+        ) -> ControlFlow<Self::Stop, walk::Next<()>> {
+            for (index, tree) in trees.iter().enumerate().skip(from) {
+                match tree {
+                    TokenTree::Ident(ident) => (self.0)(&ident.to_string()),
+                    TokenTree::Group(_) => {
+                        return ControlFlow::Continue(walk::Next::Descend {
+                            index,
+                            mode: (),
+                            resume: index + 1,
+                        })
+                    }
+                    TokenTree::Literal(_) | TokenTree::Punct(_) => {}
+                }
+            }
+            ControlFlow::Continue(walk::Next::Done)
+        }
+
+        fn after(&mut self, _: &[TokenTree], _: usize, (): &()) -> ControlFlow<Self::Stop> {
+            ControlFlow::Continue(())
         }
     }
+    let ControlFlow::Continue(()) = walk::token_levels(tokens.clone(), (), &mut Names(found));
 }
 
 fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
@@ -269,32 +334,47 @@ fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
 }
 
 /// `attrs` with each `cfg_attr(condition, a, b)` replaced by `a` and `b`,
-/// as when the condition holds.
+/// as when the condition holds, at any nesting.
+#[implements("FR-356-AC-10")]
 fn expanded(attrs: &[syn::Attribute]) -> Vec<syn::Attribute> {
-    let mut out = Vec::new();
-    for attr in attrs {
-        if attr.path().is_ident("cfg_attr") {
-            let parsed = attr.parse_args_with(
-                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-            );
-            if let Ok(metas) = parsed {
-                let inner: Vec<syn::Attribute> = metas
-                    .into_iter()
-                    .skip(1)
-                    .map(|meta| syn::Attribute {
+    struct Expand(Vec<syn::Attribute>);
+    impl filament_walk::Walk for Expand {
+        type Node = syn::Attribute;
+        type Frame = ();
+        type Stop = std::convert::Infallible;
+
+        fn enter(
+            &mut self,
+            attr: syn::Attribute,
+            children: &mut filament_walk::Children<'_, syn::Attribute>,
+        ) -> ControlFlow<Self::Stop> {
+            if attr.path().is_ident("cfg_attr") {
+                let parsed = attr.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                );
+                if let Ok(metas) = parsed {
+                    children.extend(metas.into_iter().skip(1).map(|meta| syn::Attribute {
                         pound_token: attr.pound_token,
                         style: syn::AttrStyle::Outer,
                         bracket_token: attr.bracket_token,
                         meta,
-                    })
-                    .collect();
-                out.extend(expanded(&inner));
-                continue;
+                    }));
+                    return ControlFlow::Continue(());
+                }
             }
+            self.0.push(attr);
+            ControlFlow::Continue(())
         }
-        out.push(attr.clone());
+
+        fn exit(&mut self, (): ()) -> ControlFlow<Self::Stop> {
+            ControlFlow::Continue(())
+        }
     }
-    out
+    let mut expand = Expand(Vec::new());
+    for attr in attrs {
+        let ControlFlow::Continue(()) = filament_walk::walk(&mut expand, attr.clone());
+    }
+    expand.0
 }
 
 impl<'ast> Visit<'ast> for WireVisit<'_> {

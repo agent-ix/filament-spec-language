@@ -62,8 +62,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::ControlFlow;
 use std::path::Path;
+use std::rc::Rc;
 
+use arch_lint::walk::UseLeafKind;
 use ix_trace_rs::implements;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
@@ -535,38 +538,30 @@ struct UseTable {
 
 impl UseTable {
     #[ix_trace_rs::string_edge]
-    fn add(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>) {
-        match tree {
-            syn::UseTree::Path(path) => {
-                prefix.push(path.ident.to_string());
-                self.add(&path.tree, prefix);
-                prefix.pop();
-            }
-            syn::UseTree::Name(name) => {
-                let ident = name.ident.to_string();
-                if ident == "self" {
-                    if let Some(last) = prefix.last() {
-                        self.bind(last.clone(), prefix.clone());
+    #[implements("FR-356-AC-10")]
+    fn add(&mut self, tree: &syn::UseTree) {
+        for leaf in arch_lint::walk::use_leaves(tree) {
+            let mut path: Vec<String> = leaf.prefix.iter().map(ToString::to_string).collect();
+            match leaf.kind {
+                UseLeafKind::Name(name) => {
+                    let ident = name.ident.to_string();
+                    if ident == "self" {
+                        if let Some(last) = path.last() {
+                            self.bind(last.clone(), path);
+                        }
+                    } else {
+                        path.push(ident.clone());
+                        self.bind(ident, path);
                     }
-                } else {
-                    let mut path = prefix.clone();
-                    path.push(ident.clone());
-                    self.bind(ident, path);
                 }
-            }
-            syn::UseTree::Rename(rename) => {
-                let mut path = prefix.clone();
-                let ident = rename.ident.to_string();
-                if ident != "self" {
-                    path.push(ident);
+                UseLeafKind::Rename(rename) => {
+                    let ident = rename.ident.to_string();
+                    if ident != "self" {
+                        path.push(ident);
+                    }
+                    self.bind(rename.rename.to_string(), path);
                 }
-                self.bind(rename.rename.to_string(), path);
-            }
-            syn::UseTree::Glob(_) => self.globs.push(prefix.clone()),
-            syn::UseTree::Group(group) => {
-                for item in &group.items {
-                    self.add(item, prefix);
-                }
+                UseLeafKind::Glob(_) => self.globs.push(path),
             }
         }
     }
@@ -592,7 +587,7 @@ impl<'ast> Visit<'ast> for UseTable {
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         let public = matches!(node.vis, syn::Visibility::Public(_));
         if !has_cfg_test(&node.attrs) && (public || !self.public_only) {
-            self.add(&node.tree, &mut Vec::new());
+            self.add(&node.tree);
         }
     }
 }
@@ -680,62 +675,145 @@ impl Resolver<'_> {
     }
 
     /// The pre-check representations the type path `path` (in file `file`)
-    /// names, seen through `use` items and `type` aliases.
+    /// names, seen through `use` items and `type` aliases; each alias name
+    /// in `seen` is expanded once.
+    #[implements("FR-356-AC-10")]
     fn representations(
         &self,
         file: usize,
         path: &syn::Path,
         seen: &mut BTreeSet<String>,
     ) -> BTreeSet<String> {
-        let mut found = BTreeSet::new();
-        for candidate in self.expand_uses(file, &path_segments(path)) {
-            if self.pre_check.is_representation(&candidate) {
-                found.insert(candidate.join("::"));
-            } else if let Some(targets) = self.local_alias(&candidate) {
-                let Some(alias) = candidate.last() else {
-                    continue;
-                };
-                if !seen.insert(alias.clone()) {
-                    continue;
-                }
-                for (alias_file, ty) in targets {
-                    let mut paths = PathCollector::default();
-                    paths.visit_type(ty);
-                    for inner in paths.0 {
-                        found.extend(self.representations(*alias_file, inner, seen));
+        struct Representations<'r, 'a, 's> {
+            resolver: &'r Resolver<'a>,
+            seen: &'s mut BTreeSet<String>,
+            found: BTreeSet<String>,
+        }
+        impl<'r> filament_walk::Walk for Representations<'r, '_, '_> {
+            type Node = (usize, &'r syn::Path);
+            type Frame = ();
+            type Stop = std::convert::Infallible;
+
+            fn enter(
+                &mut self,
+                (file, path): (usize, &'r syn::Path),
+                children: &mut filament_walk::Children<'_, (usize, &'r syn::Path)>,
+            ) -> ControlFlow<Self::Stop> {
+                let resolver = self.resolver;
+                for candidate in resolver.expand_uses(file, &path_segments(path)) {
+                    if resolver.pre_check.is_representation(&candidate) {
+                        self.found.insert(candidate.join("::"));
+                    } else if let Some(targets) = resolver.local_alias(&candidate) {
+                        let Some(alias) = candidate.last() else {
+                            continue;
+                        };
+                        if !self.seen.insert(alias.clone()) {
+                            continue;
+                        }
+                        for (alias_file, ty) in targets {
+                            let mut paths = PathCollector::default();
+                            paths.visit_type(ty);
+                            children.extend(paths.0.into_iter().map(|inner| (*alias_file, inner)));
+                        }
                     }
                 }
+                ControlFlow::Continue(())
+            }
+
+            fn exit(&mut self, (): ()) -> ControlFlow<Self::Stop> {
+                ControlFlow::Continue(())
             }
         }
-        found
+        let mut representations = Representations {
+            resolver: self,
+            seen,
+            found: BTreeSet::new(),
+        };
+        let ControlFlow::Continue(()) = filament_walk::walk(&mut representations, (file, path));
+        representations.found
     }
 
     /// The value path `path` (in file `file`) resolved through `use` items
-    /// and, at its first segment, `type` aliases of a plain path type.
+    /// and, at its first segment, `type` aliases of a plain path type: each
+    /// candidate after the paths its alias resolves to.
+    #[implements("FR-356-AC-10")]
     fn value_paths(
         &self,
         file: usize,
         segments: &[String],
         seen: &mut BTreeSet<String>,
     ) -> Vec<Vec<String>> {
-        let mut resolved = Vec::new();
-        for candidate in self.expand_uses(file, segments) {
+        let mut paths = ValuePaths {
+            resolver: self,
+            seen,
+            resolved: Vec::new(),
+        };
+        let ControlFlow::Continue(()) =
+            filament_walk::walk(&mut paths, ValueStep::Expand(file, segments.to_vec()));
+        paths.resolved
+    }
+}
+
+/// One step of [`Resolver::value_paths`].
+enum ValueStep {
+    /// Resolve a path of a file through its `use` items.
+    Expand(usize, Vec<String>),
+    /// Continue with the candidates of an expansion from `next` on.
+    Candidates(Rc<[Vec<String>]>, usize),
+    /// Emit a candidate after the paths its alias resolved to.
+    Emit(Vec<String>),
+}
+
+struct ValuePaths<'r, 'a, 's> {
+    resolver: &'r Resolver<'a>,
+    seen: &'s mut BTreeSet<String>,
+    resolved: Vec<Vec<String>>,
+}
+
+impl filament_walk::Walk for ValuePaths<'_, '_, '_> {
+    type Node = ValueStep;
+    type Frame = ();
+    type Stop = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        step: ValueStep,
+        children: &mut filament_walk::Children<'_, ValueStep>,
+    ) -> ControlFlow<Self::Stop> {
+        let (candidates, next): (Rc<[Vec<String>]>, usize) = match step {
+            ValueStep::Expand(file, segments) => {
+                (self.resolver.expand_uses(file, &segments).into(), 0)
+            }
+            ValueStep::Candidates(candidates, next) => (candidates, next),
+            ValueStep::Emit(candidate) => {
+                self.resolved.push(candidate);
+                return ControlFlow::Continue(());
+            }
+        };
+        for (index, candidate) in candidates.iter().enumerate().skip(next) {
             if candidate.len() > 1 {
-                if let Some(targets) = self.aliases.get(&candidate[0]) {
-                    if seen.insert(candidate[0].clone()) {
+                if let Some(targets) = self.resolver.aliases.get(&candidate[0]) {
+                    if self.seen.insert(candidate[0].clone()) {
                         for (alias_file, ty) in targets {
                             if let syn::Type::Path(type_path) = ty {
                                 let mut spliced = path_segments(&type_path.path);
                                 spliced.extend(candidate[1..].iter().cloned());
-                                resolved.extend(self.value_paths(*alias_file, &spliced, seen));
+                                children.push(ValueStep::Expand(*alias_file, spliced));
                             }
                         }
+                        children.push(ValueStep::Emit(candidate.clone()));
+                        children.push(ValueStep::Candidates(Rc::clone(&candidates), index + 1));
+                        return ControlFlow::Continue(());
                     }
                 }
             }
-            resolved.push(candidate);
+            self.resolved.push(candidate.clone());
         }
-        resolved
+        ControlFlow::Continue(())
+    }
+
+    fn exit(&mut self, (): ()) -> ControlFlow<Self::Stop> {
+        ControlFlow::Continue(())
     }
 }
 

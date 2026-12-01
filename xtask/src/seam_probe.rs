@@ -1048,24 +1048,44 @@ mod state_model_tests {
 }
 
 impl ModelArms<'_> {
+    /// Record the variant of `prefix` each case of `pattern` names, at any
+    /// nesting of `|`.
+    #[ix_trace_rs::implements("FR-356-AC-10")]
     fn pattern(&mut self, pattern: &syn::Pat) {
-        let path = match pattern {
-            syn::Pat::Path(pattern) => Some(&pattern.path),
-            syn::Pat::Struct(pattern) => Some(&pattern.path),
-            syn::Pat::TupleStruct(pattern) => Some(&pattern.path),
-            syn::Pat::Or(pattern) => {
-                for case in &pattern.cases {
-                    self.pattern(case);
+        struct Cases<'m, 'p>(&'m mut ModelArms<'p>);
+        impl<'a> filament_walk::Walk for Cases<'_, '_> {
+            type Node = &'a syn::Pat;
+            type Frame = ();
+            type Stop = std::convert::Infallible;
+
+            fn enter(
+                &mut self,
+                pattern: &'a syn::Pat,
+                children: &mut filament_walk::Children<'_, &'a syn::Pat>,
+            ) -> std::ops::ControlFlow<Self::Stop> {
+                let path = match pattern {
+                    syn::Pat::Path(pattern) => Some(&pattern.path),
+                    syn::Pat::Struct(pattern) => Some(&pattern.path),
+                    syn::Pat::TupleStruct(pattern) => Some(&pattern.path),
+                    syn::Pat::Or(pattern) => {
+                        children.extend(&pattern.cases);
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(path) = path {
+                    if path.segments.len() == 2 && path.segments[0].ident == self.0.prefix {
+                        self.0.variants.insert(path.segments[1].ident.to_string());
+                    }
                 }
-                None
+                std::ops::ControlFlow::Continue(())
             }
-            _ => None,
-        };
-        if let Some(path) = path {
-            if path.segments.len() == 2 && path.segments[0].ident == self.prefix {
-                self.variants.insert(path.segments[1].ident.to_string());
+
+            fn exit(&mut self, (): ()) -> std::ops::ControlFlow<Self::Stop> {
+                std::ops::ControlFlow::Continue(())
             }
         }
+        let std::ops::ControlFlow::Continue(()) = filament_walk::walk(&mut Cases(self), pattern);
     }
 }
 
