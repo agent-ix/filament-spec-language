@@ -553,6 +553,23 @@ impl Check<'_> {
     /// parameter or field that carries it.
     #[implements("FR-356-AC-10")]
     fn taken(&self, walk: &mut Taken, ty: &syn::Type, module: usize, at: &str) {
+        self.take(walk, TakenNode::Type(ty, module, at.into()));
+    }
+
+    /// What the type arguments of a path segment carry, as [`Self::taken`].
+    #[implements("FR-356-AC-10")]
+    fn taken_arguments(
+        &self,
+        walk: &mut Taken,
+        arguments: &syn::PathArguments,
+        module: usize,
+        at: &str,
+    ) {
+        self.take(walk, TakenNode::Arguments(arguments, module, at.into()));
+    }
+
+    /// Run [`Self::taken`]'s walk from `root`.
+    fn take(&self, walk: &mut Taken, root: TakenNode<'_>) {
         // The generics are only read during the walk.
         let generics = std::mem::take(&mut walk.generics);
         let ControlFlow::Continue(()) = filament_walk::walk(
@@ -561,7 +578,7 @@ impl Check<'_> {
                 generics: &generics,
                 walk: &mut *walk,
             },
-            TakenNode::Type(ty, module, at.into()),
+            root,
         );
         walk.generics = generics;
     }
@@ -1008,6 +1025,8 @@ enum TakenNode<'a> {
         at: Rc<str>,
         self_type: usize,
     },
+    /// The type arguments of a path segment.
+    Arguments(&'a syn::PathArguments, usize, Rc<str>),
     /// A path type, resolved once its arguments are walked.
     Resolve(&'a syn::TypePath, usize, Rc<str>),
     /// One trait bound.
@@ -1129,6 +1148,9 @@ impl<'a> filament_walk::Walk for TakenWalk<'a, '_> {
                 if let Resolved::Type(id) = resolved {
                     check.taken_type(self.walk, id, &at, children);
                 }
+            }
+            TakenNode::Arguments(arguments, module, at) => {
+                Check::arguments(arguments, module, &at, children);
             }
             TakenNode::Bound(bound, module, at) => {
                 check.bounds(self.walk, bound, module, &at, children);

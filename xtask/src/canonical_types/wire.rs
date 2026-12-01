@@ -136,7 +136,7 @@ impl<'a> WireVisit<'a> {
 
 /// How [`WireVisit`] reads one level of a macro's tokens.
 #[derive(Clone, Copy)]
-enum Read {
+pub(super) enum Read {
     /// A `json!` invocation's tokens: its string literals and objects.
     Json,
     /// Any other macro's tokens: its string literals and the `json!`
