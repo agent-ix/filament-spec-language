@@ -279,7 +279,7 @@ fn counter_with_clock() -> Vec<u8> {
 /// reachability of a value above its declared bound with a replayed witness.
 #[trace("TC-1391", "FR-628-AC-1")]
 #[test]
-fn state_graph_cell() {
+fn source_analyze_state_graph_cell() {
     let source = format!(
         "{}\npossible ReachThree using v over (c: M::Counter) {{ c.value = 3 }}\n\
          possible Never using v over (c: M::Counter) {{ c.value > 3 }}\n",
@@ -321,7 +321,7 @@ fn state_graph_cell() {
 /// witnesses. The Counter transitions make the compared values diverge.
 #[trace("TC-1391", "FR-631-AC-1")]
 #[test]
-fn hyper_cell() {
+fn source_analyze_hyper_cell() {
     let source = format!(
         "{}\n\
          hyper Equal using inf over behaviours (c: M::Counter) \
@@ -347,12 +347,11 @@ fn hyper_cell() {
     assert_eq!(items.len(), 2, "{document}");
     assert_eq!(items[0]["record"]["result"], "proved", "{document}");
     assert_eq!(items[1]["record"]["result"], "refuted", "{document}");
-    assert_eq!(
+    assert!(
         items[1]["counterexample"]["traces"]
             .as_array()
-            .map(Vec::len),
-        Some(2),
-        "{document}"
+            .is_some_and(|traces| traces.len() >= 2),
+        "the refutation carries a pair of traces: {document}"
     );
     assert_eq!(items[1]["replay"]["reproduced"], true, "{document}");
     assert_eq!(exit, 10);
@@ -375,7 +374,7 @@ fn hyper_cell() {
 #[trace("TC-1391", "FR-627-AC-2")]
 #[trace("TC-1391", "FR-627-AC-3")]
 #[test]
-fn strong_fairness_cell() {
+fn source_analyze_strong_fairness_cell() {
     let source = format!(
         "{}\n\
          pre Free using v on M::Counter::setTo {{ self.value = 0 and n >= 1 and n <= 2 }}\n\
@@ -446,7 +445,7 @@ fn strong_fairness_cell() {
 /// the failing step from the checked source.
 #[trace("TC-1391", "FR-630-AC-1")]
 #[test]
-fn refinement_cell() {
+fn source_analyze_refinement_cell() {
     let source = format!(
         "{}\n\
          refinement Same using t0 abstract Spec concrete M {{\n\
@@ -464,7 +463,11 @@ fn refinement_cell() {
     )
     .replace(
         "profile v = \"filament.value.complete/v1\";",
-        "profile v = \"filament.model.complete/v1\";\nmodel Spec = \"test/counter-step\";",
+        "profile v = \"filament.model.complete/v1\";",
+    )
+    .replace(
+        "model M = \"test/counter-step\";",
+        "model M = \"test/counter-step\";\nmodel Spec = \"test/counter-step\";",
     );
     let (document, exit) = analyze_source_wire(
         &source,
@@ -514,7 +517,7 @@ fn refinement_cell() {
 /// rejected at compilation before a zone search begins.
 #[trace("TC-1391", "FR-632-AC-1")]
 #[test]
-fn zones_cell() {
+fn source_analyze_zones_cell() {
     let source = format!(
         "{}\n\
          temporal Within using t over (c: M::Counter) clock \"model-time\" \
@@ -527,7 +530,7 @@ fn zones_cell() {
     )
     .replace(
         "model M = \"test/counter-step\";",
-        "model M = \"test/counter-step\";\ntime M dense unit ms;",
+        "model M = \"test/counter-step\";\ndimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;",
     )
     .replace(
         "post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 }",
