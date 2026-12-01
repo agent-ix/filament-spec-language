@@ -1679,13 +1679,12 @@ fn read_object(
             "operation" if tokens.get(index + 1).is_some_and(|next| next.text != ":") => {
                 let operation_name = tokens.get(index + 1)?;
                 member_names.push((operation_name.text.clone(), operation_name.span));
-                let (operation, links, operation_clauses, clause_member_names, next) =
-                    read_operation(tokens, index, &name, package, parsed)?;
-                operation_links.push(links);
-                operations.push(operation);
-                clauses.extend(operation_clauses);
-                member_names.extend(clause_member_names);
-                index = next;
+                let operation = read_operation(tokens, index, &name, package, parsed)?;
+                operation_links.push(operation.links);
+                operations.push(operation.operation);
+                clauses.extend(operation.clauses);
+                member_names.extend(operation.member_names);
+                index = operation.next;
             }
             "occurs" => {
                 index = skip_statement(tokens, index)?;
@@ -3029,7 +3028,7 @@ fn read_operation(
     owner: &str,
     package: &str,
     parsed: &FormsSource,
-) -> Option<(Value, OperationLink, Vec<Value>, Vec<(String, Span)>, usize)> {
+) -> Option<OperationRead> {
     let start = tokens.get(index)?.span.start;
     index += 1;
     let name = tokens.get(index)?.text.clone();
@@ -3173,17 +3172,26 @@ fn read_operation(
     if let Some(returns) = returns {
         operation["returns"] = returns;
     }
-    Some((
+    Some(OperationRead {
         operation,
-        OperationLink {
+        links: OperationLink {
             name,
             redefines,
             receiver_fields,
         },
         clauses,
-        clause_member_names,
-        index,
-    ))
+        member_names: clause_member_names,
+        next: index,
+    })
+}
+
+/// Parsed operation output and the source spans of its clause members.
+struct OperationRead {
+    operation: Value,
+    links: OperationLink,
+    clauses: Vec<Value>,
+    member_names: Vec<(String, Span)>,
+    next: usize,
 }
 
 /// An optional `redefines Owner :: member` at `index`, which it advances past.
