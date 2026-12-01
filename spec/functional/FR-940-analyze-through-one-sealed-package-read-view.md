@@ -219,7 +219,11 @@ borrow or share those same owners, without repeated normalization,
 replacement authority rows, reset meters or fabricated snapshots.
 
 When a checked-source input supplies no prepared owner, the runtime SHALL
-prepare its owners during its ordinary runtime normalization.
+prepare its owners during its ordinary runtime normalization. Re-admitting a
+selected domain package SHALL use the same full domain-package reader as
+compile-time intake, retaining original member names, declared units and
+other normalization provenance needed by selected identity rows. Rebuilding
+only its structural records SHALL NOT discard those admitted facts.
 
 Reference catalogs SHALL authenticate the actual runtime model's selected
 declarations against the checked-source producer or strictly admitted package,
