@@ -22,10 +22,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 use filament_contract_model::{
-    clock_predicate_part_order, CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2,
-    CheckedSourceMapEntry, CheckedTerm, LiteralKind, TimedModelForm,
+    CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedTerm,
+    LiteralKind, TimedModelForm,
 };
 use filament_exact::{Integer, Rational};
+use fsl_semantics::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
 use ix_trace_rs::implements;
 
 /// The `timed_model` root's reference aggregates, by binding index.
@@ -181,6 +182,52 @@ impl<'g> Graph<'g> {
             TimedModelForm::Model | TimedModelForm::Source => return Err(OrderFault::Malformed),
         }
         Ok(key)
+    }
+
+    /// The order key of the place-kind `clock_constraint` `id` names, which
+    /// the checker builds from the same values to list a part's constraints.
+    /// A constraint of a `clock_predicate` part shares its owner and holds no
+    /// slot, so neither is read.
+    #[implements("FR-254-AC-14")]
+    fn constraint_order(&self, id: &CheckedNodeId) -> Result<ClockConstraintOrder, OrderFault> {
+        let node = self.node(id)?;
+        if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Constraint) {
+            return Err(OrderFault::Malformed);
+        }
+        let body = &node.body;
+        if text(binding(body, "kind")?)? != "place" {
+            return Err(OrderFault::Malformed);
+        }
+        let place = self.node(target(binding(body, "place")?)?)?;
+        let mut path = Vec::new();
+        for step in members_of(binding(&place.body, "path")?)? {
+            path.push(match text(binding(step, "kind")?)? {
+                "field" => ClockStepOrder::Field(text(binding(step, "name")?)?.into()),
+                "tuple" => ClockStepOrder::Tuple(rational(binding(step, "index")?)?),
+                "union" => ClockStepOrder::Union(text(binding(step, "case")?)?.into()),
+                "slot" => {
+                    let maximum = binding(step, "maximum")?;
+                    ClockStepOrder::Slot {
+                        collection: text(binding(step, "collection")?)?.into(),
+                        minimum: rational(binding(step, "minimum")?)?,
+                        maximum: if text(maximum).is_ok_and(|word| word == "unbounded") {
+                            SlotMaximum::Unbounded
+                        } else {
+                            SlotMaximum::Bounded(rational(maximum)?)
+                        },
+                    }
+                }
+                _ => return Err(OrderFault::Malformed),
+            });
+        }
+        let rank =
+            crate::checked_v2::ClockComparison::from_wire(text(binding(body, "comparison")?)?)
+                .ok_or(OrderFault::Malformed)? as u64;
+        Ok(ClockConstraintOrder::new(
+            path,
+            rank,
+            rational(binding(body, "bound")?)?,
+        ))
     }
 
     /// The place path key of the `clock_place` `reference` names.
@@ -434,7 +481,7 @@ pub(crate) type ClockPredicateOrder = Vec<(usize, Vec<Vec<CheckedNodeId>>)>;
 /// `clock_predicate` of `nodes` in declared order (FSpec FR-322
 /// "Clock-reading predicate expression"): constraints by the structural
 /// `clock_constraint` member key alone, with no source region, and parts by
-/// IR's [`clock_predicate_part_order`] over each part's predicate and
+/// the shared [`clock_part_order`] over each part's predicate and
 /// constraint ids. Returns each such node's index with those ids, in order.
 ///
 /// # Errors
@@ -463,7 +510,7 @@ pub(crate) fn order_clock_predicates(
                 let mut keyed = Vec::with_capacity(rest.len());
                 for constraint in rest {
                     let id = target(constraint)?;
-                    keyed.push((graph.member_key(id)?, id.clone()));
+                    keyed.push((graph.constraint_order(id)?, id.clone()));
                 }
                 keyed.sort_by(|(left, _), (right, _)| left.cmp(right));
                 if keyed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
@@ -477,10 +524,7 @@ pub(crate) fn order_clock_predicates(
                 );
             }
             let order = |left: &Vec<CheckedNodeId>, right: &Vec<CheckedNodeId>| {
-                clock_predicate_part_order(
-                    &left.iter().collect::<Vec<_>>(),
-                    &right.iter().collect::<Vec<_>>(),
-                )
+                clock_part_order(left, right)
             };
             parts.sort_by(order);
             if parts

@@ -78,6 +78,7 @@ mod capability;
 mod check;
 mod checked_dispatch;
 mod claims;
+mod clock_order;
 mod composition;
 mod dispatch_link;
 pub mod evaluator;
@@ -92,6 +93,7 @@ pub use abstraction::{
     OperationKey, PopulationBinding, RustField, RustParameter, RustPath, RustReceiver,
 };
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
+pub use clock_order::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
 pub use composition::{
     composition_components, CheckedComponent, CheckedComposition, ClauseRef, ComponentGuaranteeKey,
     ComponentPackages, ComponentSubject, CompositionClauseFacts, CompositionCycle,
@@ -416,6 +418,77 @@ pub fn derived_node_key(
     path.push(filament_exact::PathSegment::Text(semantic_form.to_owned()));
     path.extend(operands);
     structural_node_key(package_name, path, ordinal)
+}
+
+/// The operands of a `clock_predicate` expression's structural path
+/// (FSpec FR-322 "Clock-reading predicate expression"), given each part's
+/// data predicate and its constraints in their declared order. The checker
+/// and the package writer both key the node with these operands, so a claim
+/// that names the node holds one key in both.
+#[implements("FR-254-AC-14")]
+pub fn clock_predicate_operands<'k>(
+    parts: impl IntoIterator<
+        Item = (
+            &'k filament_exact::NodeKey,
+            Vec<&'k filament_exact::NodeKey>,
+        ),
+    >,
+) -> Vec<filament_exact::PathSegment> {
+    use filament_exact::PathSegment;
+    let mut operands = vec![PathSegment::Text("parts".to_owned())];
+    for (index, (predicate, constraints)) in parts.into_iter().enumerate() {
+        if index > 0 {
+            operands.push(PathSegment::Text("next_part".to_owned()));
+        }
+        operands.push(PathSegment::Text("predicate".to_owned()));
+        operands.push(PathSegment::Node(predicate.clone()));
+        if !constraints.is_empty() {
+            operands.push(PathSegment::Text("constraints".to_owned()));
+            operands.extend(constraints.into_iter().cloned().map(PathSegment::Node));
+        }
+    }
+    operands
+}
+
+/// Append a binding's name to the key operands of a closed timed body
+/// (FSpec FR-322 "Timed-model nodes"). The checker and the package writer
+/// build a timed node's key through these three functions, so a node holds
+/// one layout in both; each supplies the literal text its own term spells.
+pub fn push_timed_binding(operands: &mut Vec<filament_exact::PathSegment>, name: &str) {
+    operands.push(filament_exact::PathSegment::Text(name.to_owned()));
+}
+
+/// The ordinal of a timed node's key: a `clock_constraint` is its content, so it
+/// takes none (FSpec FR-322 "Clause nodes"); any other timed node keeps the
+/// ordinal the checker minted. The checker predicts, and the package writer
+/// writes, a timed node's key with this one rule.
+#[implements("FR-254-AC-14")]
+#[must_use]
+pub fn timed_node_ordinal(semantic_form: &str, minted: u64) -> u64 {
+    if semantic_form == "clock_constraint" {
+        0
+    } else {
+        minted
+    }
+}
+
+/// Append the node a timed body's reference names to its key operands.
+pub fn push_timed_reference(
+    operands: &mut Vec<filament_exact::PathSegment>,
+    target: &filament_exact::NodeKey,
+) {
+    operands.push(filament_exact::PathSegment::Node(target.clone()));
+}
+
+/// Append a timed body's literal to its key operands: the node of its type,
+/// then its text.
+pub fn push_timed_literal(
+    operands: &mut Vec<filament_exact::PathSegment>,
+    type_node: &filament_exact::NodeKey,
+    text: &str,
+) {
+    operands.push(filament_exact::PathSegment::Node(type_node.clone()));
+    operands.push(filament_exact::PathSegment::Text(text.to_owned()));
 }
 
 /// The structural key of FSpec's built-in Rational scalar type (FR-092).

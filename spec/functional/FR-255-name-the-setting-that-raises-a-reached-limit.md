@@ -742,7 +742,10 @@ these names through the same operand grammar as the stage settings
    `LimitReached{work_units, B, accounting.work_units}` for a `work_units`
    stop), an EN-1 model check's meter stop included (FR-126
    `EvaluationMeter { counter }`, FR-127-AC-16). FR-286 serializes the setting as the
-   incomplete limit's `setting` member.
+   incomplete limit's `setting` member. FR-100's `incomplete` outcome, in a
+   `spine-run-result/1` and in a `native-run-result/2` clause-run document
+   (monitor events included), carries the bound as `value` and the setting as
+   `setting` (FR-100 Outputs, FR-267).
 10. **A request's `stage_limits` sets an accounting budget.** When a replay
    request's `stage_limits` holds an entry whose name is in the accounting
    table, replay SHALL run its call with that counter at the entry's bound,

@@ -44,6 +44,8 @@ use crate::graph_world::{
 
 #[path = "state_graph/evidence_reader.rs"]
 mod evidence_reader;
+#[path = "state_graph/false_claim.rs"]
+mod false_claim;
 #[path = "state_graph/replay_contracts.rs"]
 pub(crate) mod replay_contracts;
 #[path = "state_graph/replay_route_rules.rs"]

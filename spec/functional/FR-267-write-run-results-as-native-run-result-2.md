@@ -429,7 +429,7 @@ FR-093-AC-5/6's closed, complete scope with no activation.
 | `pending-next-event` | FR-504's `Pending` whose deadline is the next event | `position` | `pending`, absent, `unsettled` | absent |
 | `indeterminate` | FR-501's `Indeterminate` | `position`, `reason` | `indeterminate`, absent, `unavailable` | absent |
 | `missing-fairness-premise` | `MissingFairnessPremise` | `constraint` | `unsupported`, absent, `unavailable` | `{"kind": "refused", "code": "unsupported_projection", "cause": "missing-fairness-premise"}` |
-| `incomplete` | `Incomplete` | none | `incomplete`, absent, `unavailable` | FR-100's `{"kind": "incomplete", "limit": ...}` |
+| `incomplete` | `Incomplete` | none | `incomplete`, absent, `unavailable` | FR-100's `{"kind": "incomplete", "limit": ..., "value": ..., "setting": ...}` |
 | `activation-incomplete` | FR-501's `ActivationIncomplete` (an `on each` guard it could not establish) | `position`, `guard` | `incomplete`, absent, `unavailable` | absent |
 | `window-limit-reached` | `WindowLimitReached` | `limit`, `value`, `setting` | `incomplete`, absent, `unavailable` | `{"kind": "incomplete", "limit": "max_window_values"}` |
 | `progress-limit-reached` | FR-502's covered-position limit | `limit`, `value`, `setting` | `incomplete`, absent, `unavailable` | absent |
@@ -437,6 +437,14 @@ FR-093-AC-5/6's closed, complete scope with no activation.
 | `condition-refused` | a `holds` condition refused (FR-327 "Refused condition"), other than `CheckedInvariant` | `position` | the record code's category, absent, `unavailable` | FR-100's `refused` form with the record's `code`, `cause`, `fields` and `locus` |
 | `trace-refused` | a `TemporalRefusal` other than `Fault` and other than an FR-645 trace refusal (an empty finite trace or an empty lasso loop is written as FR-645's refusal record, with no `temporal` row) | `variant`, and the variant's members below | the refusal code's category, absent, `unavailable` | `{"kind": "refused", "code": ..., "cause": ...}`, the refusal's catalog code |
 
+- An `incomplete` outcome at a limit a setting raises carries `value` and
+  `setting` beside `limit` (FSpec FR-352, Members), in a temporal and a
+  non-temporal clause run alike, so a monitor event, a monitor summary and a
+  clause-run document name the bound and the setting to raise (FR-255
+  Behavior 9): an accounting counter, `evaluation.live_occurrences`, or a
+  model run's `max_candidates`. Every other `incomplete` outcome carries
+  neither, and the reader SHALL refuse, naming the member, a document that
+  breaks this.
 - `activation-incomplete` and `progress-limit-reached` write no `outcome`:
   FR-100's `incomplete` outcome names an S6a budget counter (`limit`), and
   neither stop is one. An unresolved guard spent no budget, and the
@@ -603,8 +611,8 @@ FR-093-AC-5/6's closed, complete scope with no activation.
   typed value: the `TemporalVerdict` of a verdict row, the
   `TemporalRefusal` of a `trace-refused` row and the FR-502 contradiction
   of a `progress-contradicted` row. Three rows restore less. Because FR-100's outcome carries less,
-  `incomplete` restores no verdict (the outcome names the limit kind, not the
-  budget's counters), and an `undefined` with a family cause restores its reason
+  `incomplete` restores no verdict (the outcome names the limit, its value and
+  setting, not the budget's counters), and an `undefined` with a family cause restores its reason
   with an empty `fields`. A temporal violation's `decisive` (FR-330 Outputs) is a
   report member outside the written closed `temporal` member, so the third row
   restores it as absent. The reader SHALL
@@ -667,7 +675,9 @@ same imported identity information in their respective existing carriers.
 | Outcome | `locus` | FR-100 | Refused source region when assigned | Restore locus or absence |
 | Outcome | `location` | FR-100 | Refused semantic location when assigned | Restore location or absence |
 | Outcome | `reason` | FR-100 | Undefined reason when assigned | Restore reason |
-| Outcome | `limit` | FR-100 | Incomplete accounting counter when assigned | Restore counter |
+| Outcome | `limit` | FR-100 | Incomplete limit name when assigned | Restore limit |
+| Outcome | `value` | FR-100, FSpec FR-352 | Incomplete bound as a decimal string, for a limit a setting raises | Restore bound or absence |
+| Outcome | `setting` | FR-100, FSpec FR-352 | The setting that raises the limit, with `value` | Check against `limit` |
 | Completed value | `kind` | FR-100 | Boolean or integer tag | Select value kind |
 | Completed value | `value` | FR-100 | Boolean for Boolean kind | Restore Boolean |
 | Completed value | `decimal` | FR-100 | Exact decimal string for integer kind | Restore integer |
@@ -841,6 +851,7 @@ disposition kinds the document carries are the ones FSpec FR-352 registers.
 | FR-267-AC-40 | The strict reader refuses, naming the member: `package_id` or `claim` of `null`; a `package_id` lacking `lock` or carrying an unknown member; a `claim` lacking `occurrence`, carrying an unknown member, with a malformed node identity or with an occurrence role other than `claim`; a `claim` without `package_id`; and either member beside a `compile` stage. | Test |
 | FR-267-AC-41 | A value-invariant item document of a compiled request writes `package_id` and no `claim`, and reads back; the population-not-held item document writes neither. | Test |
 | FR-267-AC-42 | A clause run and a cross-evaluation clause report over a selected checked package (FR-1039) write `package_id` and `claim` equal to the source route's for the same request. `run_package_sampled`, `run_package_sampled_authenticated` and `run_package_snapshots` over an admitted package bind their report to that package's `name` and lock, with `claim` for the clause they drive and no `claim` for a name the package does not declare. | Test |
+| FR-267-AC-43 | A temporal clause run and a state clause run under accounting `work_units` 0 each write `outcome` `{"kind": "incomplete", "limit": "work_units", "value": "0", "setting": "accounting.work_units"}` and read back equal; a record holding `max_candidates` 1 writes `value` `"1"` and `setting` `expansion.max_candidates`. The reader refuses the first record, naming the member, with `value` removed, with `setting` removed, with `setting` `accounting.integer_bits`, with `value` the JSON number 0 or `"00"`, and refuses both members on a `window-limit-reached` record's outcome (FSpec FR-352-AC-30). | Test |
 
 ## Dependencies
 

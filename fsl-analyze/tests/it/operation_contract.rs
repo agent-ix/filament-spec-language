@@ -7,6 +7,8 @@
 //! of the declared types: `a` absent, or a `ConfigVersion` with each of the
 //! four values.
 
+mod false_claim;
+
 use std::num::NonZeroU64;
 
 use filament_exact::{Cancel, Origin, Role};

@@ -511,14 +511,20 @@ fn matrix_solve(
                 .ok_or_else(|| fault("elapsed-pivot-nonzero"))?;
             budget.value(entry)?;
         }
-        for row in 0..count {
-            if row == column || rows[row][column].is_zero() {
+        let (before, pivot_and_after) = rows.split_at_mut(column);
+        let (pivot_row, after) = pivot_and_after.split_at_mut(1);
+        let pivot_row = &pivot_row[0];
+        for row in before.iter_mut().chain(after.iter_mut()) {
+            if row[column].is_zero() {
                 continue;
             }
-            let factor = rows[row][column].clone();
-            for entry in column..=count {
-                rows[row][entry] = rows[row][entry].sub(&factor.mul(&rows[column][entry]));
-                budget.value(&rows[row][entry])?;
+            let factor = row[column].clone();
+            for (entry, pivot_entry) in row[column..=count]
+                .iter_mut()
+                .zip(&pivot_row[column..=count])
+            {
+                *entry = entry.sub(&factor.mul(pivot_entry));
+                budget.value(entry)?;
             }
         }
     }

@@ -1369,7 +1369,10 @@ fn an_undefined_evaluation_settles_refuted_whatever_the_threshold() {
     }
 }
 
-fn undefined_evidence(world: &World, claim: &str) -> fsl_replay::ProbabilityUndefinedWitness {
+pub(crate) fn undefined_evidence(
+    world: &World,
+    claim: &str,
+) -> fsl_replay::ProbabilityUndefinedWitness {
     let record = settle(world, claim, ModelCheckLimits::default());
     assert_eq!(
         record.terminal().expect("terminal").value(),

@@ -449,7 +449,7 @@ fn partial_order_reduction_and_a_constraint_are_not_applied() {
 /// `x <= 1 ms`, so it fires exactly at `x = 1`; `fire`, guarded `x > 0 ms
 /// and x < 1 ms`, sets `fired` (here `retried`). The claim `eventually
 /// holds(b.fired)` under infinite-trace and `fairness`.
-fn blink(fairness: &str) -> World {
+pub(crate) fn blink(fairness: &str) -> World {
     world(
         &document(&["x"], &[("tick", &["x"]), ("fire", &["retried"])]),
         INFINITE,

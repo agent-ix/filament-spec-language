@@ -119,6 +119,14 @@ const CORPUS: &[Entry] = &[
         forged: false,
     },
     Entry {
+        route: "R-29",
+        ticket: "QSL-3550",
+        file: "tests/it/zone_live_certificate.rs",
+        test: "r29_a_strong_fairness_certificate_retargeted_to_the_weakly_fair_claim_is_rejected",
+        asserts: "CertificateRule::WitnessFails",
+        forged: true,
+    },
+    Entry {
         route: "R-38",
         ticket: "QSL-923",
         file: "tests/it/false_claim_hyper.rs",
@@ -342,6 +350,182 @@ const CORPUS: &[Entry] = &[
         asserts: "no enabled step with this action",
         forged: true,
     },
+    Entry {
+        route: "R-44",
+        ticket: "QSL-3550",
+        file: "tests/it/refinement_certificate.rs",
+        test: "a_false_relation_is_rejected_with_its_step_verdict",
+        asserts: "CertificateRule::StepFails",
+        forged: true,
+    },
+    Entry {
+        route: "R-46",
+        ticket: "QSL-3550",
+        file: "tests/it/hybrid_provider/false_claim.rs",
+        test: "r46_an_enclosure_forged_for_a_false_bound_is_rejected_by_rule_d",
+        asserts: "certificate-rejected",
+        forged: true,
+    },
+    Entry {
+        route: "R-47",
+        ticket: "QSL-3550",
+        file: "tests/it/hybrid_provider/false_claim.rs",
+        test: "r47_an_honest_run_forged_as_a_refutation_is_not_reproduced",
+        asserts: "NotReproduced",
+        forged: true,
+    },
+    Entry {
+        route: "R-48",
+        ticket: "QSL-3550",
+        file: "tests/it/hybrid_provider/false_claim.rs",
+        test: "r48_a_trace_starting_off_the_initial_state_is_statically_inconsistent",
+        asserts: "StaticCheck::Initial",
+        forged: true,
+    },
+    Entry {
+        route: "R-58",
+        ticket: "QSL-3550",
+        file: "tests/it/refinement_replay/false_claim.rs",
+        test: "r58_a_stutter_failure_forged_for_a_true_refinement_is_not_reproduced",
+        asserts: "Verdicts",
+        forged: true,
+    },
+    Entry {
+        route: "R-59",
+        ticket: "QSL-3550",
+        file: "tests/it/timed_refinement/false_claim.rs",
+        test: "r59_an_abstract_guard_failure_forged_for_a_true_timed_refinement_is_not_reproduced",
+        asserts: "Verdicts",
+        forged: true,
+    },
+    Entry {
+        route: "R-60",
+        ticket: "QSL-3550",
+        file: "tests/it/timed_refinement/false_claim.rs",
+        test: "r60_a_guard_failure_forged_for_a_true_free_delay_refinement_is_not_reproduced",
+        asserts: "Verdicts",
+        forged: true,
+    },
+    Entry {
+        route: "R-35",
+        ticket: "QSL-3550",
+        file: "tests/it/liveness.rs",
+        test: "a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_closure",
+        asserts: "CertificateRule::WitnessFails",
+        forged: true,
+    },
+    Entry {
+        route: "R-36",
+        ticket: "QSL-3550",
+        file: "tests/it/protocol_counted_steps.rs",
+        test: "a_closure_with_a_fair_uncounted_cycle_is_rejected_as_a_proof",
+        asserts: "CertificateRule::WitnessFails",
+        forged: true,
+    },
+    Entry {
+        route: "R-37",
+        ticket: "QSL-3550",
+        file: "tests/it/protocol_counted_steps.rs",
+        test: "a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof",
+        asserts: "CertificateRule::WitnessFails",
+        forged: true,
+    },
+    Entry {
+        route: "R-51",
+        ticket: "QSL-3550",
+        file: "tests/it/protocol_bounded_lasso/false_claim.rs",
+        test: "r51_a_lasso_forged_for_a_true_protocol_claim_is_not_reproduced_verdicts",
+        asserts: "assert_clause_holds",
+        forged: true,
+    },
+    Entry {
+        route: "R-56",
+        ticket: "QSL-3550",
+        file: "tests/it/relation_claims/false_claim.rs",
+        test: "r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced",
+        asserts: "ModelTraceSettlement::Inconclusive",
+        forged: true,
+    },
+    Entry {
+        route: "R-62",
+        ticket: "QSL-3550",
+        file: "tests/it/operation_contract/false_claim.rs",
+        test: "r62_a_counterexample_forged_for_a_preserved_invariant_is_not_reproduced",
+        asserts: "Ok(None)",
+        forged: true,
+    },
+    Entry {
+        route: "R-54",
+        ticket: "QSL-3550",
+        file: "tests/it/state_graph/false_claim.rs",
+        test: "r54_a_trap_forged_for_a_true_always_possible_claim_is_not_reproduced",
+        asserts: "DisagreementCause::Verdicts",
+        forged: true,
+    },
+    Entry {
+        route: "R-55",
+        ticket: "QSL-3550",
+        file: "tests/it/hyper_replay/false_claim.rs",
+        test: "r55_a_lockstep_tuple_forged_for_a_secure_vault_is_not_reproduced_verdicts",
+        asserts: "DisagreementCause::Verdicts",
+        forged: true,
+    },
+    Entry {
+        route: "R-57",
+        ticket: "QSL-3550",
+        file: "../fsl-replay/tests/it/hyper_finite_replay/false_claim.rs",
+        test: "r57_a_refutation_forged_for_a_deterministic_population_is_not_reproduced",
+        asserts: "replay_finite_hyper_refutation",
+        forged: true,
+    },
+    Entry {
+        route: "R-34",
+        ticket: "QSL-3550",
+        file: "tests/it/component_certificate.rs",
+        test: "r34_a_weak_fairness_certificate_retargeted_to_the_unfair_claim_is_rejected",
+        asserts: "CertificateRule::WitnessFails",
+        forged: true,
+    },
+    Entry {
+        route: "R-40",
+        ticket: "QSL-3550",
+        file: "tests/it/package_hyper_analysis.rs",
+        test: "universal_package_proof_matches_source_without_source",
+        asserts: "CertificateRule::SuccessorMissing",
+        forged: true,
+    },
+    Entry {
+        route: "R-42",
+        ticket: "QSL-3550",
+        file: "../fsl-replay/tests/it/vault_world/tp4/false_claim.rs",
+        test: "r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected",
+        asserts: "ProofStepInvalid",
+        forged: true,
+    },
+    Entry {
+        route: "R-43",
+        ticket: "QSL-3550",
+        file: "../fsl-replay/tests/it/refinement_smt/false_claim.rs",
+        test: "r43_a_stutter_refutation_written_for_a_false_refinement_is_rejected_at_its_extraction",
+        asserts: "ProofStepInvalid",
+        forged: true,
+    },
+    Entry {
+        route: "R-50",
+        ticket: "QSL-3550",
+        file: "tests/it/lasso_replay/false_claim.rs",
+        test: "r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes",
+        asserts: "DisagreementCause::Verdicts",
+        forged: true,
+    },
+    Entry {
+        route: "R-61",
+        ticket: "QSL-3550",
+        file: "tests/it/refinement_protocol/false_claim.rs",
+        test: "r61_an_assumption_lasso_offered_for_the_established_refinement_is_not_reproduced",
+        asserts: "DisagreementCause::Verdicts",
+        forged: true,
+    },
 ];
 
 fn spec() -> String {
@@ -428,7 +612,7 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
     assert_eq!(named.len(), CORPUS.len(), "a route has one corpus entry");
     assert_eq!(
         CORPUS.iter().filter(|entry| entry.forged).count(),
-        37,
+        60,
         "every entry forges a certificate or a witness except R-26 and R-28, which are decided violated"
     );
 }
@@ -437,7 +621,6 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
 /// fails naming each route without one.
 #[trace("FR-1051")]
 #[test]
-#[ignore = "QSL-3550: 23 of the 62 routes have no corpus entry yet (see the FR-1051 Status)"]
 fn every_route_of_the_routes_table_has_a_corpus_entry() {
     let covered: BTreeSet<String> = CORPUS.iter().map(|entry| entry.route.to_owned()).collect();
     let missing: Vec<String> = table_routes()
