@@ -14,6 +14,7 @@ use fsl_package::protocol_view::{
     self, ChannelOrdering, ControlBody, ControlOperation, Delivery, Overflow, ParallelJoinPolicy,
     ProtocolExecutionView, ProtocolNodeId, QueueCapacity,
 };
+use ix_trace_rs::implements;
 
 use super::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
 use crate::simulation::model::{ModelCheckInput, ModelEvaluator, OperationRef, ProtocolDefinition};
@@ -120,7 +121,7 @@ pub(super) struct PackageRelated<'a> {
 
 /// One static role binding from the admitted package.
 #[derive(Clone, Debug)]
-pub struct PackageRole {
+pub struct PackageRole<'a> {
     /// The role's name.
     pub name: String,
     /// The admitted role node.
@@ -135,6 +136,8 @@ pub struct PackageRole {
     pub replicated: bool,
     /// The declared replication maximum, when present.
     pub maximum: Option<u64>,
+    /// The executable lifetime, retaining an admitted predicate's binder.
+    pub(super) lifetime: super::program::Lifetime<'a>,
 }
 
 /// A package control's attempt placement under a memory-governed parallel.
@@ -180,7 +183,7 @@ pub struct PackageProtocolProgram<'a> {
     /// Every control, keyed by the package-local protocol node identity.
     pub controls: BTreeMap<ProtocolNodeId, PackageControl>,
     /// The static and replicated role bindings in package node order.
-    pub roles: Vec<PackageRole>,
+    pub roles: Vec<PackageRole<'a>>,
     /// The admitted control form used to evaluate package expression slots.
     pub form: ProtocolExecutionView<'a>,
     /// The package evaluator selected by the model-check input.
@@ -412,6 +415,7 @@ impl<'a> PackageProtocolProgram<'a> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-208-AC-1", "FR-208-AC-3", "FR-208-AC-6", "FR-940-AC-6")]
     fn from_form(
         input: &ModelCheckInput<'a>,
         form: ProtocolExecutionView<'a>,
@@ -1174,7 +1178,7 @@ impl<'a> PackageProtocolProgram<'a> {
                     .evaluator
                     .package_protocol_role_model(role.model)
                     .ok_or_else(|| PackageProgramRefusal::MissingIdentity(role.model.clone()))?;
-                if role.replicated {
+                let lifetime = if role.replicated {
                     let absent =
                         || PackageProgramRefusal::MissingIdentity(role.node.node_id.clone());
                     let replication = member(&role.node.body, "replication").ok_or_else(absent)?;
@@ -1186,16 +1190,6 @@ impl<'a> PackageProtocolProgram<'a> {
                                 _ => None,
                             })
                     };
-                    match text("lifetime") {
-                        Some("workflow") => {}
-                        Some(lifetime @ ("scope" | "until")) => {
-                            return Err(PackageProgramRefusal::RoleLifetime {
-                                node: role.node.node_id.clone(),
-                                lifetime: lifetime.to_owned(),
-                            })
-                        }
-                        _ => return Err(absent()),
-                    }
                     if text("population").is_none_or(str::is_empty) || role.maximum.is_none() {
                         return Err(absent());
                     }
@@ -1215,7 +1209,25 @@ impl<'a> PackageProtocolProgram<'a> {
                     if binder_type != filament_exact::ValueType::Reference(model_identity.clone()) {
                         return Err(absent());
                     }
-                }
+                    match text("lifetime") {
+                        Some("workflow") => super::program::Lifetime::Workflow,
+                        Some("scope") => super::program::Lifetime::Scope,
+                        Some("until") => super::program::Lifetime::PackageUntil {
+                            predicate: input
+                                .evaluator
+                                .package_protocol_slot(
+                                    &role.node.node_id,
+                                    "replication.until",
+                                    None,
+                                )
+                                .ok_or_else(absent)?,
+                            binder: binder.clone(),
+                        },
+                        _ => return Err(absent()),
+                    }
+                } else {
+                    super::program::Lifetime::Workflow
+                };
                 Ok(PackageRole {
                     name: role.path.last().cloned().unwrap_or_default(),
                     node: role.node.node_id.clone(),
@@ -1224,6 +1236,7 @@ impl<'a> PackageProtocolProgram<'a> {
                     model_key,
                     replicated: role.replicated,
                     maximum: role.maximum,
+                    lifetime,
                 })
             })
             .collect::<Result<Vec<_>, PackageProgramRefusal>>()?;
