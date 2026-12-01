@@ -190,6 +190,12 @@ evaluator node from that admitted position and the witnessed tuple key.
 The package world and expression projection SHALL NOT derive a replacement
 tuple identity from its shape or name.
 
+When locating projected function-body terms, the package projector SHALL
+follow FSpec FR-322's admitted body walk, including its container boundaries.
+An expression reached only inside a union payload remains unlocated because
+that body walk carries no row for it; a missing row for a term within the
+admitted body walk remains a fault, rather than an invented location.
+
 Source enum evaluation SHALL retain its declaration and member identities,
 authored ordered ranks and the source enum-member expression's runtime
 charges on both routes. Two declarations that use the same case spelling SHALL remain
