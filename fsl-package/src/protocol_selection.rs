@@ -6,9 +6,10 @@ use alloc::{borrow::ToOwned, string::String, vec, vec::Vec};
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::check::{
-    protocol_site, CaptureOwner, CheckedActivation, CheckedBody, CheckedLifetime, CheckedOrdering,
+    protocol_site, CaptureOwner, CheckedActivation, CheckedLifetime, CheckedOrdering,
     CheckedProtocol, CheckedRetry, CheckedSlots, ProtocolNodeId, ProtocolSite, RelatedSide,
 };
+use fsl_semantics::CheckedBody;
 
 /// Plain-data request for one protocol expression member.
 #[derive(Clone, Debug, Eq, PartialEq)]
