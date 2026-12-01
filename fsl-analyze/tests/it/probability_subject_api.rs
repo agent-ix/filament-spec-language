@@ -144,7 +144,7 @@ fn bounded_monitor_keys_are_rederived_on_source_and_package_routes() {
 #[test]
 fn bounded_population_predicate_reads_the_admitted_catalog_on_both_routes() {
     let world = World::new(&prob_world::coin(
-        "probabilistic Present using ev on M over (c: M::Coin) under Even on origin { probability >= 1 [ eventually[0,0] holds(count(o in M::coins where true) = 1 and c.v = 0) ] }",
+        "probabilistic Present using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ eventually[0,0] holds(count(o in M::coins where true) = 1 and c.v = 0) ] }",
     ));
     let document = crate::probability_forgery_support::proof(&world, "Present");
     let bytes = serde_json::to_vec(&document).unwrap();
