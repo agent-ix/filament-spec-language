@@ -339,6 +339,51 @@ fn package_protocol_forms_correlated_recommendations_execute_and_filter() {
     }
 }
 
+#[test]
+#[trace("TC-3215", "FR-1048-AC-1", "FR-1048-AC-2")]
+fn package_protocol_forms_all_six_correlated_controls_execute_with_their_binders() {
+    let channel = controls(
+        "related by Owns ((if seen then k else k), k)",
+        "related by Owns ((if tx then k else k), k)",
+    )
+    .replace("send Tx ", "send Sent ")
+    .replace("of Tx ", "of Sent ");
+    let run = format!(
+        "{}
+        effect Applied of Main::Tx as (applied: Boolean)
+            related by Owns ((if applied then k else k), k) {{ applied }};
+        event Seen by w as (seen: Boolean)
+            related by Owns ((if applied then k else k), k) {{ seen }};
+        recommend Advice by w on M::Cell::touch contracts [] as (advice: Boolean)
+            related by Owns ((if seen then k else k), k) {{ true }};
+        {channel}",
+        attempt("related by Owns (k, k)", "true")
+    );
+    for owns in [false, true] {
+        let fixture = attempt_fixture("", &run, owns);
+        let graph = fixture.graph();
+        for kind in [
+            StepKind::Attempt,
+            StepKind::Event,
+            StepKind::Recommend,
+            StepKind::Send,
+            StepKind::Receive,
+        ] {
+            assert_eq!(has_step(&graph, kind), owns, "{kind:?}");
+        }
+        for node in ["Main/Applied", "Main/Seen"] {
+            assert_eq!(
+                graph
+                    .iter()
+                    .flat_map(|state| &state.steps)
+                    .any(|(step, _)| step.node() == Some(node)),
+                owns,
+                "{node}"
+            );
+        }
+    }
+}
+
 fn weak_correlation_routes<M: fill::Explored + Clone>(
     fixture: &Fixture,
     memory: M,
