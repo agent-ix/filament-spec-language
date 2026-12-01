@@ -5929,6 +5929,53 @@ mod time_window_exact {
         );
     }
 
+    /// QSL-3842's unbounded positive-reward `finish` loop must stop at the
+    /// digital product byte ceiling before the default state cap exhausts
+    /// process memory.
+    #[trace("TC-709", "FR-1053-AC-2")]
+    #[test]
+    #[ignore = "QSL-3842: digital product byte-meter implementation is pending"]
+    fn default_limits_stop_the_positive_reward_timed_loop_before_memory_exhaustion() {
+        let world = timed_world_with(
+            &[
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+                ("finish", &["phase"]),
+            ],
+            &format!(
+                "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+                 delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
+                 pre Finish using v on M::Call::finish {{ self.phase >= 1 }}\n\
+                 post Finished using v on M::Call::finish {{ self.phase = 2 }}\n\
+                 delay M::Call::finish ~ discrete {{ 0 ms: 1 }};\n\
+                 {COSTS}reward cost on M::Call::finish = 1;\n\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \
+                 weight Call::finish = 1; }}\n\
+                 probabilistic Probe using ev on M over (c: M::Call) \\
+                 under every scheduler on origin with alpha 0.4, beta 0.4, \\
+                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \\
+                 over [0, 5 ms] weighted by cost) <= 0.58 }}\n"
+            ),
+        );
+
+        let record = settle(&world);
+        assert!(
+            matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(&TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ExactProbMaxStates,
+                    value: 10_000_000,
+                    required: None,
+                }))
+            ),
+            "the product stops with max_states instead of OOM/no record: {record:#?}"
+        );
+    }
+
     /// TC-709 step 9: each FR-204-AC-27 claim's sampled estimate (step 5's
     /// method and seed) equals its exact value; every run is deterministic.
     #[trace("TC-709", "FR-204-AC-27")]
