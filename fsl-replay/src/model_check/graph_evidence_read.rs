@@ -575,6 +575,9 @@ pub struct ItemEvidenceSubject<'s> {
     pub instances: &'s [Vec<ModelInstance>],
 }
 
+/// Reads one evidence value from its bytes.
+type ReadOne<S> = dyn Fn(&[u8]) -> Result<GraphEvidence<S>, ReplayRefusal>;
+
 /// The evidence values the item's `evidence` member (RFC 8785 bytes) holds,
 /// each element read by `read_one`, the one reader of a single value.
 ///
@@ -595,7 +598,7 @@ pub struct ItemEvidenceSubject<'s> {
 pub fn read_item_evidence<S>(
     evidence: &[u8],
     item: &ItemEvidenceSubject<'_>,
-    read_one: &dyn Fn(&[u8]) -> Result<GraphEvidence<S>, ReplayRefusal>,
+    read_one: &ReadOne<S>,
 ) -> Result<Vec<GraphEvidence<S>>, ReplayRefusal> {
     let limit = u64::try_from(evidence.len()).map_err(|_| invalid("/evidence"))?;
     let limits = quire_canonical::Limits::new(limit);
