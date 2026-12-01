@@ -67,14 +67,14 @@ pub(super) fn run(
             ..
         }
     ) {
-        return match super::on_each::on_each_has_instance(&system, claim, cancel) {
-            Ok(super::on_each::OnEachInstances::NoInitialState) => {
+        return match super::on_each_instancing::on_each_has_instance(&system, claim, cancel) {
+            Ok(super::on_each_instancing::OnEachInstances::NoInitialState) => {
                 EngineReport::Exact(Box::new(ExactReport::NoInitialState))
             }
-            Ok(super::on_each::OnEachInstances::NoInstance) => {
+            Ok(super::on_each_instancing::OnEachInstances::NoInstance) => {
                 EngineReport::Exact(Box::new(ExactReport::NoInstance))
             }
-            Ok(super::on_each::OnEachInstances::Some) => {
+            Ok(super::on_each_instancing::OnEachInstances::Some) => {
                 super::reset_long_run::unavailable(subject)
             }
             Err(error) => failure(error, &limits, subject),

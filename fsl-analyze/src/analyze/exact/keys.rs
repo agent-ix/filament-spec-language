@@ -109,6 +109,7 @@ pub(super) fn formula_state_key_with_budget(
 ///
 /// # Errors
 /// As [`model_state_key`].
+#[cfg(feature = "test-support")]
 #[implements("FR-196-AC-6", "FR-196-AC-9")]
 pub(super) fn on_each_state_key(
     binding: Option<&ObjectReference>,
@@ -303,6 +304,7 @@ fn limited_parse(
     Ok(document)
 }
 
+#[cfg(feature = "test-support")]
 fn activated_key(
     binding: Option<&ObjectReference>,
     activation: Option<(&ObjectReference, &'static str)>,
