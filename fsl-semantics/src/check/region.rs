@@ -578,7 +578,7 @@ impl FslCheckedGraph {
 
     /// The own declaration span of a function parameter occurrence. Reads
     /// of the same keyed parameter in a body have their expression locations.
-    #[implements("FR-107-AC-23")]
+    #[implements("FR-107-AC-23", "FR-093-AC-9")]
     pub fn parameter_span(
         &self,
         node: filament_exact::NodeKey,
@@ -646,6 +646,7 @@ impl FslCheckedGraph {
 
     /// The original source region of one recorded occurrence, including a
     /// function parameter's own declaration rather than its enclosing body.
+    #[implements("FR-093-AC-9", "FR-096-AC-1")]
     pub fn occurrence_region(
         &self,
         node: filament_exact::NodeKey,
