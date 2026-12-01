@@ -166,6 +166,25 @@ refutation SHALL replay actual legal rational delays and recompute the
 induced chain's recurrent ratios. The ordinary expected-elapsed attainment
 and witness rules above remain unchanged.
 
+### General corner primitives
+
+The General long-run graph SHALL retain the actual region separately from its
+closure corner. On the current live coordinate family, a zero-duration
+primitive goes only to the actual immediate time successor, preserving a
+corner common to both regions. A unit-duration primitive stays in the same
+actual region and advances every unsaturated corner coordinate by exactly one;
+saturated coordinates remain at their canonical closure boundary `cap-1`.
+Both endpoints must be corners of that region. Saturated-only and empty-live
+plateaus therefore retain positive-duration self-loops. Neither primitive is
+an actual source observation. Source invariants, urgency, commitment and
+predicate-position rules remain separate required admission conditions.
+
+Closing guards before establishing the actual region relation is forbidden:
+from `0 < x < y < 1`, a corner `(1,1)` does not permit an operation requiring
+`x = y = 1`, because no legal delay reaches that actual region. Producer and
+checker SHALL derive these primitive relations independently with their
+existing region owners, without a second clock kernel or endpoint clamping.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -182,6 +201,8 @@ and witness rules above remain unchanged.
 | FR-922-AC-10 | The checker walks a window claim only while its live clocks, model and obligation clocks together, hold fewer distinct fractional parts than `WINDOW_CLOCKS` (10) plus one: a state with 10 is walked and a state with 11 (ten model clocks with distinct fractions and the claim's obligation clock) is refused (`Unsupported`), never certified inexactly. `WINDOW_CLOCKS` is the checker's own limit, never read from the document or from `exact_prob.max_clocks`. With `exact_prob.max_clocks` raised above 10, a window claim whose product reaches such a state is built by the producer but settles without a verdict (neither `proved` nor `refuted`), while the same claim over nine clocks settles with its value. | Test (TC-2491) |
 | FR-922-AC-11 | A singleton endpoint with a different post/draw law is not substituted for an interval's one-sided closure action. A fixed witness outside a strict guard is rejected; an honest rational interior policy whose recomputed ratio crosses the threshold is accepted. | Test |
 | FR-922-AC-12 | In FR-204-AC-41, A delays tending to 1 from above and B=1 realize the long-run lower value 1/2 under the reset-epsilon recipe; A=3,B=1 realize maximum 3/4 under fixed/v1. The accepted bound is not classified unattained solely because a stationary A=1 is excluded. | Test |
+
+| FR-922-AC-13 | In the region 0<x<y<1, the unit primitive maps corner (0,0) to (1,1), rejects (0,1) as a unit source, and preserves the actual region label. The zero primitive from (1,1) reaches only 0<x<1,y=1, never x=y=1. For a mixed saturated/open region only the open coordinate advances; saturated-only and empty-live regions retain unit self-loops. Invalid corners, mismatched dimensions and arithmetic overflow cannot create a primitive. Producer and independent checker satisfy the hand-computed cases. | Test |
 
 ## Dependencies
 
