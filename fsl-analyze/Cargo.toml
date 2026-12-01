@@ -64,10 +64,14 @@ engine-probe = ["fsl-eval/engine-probe"]
 
 [dev-dependencies]
 fsl-definitional-reference = { path = "../fsl-definitional-reference" }
+# FR-1051: the external test oracles' pins file and the SHA-256 of a pinned
+# binary.
+sha2 = "0.10.9"
+toml = "0.8.23"
 fsl-certificate-mutation = { path = "../fsl-certificate-mutation" }
 # QSL-3162: exercise the real CG temporal SMT runner against FSL's production
 # typed settlement API; kept dev-only because CG is not an analysis runtime dep.
-filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "b0ea6e7c6a53cf5a8ff81e6ae6ad9a2231c18aee" }
+filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "b87c7b7863cbd7e28bb4a84d71b85bd7954efed5" }
 # FR-940-AC-24 compares complete tuple-evaluation charge logs on both routes.
 filament-exact = { workspace = true, features = ["test-support"] }
 filament-specification = { workspace = true }

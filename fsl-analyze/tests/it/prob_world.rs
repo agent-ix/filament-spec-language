@@ -30,7 +30,9 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
-use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::model::observation::{
+    declared_type_universe_for, DocumentRef, ObservationLimits,
+};
 use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
@@ -563,7 +565,8 @@ impl World {
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n\
              profile ev = \"filament.temporal.event-position.false-extension/v1\";\n\
-             profile inf = \"filament.temporal.infinite-trace/v1\";\n{}\
+             profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+             profile d = \"filament.value.integer-division.euclidean/v1\";\n{}\
              model M = \"{}\";\n{selection}{}\n{supplement}",
             if value_profile {
                 "profile vc = \"filament.value.complete/v1\";\n"
@@ -657,6 +660,78 @@ impl World {
             },
             source_universe: None,
         })
+    }
+
+    /// The world of `analyzed`, checked together with `other` as one package
+    /// of two units: each unit binds the alias `M` to its own model's package
+    /// and writes that model's declarations (FR-480 "Selections and
+    /// imports"). The snapshot, universe and claims read are `analyzed`'s;
+    /// `other` is the second package under the same alias.
+    pub(crate) fn alongside(analyzed: &Model, other: &Model, analyzed_first: bool) -> Self {
+        let mut world = Self::new(analyzed);
+        // Two units of one package share its one document.
+        let mut documents = vec![analyzed.document(false)];
+        if other.package != analyzed.package {
+            documents.push(other.document(false));
+        }
+        let packages = package_input(documents.iter().map(Vec::as_slice))
+            .expect("the fixture model packages admit");
+        let texts = [analyzed.unit_and_document().0, other.unit_and_document().0];
+        let order: [usize; 2] = if analyzed_first { [0, 1] } else { [1, 0] };
+        let units: Vec<_> = order
+            .iter()
+            .map(|&at| {
+                // Units sort by identity: the analyzed model's unit is the first
+                // (primary) one when `analyzed_first`, and the second otherwise.
+                let rank = usize::from((at == 0) != analyzed_first);
+                let parsed = fsl_cst::parse(
+                    &fsl_cst::ParserContext::new(),
+                    fsl_foundation::SourceIdentity::new("test", format!("unit-{rank}")),
+                    "unit.native",
+                    texts[at].as_bytes(),
+                    fsl_cst::Limits::default(),
+                )
+                .expect("S1 parses the unit");
+                assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
+                let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+                (parsed.source().reference().clone(), unit)
+            })
+            .collect();
+        let sources: Vec<_> = units.iter().map(|(source, _)| source.clone()).collect();
+        let selections: Vec<_> = units
+            .iter()
+            .map(|(_, unit)| unit.selections().models.as_slice())
+            .collect();
+        let models = fsl_semantics::model::intake::admit_units_with_cancel(
+            &selections,
+            &packages,
+            ModelNormalizationLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("each unit's model selection admits");
+        let graph = PackageDeclarations::assemble_units(
+            "package".to_owned(),
+            units,
+            models,
+            Vec::new(),
+            fsl_semantics::check::AssemblyLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("the units assemble")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the units check: {refusals:#?}"));
+        let mut provision = fsl_analyze::analyze::SourceProvision::default();
+        for (&at, source) in order.iter().zip(&sources) {
+            provision.insert(source, texts[at].as_bytes().to_vec());
+        }
+        world.provision = provision;
+        world.package = CheckedPackage::link(graph);
+        world.packages = packages;
+        world
     }
 
     /// Adds the object `key` of the unit's own object type `object`, holding
@@ -820,6 +895,26 @@ impl World {
             .expect("the package route keeps its source claims")
             .claims();
         check("package", &package, package_claims);
+    }
+
+    /// The reference of the object `key` of `model`'s object type.
+    pub(crate) fn reference(&self, model: &Model, key: &str) -> filament_exact::ObjectReference {
+        let (effective, universe) = declared_type_universe_for(
+            self.package.graph().model_selections(),
+            &self.packages,
+            ModelNormalizationLimits::default(),
+            &filament_checked::key::DeclarationKey {
+                package: model.package.to_owned(),
+                node: model.ident(model.object),
+            },
+        )
+        .expect("the universe derives")
+        .expect("the type is declared");
+        filament_exact::ObjectReference::new(
+            universe,
+            effective,
+            filament_exact::ObjectId::new(key).expect("an id"),
+        )
     }
 
     /// The claim declared `name`.

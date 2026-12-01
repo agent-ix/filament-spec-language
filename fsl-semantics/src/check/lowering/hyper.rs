@@ -895,7 +895,7 @@ fn reached_slots(clause: &CheckedHyperClause) -> Vec<usize> {
     (0..count).filter(|slot| reached[*slot]).collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use ix_trace_rs::trace;
 

@@ -212,7 +212,7 @@ fn assert_replayed_undefined(
     let undefined = token.undefined().expect("undefined evidence");
     assert_eq!(undefined.evaluation.site.position, 1);
     assert_eq!(undefined.path.paths[0].steps.len(), 1);
-    assert_eq!(token.mass(), &ratio(1, 2));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 2));
     assert_eq!(
         token.wire.as_ref().unwrap()["evidence"]["undefined"]["cause"],
         "absent-key"

@@ -39,7 +39,7 @@ mutation per row and admit.
 | 13 | 4 | `model` identity of another package | `invalid_model_binding`/`wrong-model-selection` |
 | 14 | 5 | invocation `operation` `other` | `wrong_snapshot`/`wrong-invocation` |
 | 15 | 6.1 | population `ix://example/config-version/other` | `invalid_runtime_input`/`wrong-role-mapping` |
-| 16 | 6.3 | a second object keyed `root` | `invalid_runtime_input`/`conflicting-identity` at the second |
+| 16 | 6.3 | a second object keyed `root` | `duplicate_object`/`duplicate-identity` at the second |
 | 17 | 6.2 | a package variant whose `ConfigVersion` has field `tags` typed a set of a population | `unknown_required_feature`/`unsupported-feature` at `tags` |
 | 18 | 6.5 | `versionNumber` `{"boolean": true}` | `invalid_runtime_input`/`wrong-value-kind` |
 | 19 | 6.5 | `root.versionNumber` `"01"` | `invalid_runtime_input`/`invalid-value` at `root`, `versionNumber` |

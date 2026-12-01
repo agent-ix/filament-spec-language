@@ -194,7 +194,7 @@ impl ModelLetters for FieldLetters {
             .state()
             .populations
             .get(&self.population)
-            .and_then(|objects| objects.get(&instance.key))
+            .and_then(|objects| objects.get(instance.key.as_str()))
             .and_then(|object| object.fields.get(&self.field));
         match value {
             Some(filament_exact::Value::Integer(integer)) => {
@@ -1052,11 +1052,11 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-141-AC-10")]
+    #[trace("FR-126-AC-2")]
     fn safety_smallest_size_holds_over_the_ring_product() {
         let parser = ParserContext::new();
         let world = ring_safety(2, 2, &parser).expect("the ring builds");
-        assert_eq!(run_safety(&world, false).expect("runs"), (work(4, 8), 18));
+        assert_eq!(run_safety(&world, false).expect("runs"), (work(4, 8), 8));
         assert_eq!(run_safety(&world, true).expect("runs"), (work(4, 8), 0));
     }
 

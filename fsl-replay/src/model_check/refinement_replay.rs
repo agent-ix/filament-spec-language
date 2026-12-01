@@ -528,7 +528,8 @@ fn protocol_initial_closure(
     };
     let mut visible = mapped.visible;
     for objects in visible.populations.values_mut() {
-        for object in objects.values_mut() {
+        for object in std::sync::Arc::make_mut(objects).values_mut() {
+            let object = std::sync::Arc::make_mut(object);
             if let Some(row) = refinement
                 .objects()
                 .find(|row| row.abstract_type() == &object.type_identity)
@@ -557,7 +558,8 @@ fn protocol_initial_closure(
         };
         let mut root_visible = model.state().clone();
         for objects in root_visible.populations.values_mut() {
-            for object in objects.values_mut() {
+            for object in std::sync::Arc::make_mut(objects).values_mut() {
+                let object = std::sync::Arc::make_mut(object);
                 if let Some(row) = refinement
                     .objects()
                     .find(|row| row.abstract_type() == &object.type_identity)

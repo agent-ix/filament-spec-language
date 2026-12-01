@@ -4,15 +4,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use filament_contract_model::{ClockConfiguration, ClockExactNumber};
-use filament_exact::Cancel;
+use filament_contract_model::{
+    read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
+    ClockConfiguration, ClockExactNumber,
+};
+use filament_exact::{Cancel, Integer, Rational};
 use filament_verification_contracts::operation_catalog::CHECKED_OPERATION_CATALOG_V1;
+use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
 use fsl_foundation::SourceIdentity;
 use fsl_package::{EmitLimits, SourceWitnessSupplier, V2ReadLimits};
 use fsl_replay::spine::{
     self, DependencyInput, ParseRequest, ProfileCatalogInput, RequestClocks, SpineLimits,
     SuppliedLibrary,
 };
+use fsl_replay::{MonitorTarget, TimingObligationSettings};
 use fsl_semantics::library::bundle::{
     Definition, DefinitionCatalog, DefinitionRole, PackageLimits, ReaderAuthority,
 };
@@ -49,6 +54,13 @@ enum Clock {
     },
 }
 
+/// The authored clause and target premise of a public plan-root request.
+#[derive(Clone, Copy)]
+struct MonitorPlanSupply {
+    clause: &'static str,
+    target: fn() -> MonitorTarget,
+}
+
 /// What a case's or probe's request supplies beyond its source and domain
 /// packages.
 #[derive(Clone, Copy)]
@@ -59,6 +71,8 @@ struct Supplies {
     libraries: &'static [(&'static str, &'static str)],
     /// Extension definitions: the identity the source selects and its document.
     extensions: &'static [(&'static str, &'static [u8])],
+    /// A public monitor-plan handoff: the authored clause and target premise.
+    monitor_plan: Option<MonitorPlanSupply>,
 }
 
 impl Supplies {
@@ -66,6 +80,7 @@ impl Supplies {
         clocks: &[],
         libraries: &[],
         extensions: &[],
+        monitor_plan: None,
     };
 }
 
@@ -140,11 +155,12 @@ macro_rules! original {
 }
 
 macro_rules! source_cases {
-    ($($test:ident => $case:expr),+ $(,)?) => {
+    ($($(#[$attribute:meta])* $test:ident $( [$criterion:literal] )? => $case:expr),+ $(,)?) => {
         const CASES: &[Case] = &[$($case),+];
         $(
             #[test]
-            #[trace("FR-350", "FSpec-FR-322")]
+            $(#[$attribute])*
+            #[trace("FR-350", "FSpec-FR-322" $(, $criterion)?)]
             fn $test() {
                 let case = $case;
                 let package = compile_and_read(&case);
@@ -313,11 +329,16 @@ source_cases! {
     domain_relationship => selecting!("domain-relationship", "tests/fixtures/spine-model-relationship.semantic-ir.json", &[], &[("relation", "relationship")]),
     domain_protocol_reference => selecting!("protocol-reference", "tests/fixtures/spine-model.semantic-ir.json", &[], &[("protocol", "protocol_reference")]),
     domain_systems_interface => sourced!("domain-systems-interface", &[], &[("model", "systems_interface")]),
+    #[trace("FR-350-AC-24", "FSpec-FR-465-AC-1")]
+    persistence_role => selecting!("persistence-role", "fsl-conformance/cases/catalog-source/persistence-domain.native", &[], &[("model", "persistence_interface"), ("protocol", "role")]),
     domain_lifecycle => sourced!("domain-lifecycle", &[], &[("model", "process"), ("model", "state_machine"), ("model", "variant_type")]),
     timed_urgency => sourced!("timed-urgency", &["filament.op.model.lookup"], &[("timed_model", "timed_model"), ("timed_model", "time_source"), ("timed_model", "clock_place"), ("timed_model", "urgency")]),
     timed_clauses => sourced!("timed-clauses", &[], &[("timed_model", "clock_constraint"), ("timed_model", "clock_guard"), ("timed_model", "clock_reset"), ("timed_model", "time_invariant"), ("expression", "reference")]),
+    clock_predicate ["FR-350-AC-24"] => selecting!("clock-predicate", "fsl-conformance/cases/catalog-source/timed.semantic-ir.json", &[], &[("expression", "clock_predicate")]),
     clock_reference => sourced!("clock-reference", &["filament.op.clock_reference.ref", "filament.op.clock_reference.eq", "filament.op.clock_reference.ne"], &[("scalar_type", "clock_reference"), ("expression", "place_reference")]),
     reference_literal_inequality => selecting!("reference-literal-inequality", "tests/corpus/models/shop.semantic-ir.json", &["filament.op.reference.ne"], &[]),
+    #[trace("FR-350-AC-24", "FR-093-AC-79")]
+    reference_upcast => selecting!("reference-upcast", "fsl-conformance/cases/catalog-source/reference-upcast-domain.native", &["filament.op.reference.upcast"], &[]),
     delay_distribution => sourced!("delay-distribution", &[], &[("probabilistic", "delay_distribution")]),
     refinement_rows => sourced!("refinement-rows", &["filament.op.collection.seq", "filament.op.refinement.history"], &[]),
     relationship_navigation => sourced!("relationship-navigation", &["filament.op.model.navigate", "filament.op.model.reaches"], &[]),
@@ -329,6 +350,8 @@ source_cases! {
     string_keyed_map => sourced!("string-keyed-map", &[], &[("composite_type", "map")]),
     synthesis_request => sourced!("synthesis-request", &[], &[("claim", "synthesis_request")]),
     dimension_equivalence => sourced!("dimension-equivalence", &[], &[("scalar_type", "dimension_equivalence")]),
+    #[trace("FR-350-AC-24", "FR-092-AC-30")]
+    bounded_quantity => sourced!("bounded-quantity", &[], &[("scalar_type", "bounded_quantity")]),
     tuple_value_type => sourced!("tuple-value-type", &[], &[("model", "tuple_value_type")]),
     event_type => sourced!("event-type", &[], &[("model", "event_type")]),
     implementation_guarantee => sourced!("implementation-guarantee", &[], &[("correspondence", "abstraction_relation"), ("correspondence", "implementation_guarantee")]),
@@ -380,6 +403,33 @@ source_cases! {
         &["filament.op.temporal.aggregate"],
         &[]
     ),
+    #[trace("FR-350-AC-24", "FR-251-AC-9")]
+    monitor_plan => Case {
+        name: "monitor-plan",
+        source: include_str!("../../cases/catalog-source/monitor-plan.native"),
+        documents: &[include_bytes!("../../cases/catalog-source/monitor-plan-domain.native")],
+        supplies: Supplies {
+            monitor_plan: Some(MonitorPlanSupply {
+                clause: "C",
+                target: monitor_plan_target,
+            }),
+            ..Supplies::NOTHING
+        },
+        operations: &[],
+        forms: &[("temporal", "monitor_plan")],
+    },
+}
+
+fn monitor_plan_target() -> MonitorTarget {
+    MonitorTarget {
+        counter: "counter".to_owned(),
+        unit: "us".to_owned(),
+        width_bits: 12,
+        uncertainty: Rational::new(Integer::from(0_u64), Integer::from(1_u64)).unwrap(),
+        max_event_rate: Some(Rational::new(Integer::from(1_u64), Integer::from(500_u64)).unwrap()),
+        max_reading_gap: 3600,
+        max_activations: 8,
+    }
 }
 
 fn catalog_identities() -> BTreeSet<String> {
@@ -595,6 +645,32 @@ fn try_compile_supplied(
     inputs: &PackageInput,
     supplies: Supplies,
 ) -> Result<Value, Refusal> {
+    try_compile_supplied_inspecting(name, source, inputs, supplies, |_, bytes| {
+        serde_json::from_slice(bytes).map_err(|error| Refusal::new("admit", error))
+    })
+}
+
+/// Inspect the owner-admitted graph and its exact wire bytes after the same
+/// source compilation and strict read used by catalog cases.
+fn try_compile_supplied_inspecting(
+    name: &str,
+    source: &str,
+    inputs: &PackageInput,
+    supplies: Supplies,
+    inspect: impl FnOnce(&CheckedPackageV2, &[u8]) -> Result<Value, Refusal>,
+) -> Result<Value, Refusal> {
+    if let Some(plan) = supplies.monitor_plan {
+        if !supplies.clocks.is_empty()
+            || !supplies.libraries.is_empty()
+            || !supplies.extensions.is_empty()
+        {
+            return Err(Refusal::new(
+                "plan-root",
+                "the public plan-root request takes model packages and a target",
+            ));
+        }
+        return try_compile_plan_root(name, source, inputs, plan.clause, &(plan.target)(), inspect);
+    }
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("catalog-source", name);
@@ -668,8 +744,60 @@ fn try_compile_supplied(
     if !read.emission().omitted().is_empty() {
         return Err(Refusal::new("admit", "omitted source rows"));
     }
-    serde_json::from_slice(read.emission().package().bytes())
-        .map_err(|error| Refusal::new("admit", error))
+    inspect(read.admitted(), read.canonical_bytes())
+}
+
+/// The public source-to-plan handoff has its own emitter and is read through
+/// the same Contract IR admission boundary used by its consumers.
+fn try_compile_plan_root(
+    name: &str,
+    source: &str,
+    inputs: &PackageInput,
+    clause: &str,
+    target: &MonitorTarget,
+    inspect: impl FnOnce(&CheckedPackageV2, &[u8]) -> Result<Value, Refusal>,
+) -> Result<Value, Refusal> {
+    let identity = SourceIdentity::new("catalog-source", name);
+    let package_name = LibraryName::new("catalog-source").expect("package name");
+    let root = emit_plan_root(
+        &PlanRootRequest {
+            source: &identity,
+            path: name,
+            bytes: source.as_bytes(),
+            packages: inputs,
+            package_name: &package_name,
+            limits: SpineLimits::default(),
+            clause,
+            target,
+            settings: &TimingObligationSettings::default(),
+        },
+        &Cancel::new(),
+    )
+    .map_err(|error| Refusal::new("plan-root", error))?;
+    let emission = root.emission();
+    if !emission.omitted().is_empty() {
+        return Err(Refusal::new("admit", "omitted plan-root rows"));
+    }
+    let mut evidence = emission.evidence().clone();
+    for (identity, document) in inputs {
+        evidence
+            .insert_domain_package_document(identity.as_str(), document.clone())
+            .map_err(|error| Refusal::new("select", error))?;
+    }
+    let limits = CheckedPackageReadLimits {
+        bytes: 16_777_216,
+        nodes: 1_000_000,
+        edges: 10_000_000,
+        occurrences: 10_000_000,
+        diagnostics: 10_000,
+        work: 1_000_000_000,
+    };
+    match read_checked_package(emission.package().bytes(), limits, &evidence) {
+        CheckedPackageDispatchResult::AdmittedV2(admitted) => {
+            inspect(&admitted, emission.package().bytes())
+        }
+        other => Err(Refusal::new("admit", other)),
+    }
 }
 
 /// Compiles and reads a case's source over the domain packages it selects,
@@ -681,6 +809,235 @@ fn try_compile_case(case: &Case) -> Result<Value, Refusal> {
 
 fn compile_and_read(case: &Case) -> Value {
     try_compile_case(case).unwrap_or_else(|refusal| panic!("{} is refused: {refusal:?}", case.name))
+}
+
+fn resolved_package_graph(admitted: &CheckedPackageV2, _: &[u8]) -> Result<Value, Refusal> {
+    serde_json::to_value(admitted.resolved_graph())
+        .map(|graph| serde_json::json!({"semantic_graph": graph}))
+        .map_err(|error| Refusal::new("admit", error))
+}
+
+#[test]
+#[trace("FR-350-AC-24", "FR-092-AC-30")]
+fn source_quantity_bounds_survive_the_strict_reader_exactly() {
+    let case = CASES
+        .iter()
+        .find(|case| case.name == "bounded-quantity")
+        .unwrap();
+    let inputs = pool_with(case.documents);
+    let package = try_compile_supplied_inspecting(
+        case.name,
+        case.source,
+        &inputs,
+        case.supplies,
+        resolved_package_graph,
+    )
+    .expect("the existing bounded quantity source passes the strict reader");
+    let bounded: Vec<_> = graph_nodes(&package)
+        .iter()
+        .filter(|node| {
+            node["node_tag"] == "scalar_type" && node["semantic_form"] == "bounded_quantity"
+        })
+        .collect();
+    assert_eq!(
+        bounded.len(),
+        1,
+        "parameter and result share the bounded type"
+    );
+    let node = bounded[0];
+    assert_eq!(node["semantic_type"], node["node_id"]);
+    let members = node["body"]["members"].as_array().unwrap();
+    assert_eq!(
+        members
+            .iter()
+            .map(|member| member["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["unit", "min", "max"]
+    );
+    assert_eq!(members[1]["value"]["value"], "0");
+    assert_eq!(members[2]["value"]["value"], "10");
+    assert_eq!(members[1]["value"]["type"], members[2]["value"]["type"]);
+    let dependencies = node["dependencies"].as_array().unwrap();
+    assert_eq!(dependencies.len(), 2);
+    assert!(dependencies.contains(&members[0]["value"]["target"]));
+    assert!(dependencies.contains(&members[1]["value"]["type"]));
+}
+
+#[test]
+#[trace("FR-350-AC-24", "FSpec-FR-465-AC-1")]
+fn a_source_static_role_names_the_emitted_persistence_interface() {
+    let case = CASES
+        .iter()
+        .find(|case| case.name == "persistence-role")
+        .unwrap();
+    let inputs = pool_with(case.documents);
+    let package = try_compile_supplied_inspecting(
+        case.name,
+        case.source,
+        &inputs,
+        case.supplies,
+        resolved_package_graph,
+    )
+    .expect("the source persistence role passes the strict reader");
+    let stores: Vec<_> = graph_nodes(&package)
+        .iter()
+        .filter(|node| {
+            node["node_tag"] == "model" && node["semantic_form"] == "persistence_interface"
+        })
+        .collect();
+    assert_eq!(stores.len(), 1);
+    let roles: Vec<_> = graph_nodes(&package)
+        .iter()
+        .filter(|node| node["node_tag"] == "protocol" && node["semantic_form"] == "role")
+        .collect();
+    assert_eq!(roles.len(), 1);
+    let model = roles[0]["body"]["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|member| member["name"] == "model")
+        .expect("the role has its model binding");
+    assert_eq!(model["value"]["target"], stores[0]["node_id"]);
+}
+
+#[test]
+#[trace("FR-350-AC-24", "FR-350-AC-25", "FR-251-AC-9")]
+fn monitor_plan_source_handoff_has_one_root_and_four_entry_functions() {
+    let case = CASES
+        .iter()
+        .find(|case| case.name == "monitor-plan")
+        .unwrap();
+    let inputs = pool_with(case.documents);
+    let package = try_compile_supplied_inspecting(
+        case.name,
+        case.source,
+        &inputs,
+        case.supplies,
+        resolved_package_graph,
+    )
+    .expect("the authored plan-root source passes the strict reader");
+    let roots: Vec<_> = graph_nodes(&package)
+        .iter()
+        .filter(|node| node["node_tag"] == "temporal" && node["semantic_form"] == "monitor_plan")
+        .collect();
+    assert_eq!(roots.len(), 1);
+    let members = roots[0]["body"]["members"].as_array().unwrap();
+    let mut entries = BTreeSet::new();
+    for name in ["init", "on_event", "on_watermark", "on_gap"] {
+        let binding = members
+            .iter()
+            .find(|member| member["name"] == name)
+            .unwrap_or_else(|| panic!("the root has its {name} entry"));
+        let target = &binding["value"]["target"];
+        let function = graph_nodes(&package)
+            .iter()
+            .find(|node| node["node_id"] == *target)
+            .unwrap_or_else(|| panic!("the root's {name} entry is in the package"));
+        assert_eq!(
+            function["node_tag"], "function",
+            "{name} is a source-checked entry"
+        );
+        assert!(
+            function["declaration"].is_null(),
+            "{name} has no authored declaration after handoff"
+        );
+        entries.insert(serde_json::to_string(target).unwrap());
+    }
+    assert_eq!(
+        entries.len(),
+        4,
+        "the root has four distinct entry functions"
+    );
+    assert!(UNPRODUCED
+        .iter()
+        .all(|entry| entry.id != "temporal/monitor_plan"));
+}
+
+#[test]
+#[trace("FR-093-AC-79", "FR-350-AC-24", "FSpec-FR-322-AC-94")]
+fn implicit_reference_upcast_keeps_its_target_and_argument_through_the_strict_reader() {
+    let case = CASES
+        .iter()
+        .find(|case| case.name == "reference-upcast")
+        .unwrap();
+    let inputs = pool_with(case.documents);
+    // Operand slots belong to each wire node; the reader resolves them before
+    // identities from different nodes can be compared.
+    let package = try_compile_supplied_inspecting(
+        case.name,
+        case.source,
+        &inputs,
+        case.supplies,
+        resolved_package_graph,
+    )
+    .expect("the source is admitted and its operand slots are resolved by the reader");
+    let upcasts: Vec<_> = graph_nodes(&package)
+        .iter()
+        .filter(|node| node["body"]["operation"]["identity"] == "filament.op.reference.upcast")
+        .collect();
+    assert_eq!(
+        upcasts.len(),
+        1,
+        "one implicitly admitted reference argument"
+    );
+    let body = &upcasts[0]["body"];
+    assert_eq!(body["operator"], "convert");
+    assert_eq!(body["operation"]["member"]["kind"], "type_argument");
+    assert_eq!(
+        body["operation"]["member"]["declaration"],
+        body["result_type"]
+    );
+    assert_eq!(body["arguments"].as_array().unwrap().len(), 1);
+    let parameter = |name: &str| {
+        graph_nodes(&package)
+            .iter()
+            .find(|node| {
+                node["node_tag"] == "value"
+                    && node["semantic_form"] == "parameter"
+                    && node["body"]["members"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|member| member["name"] == "name" && member["value"]["value"] == name)
+            })
+            .unwrap_or_else(|| panic!("the emitted {name} parameter"))
+    };
+    let argument = parameter("a");
+    let receiver = parameter("self");
+    assert_eq!(body["arguments"][0]["target"], argument["node_id"]);
+    assert_ne!(argument["semantic_type"], body["result_type"]);
+    assert_eq!(body["result_type"], receiver["semantic_type"]);
+    let dispatch = graph_nodes(&package)
+        .iter()
+        .find(|node| node["body"]["operation"]["identity"] == "filament.op.model.dispatch_call")
+        .expect("the source dispatch is emitted");
+    assert_eq!(
+        dispatch["body"]["arguments"][0]["target"],
+        receiver["node_id"]
+    );
+    assert_eq!(
+        dispatch["body"]["arguments"][1]["target"],
+        upcasts[0]["node_id"]
+    );
+
+    let identity_source = case.source.replace("self.child", "self.same");
+    let identity = try_compile_and_read("identity-upcast", &identity_source, &inputs).unwrap();
+    assert!(!emitted_operations(&identity).contains("filament.op.reference.upcast"));
+
+    for (name, source) in [
+        (
+            "downcast",
+            identity_source.replace("self.accept(a)", "self.acceptChild(a)"),
+        ),
+        ("unrelated", case.source.replace("self.child", "self.other")),
+    ] {
+        let refusal = try_compile_and_read(name, &source, &inputs).unwrap_err();
+        assert_eq!(refusal.stage, "check", "{name}: {refusal:?}");
+        assert!(
+            refusal.detail.contains("IllTyped(TypeMismatch)"),
+            "{name}: {refusal:?}"
+        );
+    }
 }
 
 fn operation_identities(value: &Value, found: &mut BTreeSet<String>) {
@@ -970,15 +1327,6 @@ const UNPRODUCED: &[Unproduced] = &[
         "Sequence<F>[0,3]"
     ),
     Unproduced {
-        id: "filament.op.reference.upcast",
-        keys: &["QSL-3047"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Operation("filament.op.reference.upcast"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
         id: "relation/causal_relation",
         keys: &["QSL-3047"],
         probe: Probe {
@@ -1048,15 +1396,6 @@ const UNPRODUCED: &[Unproduced] = &[
                 clocks: &[("timer", Clock::TimestampedEvent("s"))],
                 ..Supplies::NOTHING
             }),
-        },
-    },
-    Unproduced {
-        id: "temporal/monitor_plan",
-        keys: &["QSL-3049"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("temporal/monitor_plan"),
-            expect: Expect::Unprobed,
         },
     },
     Unproduced {
@@ -1142,15 +1481,6 @@ const UNPRODUCED: &[Unproduced] = &[
         },
     },
     Unproduced {
-        id: "model/persistence_interface",
-        keys: &["QSL-3053"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("model/persistence_interface"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
         id: "model/systems_allocation",
         keys: &["QSL-3053"],
         probe: Probe {
@@ -1201,15 +1531,6 @@ const UNPRODUCED: &[Unproduced] = &[
         probe: Probe {
             source: "",
             detect: Detect::Form("composite_type/alias"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
-        id: "scalar_type/bounded_quantity",
-        keys: &["QSL-3055"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("scalar_type/bounded_quantity"),
             expect: Expect::Unprobed,
         },
     },

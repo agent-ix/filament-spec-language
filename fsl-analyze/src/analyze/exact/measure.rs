@@ -51,7 +51,7 @@ pub(super) fn run(
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let timed_product =
-        if fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias).is_ok() {
+        if fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject).is_ok() {
             let timed_request = ProductRequest {
                 subject: fsl_eval::model_subject::ModelSubject {
                     simulation: simulation.clone(),

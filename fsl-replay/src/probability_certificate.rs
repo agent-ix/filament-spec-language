@@ -58,6 +58,9 @@ mod state_predicate;
 pub(crate) use bounded::probabilistic_formula_monitor_context;
 mod source;
 mod subject;
+pub(crate) use document::instances::{
+    replay_on_each_witness, replay_on_each_witness_with_work_scope,
+};
 pub use document::*;
 pub(crate) use document::{clock_constraints, is_model_state_key};
 pub use source::*;
@@ -1303,7 +1306,18 @@ fn claim_workload<'a>(
             .input()
             .probabilistic
             .workload(name)
-            .filter(|workload| workload.model() == claim.subject.alias)
+            .filter(|workload| {
+                let package = workload
+                    .model_key()
+                    .or_else(|| {
+                        workload
+                            .operations()
+                            .first()
+                            .map(|(operation, _)| operation.key())
+                    })
+                    .map(|key| key.package.as_str());
+                package.is_some_and(|package| claim.subject.owns(workload.model(), package))
+            })
             .map(Some)
             .ok_or(ExactProbabilityGraphError::UnsupportedClaimForm),
     }
@@ -1407,7 +1421,7 @@ pub(crate) fn check_claim_exact_reachability(
 /// Returns `ClaimNotBound` for an unassembled claim, or the typed identity
 /// error when the occurrence ordinal cannot be represented.
 #[implements("FR-201-AC-87")]
-pub fn probabilistic_claim_identity(
+pub(crate) fn probabilistic_claim_identity(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim

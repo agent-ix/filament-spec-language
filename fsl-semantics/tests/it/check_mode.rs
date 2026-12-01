@@ -101,6 +101,27 @@ fn an_unproved_nonzero_divisor_checks_only_under_kernel() {
     );
 }
 
+/// An exact guard does not prove a decimal parameter divisor nonzero; the
+/// refusal remains at the division.
+#[trace("FR-093-AC-55", "TC-1232")]
+#[test]
+fn a_decimal_nonzero_guard_does_not_discharge_parameter_divisor() {
+    let declarations = "type W = Decimal[-99999, 99999; 2, 2; nearest-even];\n\
+                        function y7 using v(a: W, b: W): W pure { \
+                        if b != decimal(0, 2) then a / b else a }";
+    let refused = refusal(declarations, CheckMode::Linked);
+    assert!(matches!(
+        refused.cause.as_ref(),
+        CheckCause::Unproved(Obligation::Nonzero)
+    ));
+    assert_eq!(refused.cause.cause(), Some("unproved-nonzero"));
+    assert!(matches!(
+        &refused.location.origin,
+        Origin::Body { function, .. } if function == "y7"
+    ));
+    assert_eq!(refused.location.path(), [1]);
+}
+
 /// `value(x)` with no proved `present(x)` is `unproved-presence` under
 /// `Linked`; `Kernel` leaves it to the evaluator.
 #[trace("FR-495-AC-10", "TC-1419")]

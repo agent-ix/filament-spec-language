@@ -90,6 +90,7 @@ fn every_code_maps_to_its_exit_class() {
         (Code::ForeignReference, 20),
         (Code::CardinalityOutOfBound, 20),
         (Code::DuplicateSelection, 20),
+        (Code::DuplicateObject, 20),
         (Code::StageLimitExceeded, 22),
         (Code::NoncanonicalWire, 20),
         (Code::UnimplementedCapability, 21),

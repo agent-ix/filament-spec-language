@@ -128,6 +128,10 @@ fn literal_json(value: &LiteralValue) -> (&'static str, Json) {
         LiteralValue::Float32Bits(bits) => ("float32_bits", json!(format!("{bits:08x}"))),
         LiteralValue::Float64Bits(bits) => ("float64_bits", json!(format!("{bits:016x}"))),
         LiteralValue::Quantity(value) => ("quantity", json!(value.to_string())),
+        LiteralValue::ClockBound(value) => (
+            "quantity",
+            json!(format!("{}/{}", value.numerator(), value.denominator())),
+        ),
         LiteralValue::Text(text) => ("text", json!(text)),
         LiteralValue::String(text) => ("string", json!(text)),
         LiteralValue::Reference(text) => ("reference", json!(text)),

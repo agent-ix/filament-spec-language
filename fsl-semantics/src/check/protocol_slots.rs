@@ -2320,7 +2320,7 @@ pub(crate) fn decision_span(form: &ExpressionForm) -> Option<Span> {
     form.spans.span(form.spans.root())
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
 /// The binders readable at each control's entry, and after the root.

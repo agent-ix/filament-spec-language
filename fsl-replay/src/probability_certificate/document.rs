@@ -20,9 +20,14 @@ pub(super) mod instances;
 #[cfg(feature = "test-support")]
 pub use fairness::BoundedFairProbabilityPhase;
 pub use fairness::Record as FairnessRecord;
-pub(crate) use instances::{replay_on_each_witness, replay_on_each_witness_with_work_scope};
+pub(in crate::probability_certificate) use instances::{
+    on_each_outcome, on_each_outcome_with_work_scope,
+    replay_on_each_undefined_witness_with_work_scope,
+};
+pub use instances::{OnEachInstances, OnEachOutcome};
 mod key;
 mod mdp;
+mod scheduler_choice;
 #[cfg(feature = "test-support")]
 pub use mdp::CyclicMdpProbabilityPhase;
 pub use mdp::{
@@ -65,7 +70,7 @@ pub use timed::digital_key_clocks;
 pub use timed::timed_certificate_route;
 pub(super) use timed::{
     is_elapsed_quantile_claim, is_timed_witness_claim, is_window_claim, replay_elapsed_subsystem,
-    replay_timed_witness, replay_window_subsystem,
+    replay_mean_subsystem, replay_timed_witness, replay_window_subsystem,
 };
 mod unit;
 mod value_bounds;
@@ -1779,7 +1784,7 @@ fn subject_graph_with_identity(
     }
     if (!claim.fairness.is_empty() && !allow_fair)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -2320,6 +2325,7 @@ impl Offer<'_> {
     "FR-201-AC-68",
     "FR-1051-AC-24"
 )]
+#[implements("FR-1042-AC-34")]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2467,13 +2473,15 @@ fn check_document_bytes(
         }
     }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Graph)?;
-    let explored = bound_side == Some(SubsystemBoundKind::Lower)
+    let mut explored = bound_side == Some(SubsystemBoundKind::Lower)
         && offer.role == CertificateRole::Claim
         && fairness_records.is_empty()
         && partial::admits(claim);
-    let subject = if explored {
+    let mut found = None;
+    let before_named = storage;
+    if explored {
         let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
-        partial::explored_subject(
+        let named = partial::explored_subject(
             system,
             claims,
             item,
@@ -2490,9 +2498,30 @@ fn check_document_bytes(
             &mut meter,
             &mut storage,
             control,
-        )?
-    } else {
-        subject_graph_with_identity(
+        );
+        // A cyclic expected-reward `lower` whose named states do not reach
+        // every row it names is checked over its whole product, where an
+        // omitted successor takes the base's least value 0 (FR-1042-AC-19);
+        // the whole product then stops at `max_states` as before.
+        let cyclic_reward =
+            document.cyclic_dtmc && matches!(claim.form, ProbForm::ExpectedReward { .. });
+        match named {
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::States,
+                ..
+            }) if cyclic_reward => {
+                // Working storage holds what is retained, so the discarded named
+                // graph is released; the work meter only accumulates, and the
+                // work the named attempt spent stays charged.
+                storage = before_named;
+                explored = false;
+            }
+            named => found = Some(named?),
+        }
+    }
+    let subject = match found {
+        Some(subject) => subject,
+        None => subject_graph_with_identity(
             system,
             claims,
             item,
@@ -2505,7 +2534,7 @@ fn check_document_bytes(
             &mut meter,
             &mut storage,
             control,
-        )?
+        )?,
     };
     let (graph, objective, bound, bounded_ranks, event, failures, reward, _captured) = subject;
     if objective != document.optimization
@@ -2522,12 +2551,16 @@ fn check_document_bytes(
     // `reachability/v1` base admits workload, minimum and maximum objectives;
     // `check_document_equalities` rederives the objective's one-step values.
     let acyclic_eventual = !document.cyclic_dtmc && is_eventual_reach(claim);
+    let acyclic_state_predicate = !document.cyclic_dtmc && event.is_some();
     let bound_base = if document.cyclic_dtmc {
         event.is_none()
     } else {
-        bounded_ranks.is_some() || acyclic_eventual
+        bounded_ranks.is_some() || acyclic_eventual || acyclic_state_predicate
     };
-    if bound_side.is_some() && (!bound_base || !fairness_records.is_empty()) {
+    let bounded_fair_bounds = bound_side.is_some() && dispatch == ProfileDispatch::BoundedFair;
+    if bound_side.is_some()
+        && (!bound_base || (!fairness_records.is_empty() && !bounded_fair_bounds))
+    {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let relation = offer.relation();
@@ -2614,7 +2647,9 @@ fn check_document_bytes(
     let progress_checked = match bound_side {
         None => true,
         Some(SubsystemBoundKind::Lower) => {
-            (document.cyclic_dtmc && reward.is_none()) || acyclic_eventual
+            (document.cyclic_dtmc && reward.is_none())
+                || acyclic_eventual
+                || acyclic_state_predicate
         }
         Some(SubsystemBoundKind::Upper) => reward_upper,
     };

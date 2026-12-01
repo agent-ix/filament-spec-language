@@ -745,7 +745,7 @@ fn fault(invariant: &'static str) -> InternalFault {
     InternalFault::new("clock-declaration-normalization", invariant)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use crate::check::{test_support::ZeroRewardEvaluator, PackageDeclarations};

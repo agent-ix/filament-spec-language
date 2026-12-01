@@ -1000,7 +1000,7 @@ impl ReadLog {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod candidate_override_tests {
     use super::*;
     use filament_exact::{

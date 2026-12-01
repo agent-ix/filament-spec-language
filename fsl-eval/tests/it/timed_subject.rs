@@ -8,6 +8,8 @@
 //! `ix://filament/native/Clock`. The guards, resets and time invariants are
 //! the unit's own clauses, checked at S3 (FR-230).
 
+use std::sync::Arc;
+
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -31,6 +33,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
 const PACKAGE: &str = "test/rpc";
+
+mod task_source_memo;
 
 type ClockReferenceEnumeration = Result<
     (
@@ -287,6 +291,16 @@ fn try_world_of(
     unit_body: &str,
     objects: Json,
 ) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    try_world_of_mode(document, profiles, unit_body, objects, CheckMode::Linked)
+}
+
+fn try_world_of_mode(
+    document: Vec<u8>,
+    profiles: &str,
+    unit_body: &str,
+    objects: Json,
+    mode: CheckMode,
+) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let packages = package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -328,7 +342,7 @@ fn try_world_of(
     .expect("the unit assembles")
     .with_unwritten_timed_members()
     .check(
-        CheckMode::Linked,
+        mode,
         CheckingLimits::default(),
         &fsl_eval::value::S6aRewardEvaluator,
     )?;
@@ -391,7 +405,25 @@ fn system_over<'w>(world: &'w World, keys: &[&str]) -> ModelSystem<'w> {
 
 /// [`system_over`] under the expansion bound `max_candidates`.
 fn system_limited<'w>(world: &'w World, keys: &[&str], max_candidates: u64) -> ModelSystem<'w> {
-    ModelSystem::new(ModelSimulationRequest {
+    system_metered(world, keys, max_candidates, METER)
+}
+
+fn system_metered<'w>(
+    world: &'w World,
+    keys: &[&str],
+    max_candidates: u64,
+    meter: ScalarLimits,
+) -> ModelSystem<'w> {
+    ModelSystem::new(model_request(world, keys, max_candidates, meter)).expect("the system admits")
+}
+
+fn model_request<'w>(
+    world: &'w World,
+    keys: &[&str],
+    max_candidates: u64,
+    meter: ScalarLimits,
+) -> ModelSimulationRequest<'w> {
+    ModelSimulationRequest {
         emit: fsl_package::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
         packages: &world.packages,
@@ -407,9 +439,8 @@ fn system_limited<'w>(world: &'w World, keys: &[&str], max_candidates: u64) -> M
         }],
         observation: ObservationLimits::default(),
         expansion: ExpansionLimits { max_candidates },
-        meter: METER,
-    })
-    .expect("the system admits")
+        meter,
+    }
 }
 
 fn exact(numerator: i64, denominator: i64) -> Rational {
@@ -5345,13 +5376,13 @@ fn clock_state(
     let state = ModelState {
         populations: BTreeMap::from([(
             clock_fixture_key("calls"),
-            BTreeMap::from([(
-                "c".to_owned(),
-                StateObject {
+            Arc::new(BTreeMap::from([(
+                Arc::<str>::from("c"),
+                Arc::new(StateObject {
                     type_identity: clock_fixture_key("Call"),
                     fields,
-                },
-            )]),
+                }),
+            )])),
         )]),
         extents: Vec::new(),
     };

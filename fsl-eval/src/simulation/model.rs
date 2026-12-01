@@ -39,6 +39,7 @@ pub use input::{
 pub use relation_input::{ModelRelationDescriptor, ModelRelationTuple};
 #[cfg(feature = "engine-probe")]
 pub mod probe;
+mod retained;
 mod sim_state;
 pub use sim_state::ModelSimState;
 mod outcome;
@@ -47,6 +48,7 @@ pub use outcome::{
     WindowLockValue, LOCKED_RUN_TERMINAL, LOCKED_WINDOW_MEASURE,
 };
 mod operation_coverage;
+mod packed;
 pub use operation_coverage::{
     model_operation_coverage, ModelCancelSource, ModelEnabledAt, ModelOperation,
     ModelOperationCase, ModelOperationCoverage, ModelOperationCoverageEntry,
@@ -54,6 +56,8 @@ pub use operation_coverage::{
     ModelOperationCoverageReasonKind, ModelOperationCoverageStatus,
     ModelOperationCoverageSummaryStatus, ModelStoppedBy,
 };
+use packed::CanonicalModelSnapshot;
+pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
 mod model_based_test;
 pub use model_based_test::{
     read_clause, run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
@@ -89,6 +93,7 @@ mod walk;
 
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
@@ -417,7 +422,7 @@ impl<'a> ModelSimulationRequest<'a> {
 }
 
 /// Provenance of a model state, separate from its canonical search identity.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ModelStateProvenance {
     /// A state admitted from an actual anchored observation or declared pre-state.
     Anchored {
@@ -1034,6 +1039,9 @@ pub struct ModelSystem<'a> {
     /// The generated initial states, built by the first caller that needs a
     /// slice or an index; [`TransitionSystem::initial_iter`] never builds it.
     initial_all: std::sync::OnceLock<Vec<ModelSimState>>,
+    /// The checked finite scalar layout, or `None` when this model requires
+    /// canonical-key fallback.
+    packed_layout: std::sync::OnceLock<Option<std::sync::Arc<PackedLayout>>>,
     /// FR-1000: subject-specific resolutions for checked reference literals.
     reference_bindings: ReferenceBindings,
     /// FR-125 "Instancing": the type of the member record the initial states
@@ -1366,13 +1374,13 @@ fn admitted_types(
             if !universes.contains_key(population) {
                 continue;
             }
-            for (key, object) in objects {
+            for (key, object) in objects.iter() {
                 let universe = model
                     .object_reference(&object.type_identity, key)?
                     .universe()
                     .clone();
                 records
-                    .entry((universe, key.clone()))
+                    .entry((universe, key.to_string()))
                     .or_default()
                     .insert((population.clone(), object.type_identity.clone()));
             }
@@ -1850,18 +1858,58 @@ impl<'a> ModelSystem<'a> {
         }
     }
 
-    /// Build an alias's model system from a hyper clause's authenticated root.
-    /// Package forms carry that mapping per clause; source forms use their graph.
-    /// Snapshot admission keeps the original bytes and excludes only populations
-    /// belonging to another selected model, as in [`Self::for_model_identity`].
+    /// Build a source-form alias's model system from its checked graph.
+    /// Package-form callers use [`Self::for_hyper_alias_with_package_models`]
+    /// to supply the source metadata paired with the evaluator clause.
+    /// Snapshot admission keeps the original bytes and excludes only
+    /// populations belonging to another selected model, as in
+    /// [`Self::for_model_identity`].
     ///
     /// # Errors
     /// Refuses an unknown alias or unselected model with `wrong-role-mapping`,
     /// and preserves the native scoped model admission refusals.
+    #[implements("FR-173-AC-6")]
     pub fn for_hyper_alias(
         request: ModelSimulationRequest<'a>,
         clause: &filament_checked::model::hyper::CheckedHyperClause,
         alias: &str,
+    ) -> Result<Self, AdmissionFailure> {
+        let models = request.source_package().and_then(|package| {
+            package
+                .graph()
+                .hyper_clauses()
+                .iter()
+                .find(|source| source.name() == clause.name())
+                .and_then(|source| source.package_subject_models())
+        });
+        Self::for_hyper_alias_with_models(request, clause, alias, models)
+    }
+
+    /// Build a package-form alias's model system from its authenticated
+    /// subject mapping. The package route has no source graph to recover this
+    /// mapping from, so callers pass the metadata paired with the evaluator
+    /// clause.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an unknown alias or unselected model with `wrong-role-mapping`,
+    /// and preserves the native scoped model admission refusals.
+    #[implements("FR-173-AC-6")]
+    pub fn for_hyper_alias_with_package_models(
+        request: ModelSimulationRequest<'a>,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        alias: &str,
+        models: &BTreeMap<String, Arc<str>>,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::for_hyper_alias_with_models(request, clause, alias, Some(models))
+    }
+
+    #[implements("FR-173-AC-6")]
+    fn for_hyper_alias_with_models(
+        request: ModelSimulationRequest<'a>,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        alias: &str,
+        models: Option<&BTreeMap<String, Arc<str>>>,
     ) -> Result<Self, AdmissionFailure> {
         let unknown_alias = || {
             refused(
@@ -1878,14 +1926,6 @@ impl<'a> ModelSystem<'a> {
         {
             return Err(unknown_alias());
         }
-        let models = request.source_package().and_then(|package| {
-            package
-                .graph()
-                .hyper_clauses()
-                .iter()
-                .find(|source| source.name() == clause.name())
-                .and_then(|source| source.package_subject_models())
-        });
         let Some(models) = models else {
             return Self::for_alias(request, alias);
         };
@@ -2112,13 +2152,16 @@ impl<'a> ModelSystem<'a> {
                 let Some(keys) = universes.get(population) else {
                     continue;
                 };
-                if let Some(key) = objects.keys().find(|key| !keys.contains(key)) {
+                if let Some(key) = objects
+                    .keys()
+                    .find(|key| !keys.iter().any(|held| held.as_str() == key.as_ref()))
+                {
                     return Err(refused(
                         Code::InvalidRuntimeInput,
                         "invalid-value",
                         &[
                             ("population", population.node.clone()),
-                            ("object", key.clone()),
+                            ("object", key.to_string()),
                         ],
                     ));
                 }
@@ -2374,6 +2417,7 @@ impl<'a> ModelSystem<'a> {
             #[cfg(feature = "test-support")]
             generated_initial: std::sync::atomic::AtomicU64::new(0),
             initial_all: std::sync::OnceLock::new(),
+            packed_layout: std::sync::OnceLock::new(),
             reference_bindings,
             admitted_types,
             split_identities,
@@ -2437,6 +2481,61 @@ impl<'a> ModelSystem<'a> {
         }
         self.encode_state_key(state.state(), identity)
             .map(|key| (key.as_bytes().to_vec(), key))
+    }
+
+    /// The immutable layout derived from this system's checked populations
+    /// and effective field types, when every state component has a finite
+    /// scalar representation.
+    #[implements("FR-101-AC-21")]
+    pub fn packed_layout(&self) -> Option<std::sync::Arc<PackedLayout>> {
+        self.packed_layout
+            .get_or_init(|| {
+                let mut references = BTreeMap::<EffectiveId, Vec<ObjectReference>>::new();
+                for population in &self.populations {
+                    let Some(objects) = self.universes.get(&population.key) else {
+                        continue;
+                    };
+                    for type_key in &population.member_types {
+                        let Some(target) = self.model.type_identity(type_key) else {
+                            continue;
+                        };
+                        let values = references.entry(target).or_default();
+                        for object in objects {
+                            let Ok(reference) = self.model.object_reference(type_key, object)
+                            else {
+                                continue;
+                            };
+                            if !values.contains(&reference) {
+                                values.push(reference);
+                            }
+                        }
+                    }
+                }
+                PackedLayout::new(
+                    &self.populations,
+                    &self.universes,
+                    &self.fields,
+                    &references,
+                )
+                .map(std::sync::Arc::new)
+            })
+            .clone()
+    }
+
+    /// Pack `state` under the system's checked finite layout.
+    #[implements("FR-101-AC-21")]
+    pub fn pack_state(&self, state: &ModelSimState) -> Option<PackedModelState> {
+        self.packed_layout()?.pack(state.state())
+    }
+
+    /// Reconstruct the canonical RFC 8785 state key from a packed state.
+    #[implements("FR-101-AC-21")]
+    pub fn packed_state_key(
+        &self,
+        packed: &PackedModelState,
+    ) -> Option<crate::simulation::StateKey> {
+        let state = self.packed_layout()?.unpack(packed)?;
+        self.encode_state_key(&state, identity_limits()).ok()
     }
 
     #[implements("FR-101-AC-2")]
@@ -2532,6 +2631,19 @@ impl<'a> ModelSystem<'a> {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Result units admitted by this run's optional model-result retention.
+    #[cfg(feature = "test-support")]
+    pub fn optional_result_retention_units(&self) -> u64 {
+        self.transition_keys
+            .lock()
+            .expect("transition key cache lock")
+            .retained
+            .as_ref()
+            .map_or(0, |meter| {
+                meter.consumed(filament_exact::LimitKind::ResultUnits)
+            })
+    }
+
     #[cfg(feature = "engine-probe")]
     fn record_work(&self, event: probe::ModelWorkEvent, count: usize) {
         if let Some(observer) = &self.input.work_observer {
@@ -2585,7 +2697,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         transition: &ModelTransition,
     ) -> Result<std::sync::Arc<[u8]>, crate::simulation::EncodingRefusal> {
-        use filament_exact::{length_amount, Charge, ChargePoint, Meter};
+        use filament_exact::length_amount;
 
         let mut keys = self
             .transition_keys
@@ -2620,18 +2732,81 @@ impl<'a> ModelSystem<'a> {
         // Memo admission has its own meter: exhausting it recomputes a key
         // rather than stopping the caller. It retains no more than one
         // default-sized identity, and respects a smaller result allowance.
+        if self.retain_model_result(&mut keys, units) {
+            keys.entries.insert(transition.clone(), bytes.clone());
+        }
+        Ok(bytes)
+    }
+
+    #[implements("FR-277-AC-1")]
+    fn retain_model_result(&self, keys: &mut TransitionKeys, units: u64) -> bool {
+        use filament_exact::{Charge, ChargePoint, Meter};
         let retained = keys.retained.get_or_insert_with(|| {
             let mut limits = self.meter;
             limits.result_units = limits.result_units.min(identity_limits().input_bytes);
             Meter::new(limits)
         });
-        if retained
+        retained
             .charge(Charge::new(ChargePoint::GraphResultRetain).results(units))
             .is_ok()
-        {
-            keys.entries.insert(transition.clone(), bytes.clone());
-        }
-        Ok(bytes)
+    }
+
+    fn try_retain_model_result(&self, units: u64) -> bool {
+        self.retain_model_result(
+            &mut self
+                .transition_keys
+                .lock()
+                .expect("transition key cache lock"),
+            units,
+        )
+    }
+
+    fn model_result_room(&self) -> u64 {
+        let keys = self
+            .transition_keys
+            .lock()
+            .expect("transition key cache lock");
+        let cap = self.meter.result_units.min(identity_limits().input_bytes);
+        cap.saturating_sub(keys.retained.as_ref().map_or(0, |meter| {
+            meter.consumed(filament_exact::LimitKind::ResultUnits)
+        }))
+    }
+
+    /// Publish an optional source key only after the owning retention ledger
+    /// admits its new shared storage. Encoding/refusal never escapes the memo.
+    #[implements("FR-277-AC-1")]
+    fn optional_source_key<'s>(
+        &self,
+        state: &'s ModelSimState,
+    ) -> Option<(&'s crate::simulation::StateKey, u64)> {
+        let admitted = std::cell::Cell::new(0_u64);
+        let key = state
+            .memoized_key(|state| {
+                let overhead = u64::try_from(
+                    size_of::<crate::simulation::StateKey>()
+                        + 4 * size_of::<usize>()
+                        // Arc<[u8]>'s allocation layout pads its tail to the
+                        // atomic reference counts' alignment.
+                        + std::mem::align_of::<std::sync::atomic::AtomicUsize>()
+                        - 1,
+                )
+                .map_err(|_| ())?;
+                let room = self.model_result_room().checked_sub(overhead).ok_or(())?;
+                let key = self
+                    .encode_state_key(state, identity_limits().with_input_bytes(room))
+                    .map_err(|_| ())?;
+                let units = u64::try_from(key.as_bytes().len())
+                    .map_err(|_| ())?
+                    .checked_add(overhead)
+                    .ok_or(())?;
+                if !self.try_retain_model_result(units) {
+                    return Err(());
+                }
+                admitted.set(units);
+                Ok(key)
+            })
+            .ok()?;
+        Some((key, admitted.get()))
     }
 
     /// Expand an HP-1 subject with every satisfying operation result retained.
@@ -4074,6 +4249,36 @@ impl TransitionSystem for ModelSystem<'_> {
         key
     }
 
+    #[implements("FR-101-AC-21")]
+    fn packed_state(&self, state: &Self::State) -> Option<crate::simulation::PackedPayload> {
+        if let Some(snapshot) = self
+            .packed_layout()
+            .and_then(|layout| PackedModelSnapshot::pack(layout, state))
+        {
+            return Some(crate::simulation::PackedPayload::new(snapshot));
+        }
+        let (key, _) = self.state_key(state, identity_limits()).ok()?;
+        Some(crate::simulation::PackedPayload::new(
+            CanonicalModelSnapshot::new(key, state.provenance().clone()),
+        ))
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore_packed_state(
+        &self,
+        payload: &crate::simulation::PackedPayload,
+    ) -> Option<Result<Self::State, ExpansionStop>> {
+        if let Some(snapshot) = payload.downcast_ref::<PackedModelSnapshot>() {
+            return Some(snapshot.unpack().ok_or_else(|| walk::stop(BROKEN)));
+        }
+        let snapshot = payload.downcast_ref::<CanonicalModelSnapshot>()?;
+        Some(
+            self.restore_state_key_for_reconstruction(snapshot.key(), identity_limits())
+                .map(|state| state.with_provenance(snapshot.provenance().clone()))
+                .map_err(|_| walk::stop(BROKEN)),
+        )
+    }
+
     #[implements("FR-101-AC-2")]
     fn encoded_state_key(
         &self,
@@ -4207,6 +4412,19 @@ impl TransitionSystem for ModelRunView<'_, '_> {
 
     fn key(&self, state: &Self::State) -> Self::Key {
         self.system.key(state)
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn packed_state(&self, state: &Self::State) -> Option<crate::simulation::PackedPayload> {
+        self.system.packed_state(state)
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore_packed_state(
+        &self,
+        payload: &crate::simulation::PackedPayload,
+    ) -> Option<Result<Self::State, ExpansionStop>> {
+        self.system.restore_packed_state(payload)
     }
 
     #[implements("FR-101-AC-2")]
@@ -5545,6 +5763,7 @@ fn clock_count_stages(
 
 /// `state` under each of the combinations `stage` ranges over its holders, the
 /// first holder varying slowest, produced one at a time.
+#[implements("FR-126-AC-26")]
 fn ranged<'s>(
     state: ModelSimState,
     stage: &'s InitialStage,
@@ -5557,7 +5776,7 @@ fn ranged<'s>(
             objects
                 .iter()
                 .filter(|(_, object)| object.type_identity == stage.type_key)
-                .map(move |(key, _)| (population.clone(), key.clone()))
+                .map(move |(key, _)| (population.clone(), key.to_string()))
         })
         .collect();
     if holders.is_empty() {
@@ -5573,12 +5792,7 @@ fn ranged<'s>(
         let current = digits.take()?;
         let mut held = state.clone();
         for ((population, key), digit) in holders.iter().zip(&current) {
-            if let Some(object) = held
-                .state_mut()
-                .populations
-                .get_mut(population)
-                .and_then(|objects| objects.get_mut(key))
-            {
+            if let Some(object) = held.state_mut().object_mut(population, key) {
                 object
                     .fields
                     .insert(stage.field.clone(), stage.values.nth(*digit)?);
@@ -5653,17 +5867,17 @@ mod tests {
         let objects = (0..40)
             .map(|index| {
                 (
-                    format!("o{index:02}"),
-                    fsl_semantics::model::state::StateObject {
+                    std::sync::Arc::<str>::from(format!("o{index:02}")),
+                    std::sync::Arc::new(fsl_semantics::model::state::StateObject {
                         type_identity: thing.clone(),
                         fields: BTreeMap::new(),
-                    },
+                    }),
                 )
             })
             .collect();
         let base = vec![ModelSimState::anchored(
             ModelState {
-                populations: BTreeMap::from([(population.clone(), objects)]),
+                populations: BTreeMap::from([(population.clone(), std::sync::Arc::new(objects))]),
                 extents: Vec::new(),
             },
             SelectedAnchor {

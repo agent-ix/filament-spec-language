@@ -283,7 +283,7 @@ fn subject(
         || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
             != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -900,6 +900,7 @@ fn classified_union(
 
 /// Admit any subsystem certificate a probabilistic counterexample may carry:
 /// long-run, this role's value bounds, or FR-1043's mean evidence.
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 pub(in crate::probability_certificate) fn admit_subsystem(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,

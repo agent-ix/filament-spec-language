@@ -58,8 +58,8 @@ fn a_transition_identity_conforms_and_round_trips() {
     assert_eq!(serde_json::to_string(&read).expect("writes"), written);
 }
 
-// FSpec FR-413's claim-bound table, each of its four forms.
-#[trace("FSpec-FR-413")]
+// FSpec FR-413's claim-bound table, including both elapsed comparisons.
+#[trace("FSpec-FR-413", "FSpec-FR-413-AC-20")]
 #[test]
 fn each_listed_claim_bound_conforms_and_round_trips() {
     let schema = provider_definition("ProbabilisticBound");
@@ -68,6 +68,8 @@ fn each_listed_claim_bound_conforms_and_round_trips() {
         r#"{"type":"quantile","comparison":"greater-or-equal","threshold":{"numerator":"3","denominator":"1"},"level":{"numerator":"19","denominator":"20"}}"#,
         r#"{"type":"mean-of-fraction","comparison":"greater-or-equal","threshold":{"numerator":"1","denominator":"4"}}"#,
         r#"{"type":"long-run-fraction","comparison":"less-or-equal","threshold":{"numerator":"2","denominator":"3"}}"#,
+        r#"{"type":"expected-elapsed","comparison":"less-or-equal","threshold":{"numerator":"3","denominator":"1"}}"#,
+        r#"{"type":"expected-elapsed","comparison":"greater-or-equal","threshold":{"numerator":"1","denominator":"1"}}"#,
     ] {
         let bound: ProbabilisticBound = serde_json::from_str(bytes).expect("reads");
         let written = serde_json::to_string(&bound).expect("writes");

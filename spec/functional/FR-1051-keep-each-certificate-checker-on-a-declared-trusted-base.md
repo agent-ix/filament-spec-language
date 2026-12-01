@@ -32,6 +32,10 @@ requirement names the code a checker may rely on (its trusted base), forbids
 every other sharing between producer and checker, and requires two kinds of
 evidence that a checker rejects what it should: single mutations of accepted
 certificates, and false claims whose truth a definitional reference computes.
+It also requires agreement evidence for the probabilistic and timed verdicts:
+on a named set of small cases, a value derived by hand, the verdict of
+analysis and the answer of an external tool agree. The external tools are
+test oracles only; no verdict reads their output.
 
 This requirement narrows ADR-028 CE-7 and ADR-026 CF-6. CE-7, as ADR-038 amended it, says the
 EN-5 checker shares the concrete run alone; the EN-1 translations it still
@@ -75,7 +79,7 @@ relative to `fsl-replay/src` unless they name a crate.
 
 | Class | Members |
 | --- | --- |
-| Checker code | `probability_certificate.rs`, `probability_certificate/**`; `certificate.rs`, `certificate/**`; `hybrid_replay.rs`, `hybrid_replay/**`; `model_check/replay.rs`, `model_check/replay/**`, `model_check/race_replay.rs`, `timed/explore.rs`; `model_check/graph_replay.rs`, `model_check/graph_hyper.rs`; `model_check/hyper_replay.rs`, `model_check/finite_hyper_replay.rs`; `refinement.rs`, `refinement/**`, `model_check/refinement_replay.rs`; `contract_check.rs`; the method `RefinementQueryRequest::check_smt_proof` in `refinement_query.rs`; the function `replay_task_product_trace` and the type `TaskProductTraceReplayRefusal` in `outcome/counterexample.rs`; the crate `tools/fsl-probability-check` |
+| Checker code | `probability_certificate.rs`, `probability_certificate/**`, `probability_certificate_wire.rs`; `certificate.rs`, `certificate/**`; `hybrid_replay.rs`, `hybrid_replay/**`; `model_check/replay.rs`, `model_check/replay/**`, `model_check/race_replay.rs`, `timed/explore.rs`; `model_check/graph_replay.rs`, `model_check/graph_hyper.rs`; `model_check/hyper_replay.rs`, `model_check/finite_hyper_replay.rs`; `refinement.rs`, `refinement/**`, `model_check/refinement_replay.rs`; `contract_check.rs`; the method `RefinementQueryRequest::check_smt_proof` in `refinement_query.rs`; the function `replay_task_product_trace` and the type `TaskProductTraceReplayRefusal` in `outcome/counterexample.rs`; the crate `tools/fsl-probability-check` |
 | Settling code | `model_check/settle.rs`, `model_check/graph_settle.rs`, `model_check/hyper_settle.rs`, `model_check/existential_settle.rs`, `model_check/refinement_settle.rs`, `model_check/step_settle.rs`, `model_check/step_safety.rs`, `hybrid.rs`, `proof_result.rs`, `proof_result/**` |
 | Trusted-base crates | the workspace crates `fsl-foundation`, `fsl-cst`, `fsl-source`, `fsl-forms`, `fsl-semantics`, `fsl-package`, `fsl-route`, `fsl-walk-grow` and `fsl-eval` (what checker code may name of `fsl-eval` is set by the Trusted base table) |
 | Out of scope | `statistical/**`, `protocol_analysis/**` |
@@ -301,8 +305,7 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   `digital_key_clocks`) are removed by QSL-3656, after QSL-3489 and
   QSL-3324; the region key builder left P-2 with QSL-3495. The EN-5 part of S-1 is removed by
   QSL-3654. Every other S, P and O row is removed later,
-  each group by its own dated ticket. S-2 is removed by QSL-3324, outside
-  the block.
+  each group by its own dated ticket.
 - S-1: the first QSL-3501 group deletes no S-1 entry. The EN-5 checker keeps
   naming `QualifiedBoundedMonitor` (`::new`, `::for_observations`,
   `::supports`), `QualifiedBoundedError`, `BoundedState`, `StateContext`,
@@ -337,8 +340,7 @@ item a row already records raises the count and fails the check (AC-23).
 | ID | Rule broken | Code it concerns | Sharing | Removed by |
 | --- | --- | --- | --- | --- |
 | S-1 | Shared semantics | `fsl_eval::automaton` outside B-9; `model_check::item`'s translations | The EN-1 product translations, which ADR-028 CE-7 no longer permits: property-automaton, safety, bounded and qualified bounded monitor translations and their key contexts, used by the closure, SMT, zone, product-closure, hyper-replay and EN-5 checkers and by `fsl-analyze`; and the per-instance translations of a model-check item, built by the same code for both. AC-15 keeps CE-7 from permitting them again | QSL-3501 |
-| S-2 | Shared semantics | `fsl_eval::probabilistic` (`advance_nested_timed_deadline`) | The nested timed deadline step of `fsl-analyze` digital stepping and the timed-product checker; FR-921 item 7 already forbids it | QSL-3324 |
-| S-3 | Shared semantics | `fsl_eval::probabilistic`, `fsl_eval::probabilistic::key` (everything outside S-2) | The measure and monitor step: measure plans, payoffs, accumulators, monitor and deadline state, measure and reward keys | QSL-3501 |
+| S-3 | Shared semantics | `fsl_eval::probabilistic`, `fsl_eval::probabilistic::key` | The measure and monitor step: measure plans, payoffs, accumulators, monitor and deadline state, measure and reward keys | QSL-3501 |
 | S-4 | Shared semantics | `fsl_eval::fairness` | The fairness graph analysis, used by the zone, SCC, refinement and counterexample-replay checkers and by `fsl-analyze` | QSL-3501 |
 | S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key, the state keys and variables of the first undefined reading, and the claim's instance tuples are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659). The `match` and atom finding of that reading is still the closed tuple judgement of this row (`judge_closed_tuple`), which hyper replay and `fsl-analyze` both call | QSL-3501 |
 | S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value` | The SM-1 formula evaluator and model-relation evaluation: `fsl-analyze` hyper search decides with the tuple and projected-prefix evaluators that hyper replay and the match-witness check use, and counterexample replay evaluates its formula with it. Predicate reading is B-8, not this row | QSL-3501 |
@@ -352,13 +354,13 @@ item a row already records raises the count and fails the check (AC-23).
 | S-14 | Shared semantics | `model_check/identity.rs` | Clause, state-graph and hyper identity derivation (`ClauseIdentity::of_admitted`, `StateGraphIdentity::resolve`, `HyperIdentity::resolve`), named by counterexample and graph replay and by `fsl-analyze` and settling code | QSL-3501 |
 | S-15 | Shared semantics | `timed.rs` | The clock-constraint walk (`clock_constraints`, `follow_carries`) named by the zone, EN-5 timed and graph-replay checkers, and the clock-constant ceiling (`model_constants`), derived by the same function for digital state-graph exploration and timed counterexample replay; recorded 2026-11-28 | QSL-3656 |
 | P-2 | Producer call into checker | `probability_certificate.rs`, `probability_certificate/key_admission.rs`, `probability_certificate/document/timed.rs` | Timed product-key encoding (digital keys), digital clock decoding and key accounting, called by `fsl-analyze` digital analysis; the untimed key builders were removed by QSL-3501, and `fsl-analyze` encodes untimed keys itself | QSL-3656 (timed items) |
-| P-6 | Producer call into checker | `refinement/**`, `refinement.rs` | The refinement step judge, subject admission and system opening, the abstract protocol system (stepping, keys, fairness), the protocol step view and the refinement liveness check and abstract classes, called by `fsl-analyze` refinement, contract and protocol analysis. Post-spec growth (recorded 2026-11-29, removed by QSL-3751): the package route of the operation-contract arm reads its refinement with `PackageRefinement::read_with_position_limit`, the reader `PackageRefinement::read` already shares with the classification of each generated occurrence's extent added | QSL-3501; the post-spec growth QSL-3751 |
+| P-6 | Producer call into checker | `refinement/**`, `refinement.rs` | The refinement step judge, subject admission and system opening, the abstract protocol system (stepping, keys, fairness), the protocol step view and the refinement liveness check and abstract classes, called by `fsl-analyze` refinement, contract and protocol analysis. | QSL-3501 |
 | P-7 | Producer call into checker | `model_check/replay.rs` | The protocol and model trace evaluators and the behaviour valuations of counterexample replay, called by `fsl-analyze` finite protocol replay to decide and by the spine's clause evaluation (`spine/clause/**`) | QSL-3501 |
 | P-8 | Producer call into checker | `certificate/closed_form/task_set.rs` | Closed-form subject admission and priority order, used by `fsl-analyze` schedulability analysis | QSL-3501 |
 | P-9 | Producer call into checker | `certificate/task_product.rs`, `certificate/task_product/**` | Task-product key order, transition identity, queue bounds and closure method, derived by checker functions for `fsl-analyze` task search | QSL-3501 |
 | P-10 | Producer call into checker | `certificate/product.rs` | The product-closure writer (fairness components, canonical closure), its key and the package-hyper subject binding, called by `fsl-analyze` hyper search | QSL-3501 |
 | P-11 | Producer call into checker | `hybrid_replay/**` | The hybrid checker's model reader, interval machine, box operations, flowpipe rule probe, class admission and trace admission, used by `fsl-hybrid-reference` to build and probe boxes; trace admission is also called by the replay arm (`execute.rs`), the result wire code (`result/wire.rs`) and the plugin-result reader (settling code) | QSL-3501 |
-| P-12 | Producer call into checker | `contract_check.rs` | The operation-contract arm in `fsl-analyze` selects the claim, builds the target, enumerates declared and initial cases, evaluates each case and writes and reads its counterexample with the code its replay uses. Post-spec growth (recorded 2026-11-29, removed by QSL-3751): on the package route and for refinement simulation items the arm selects the claim with `ContractClaim::package_simulation`, `ContractClaim::package_step_relation` and `ContractClaim::not_step_simulable` and builds the target with `ContractTarget::new_simulation`, the package-route counterparts of `select_contract` and `ContractTarget::new` | QSL-3501; the post-spec growth QSL-3751 |
+| P-12 | Producer call into checker | `contract_check.rs` | The operation-contract arm in `fsl-analyze` selects the claim, builds the target, enumerates declared and initial cases, evaluates each case and writes and reads its counterexample with the code its replay uses. On the package route and for refinement simulation items the producer writes the claim and the target itself, as data, and derives each step row's operation and each occurrence's extent with its own code; the package route reads the refinement rows with `PackageRefinement::read` (P-6) | QSL-3501 |
 | P-13 | Producer call into checker | `certificate/zone.rs` | Zone construction and DBM closure (`Zone::zero`, `Zone::from_matrix`), used by the zone producers to write certificates | QSL-3501 |
 | P-14 | Producer call into checker | `certificate/zone_certificate/task_check.rs` | The checker's task-product exploration and recomputed `task_product` member (`explore_task_product`, `recomputed_member`), re-exported at the `fsl-replay` crate root, whose only other callers are tests | QSL-3501 |
 | O-2 | Producer object | `model_check/replay.rs`, `certificate/zone_certificate.rs`, `certificate/closure.rs`, `certificate/smt.rs` | Counterexample replay and the zone checker read atoms through the producer's letters, and the reference-literal and timed replays step the producer's system. The closure, SCC-components, protocol-closure and SMT proof checkers read every atom through the letters the producer put in the request's model-check item | QSL-3501 |
@@ -509,11 +511,101 @@ part of the fragment:
 | Seed | Route | Model fragment | Claim and falsity witness |
 | --- | --- | --- | --- |
 | QSL-923 | R-38 product closure, two copies | finite fields, untimed, no probability | `forall a forall b { (not holds(l@a=1)) and eventually holds(l@a=1) }`; witness the lasso `step(0)` forever from `(0,0)` |
-| QSL-3324 | R-17 timed product, digital | one clock, digital time, a probabilistic race with a 3-unit delay | `always[0,0] eventually[2,2] P` from a not-P state; witness the scheduler taking the 3-unit race delay |
+| QSL-3324 | R-18 timed product, region | one clock, dense time, closed guards: FR-204's `Step`, whose `step` runs at exactly 3 ms | `always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)` from the initial state, `late` false; witness the only behaviour, with positions at 0 ms and 3 ms and stutters after 3 ms, none at 2 ms, value 0 |
 | QSL-3414 | R-13 value bounds | finite fields, untimed, acyclic probabilistic choice, two initial states | a `>= c` quantile with initial value 0 and a reachable tight activation; exact value by path enumeration from the second initial state |
 | QSL-3444 | R-18 timed product, region | two clocks `x`, `y`, dense time, strict guards | `eventually[0 ms, 4 ms] holds(c.late)` with probability `<= 0.999` over every scheduler; witness delays `1/2` ms then `6/5` ms, value 1 |
 | QSL-3445 | R-17 timed product, digital | two clocks, dense time, closed guards, a 1:1 draw | elapsed quantile `0.4 ... <= 1 ms` over every scheduler; witness `first` at `1/2` ms, value 0 |
 | QSL-3478 | R-27 `always possible`, R-28 `unique path` | two clocks, dense time | `always possible Done { c.phase >= 2 }` and `unique path Done from (c.phase = 1) to (c.phase >= 2)`; witness `first` at `1/2` ms, then the region quotient shows no run reaches phase 2 |
+
+### Agreement evidence from external tools
+
+The tools are Storm in exact mode for the probabilistic cases (PRISM, if
+Storm's exact mode does not cover a case) and TChecker for the timed cases.
+Each case has three legs: a hand answer written as a literal with its
+derivation in the test, the verdicts of analysis, and the tool's answer on a
+model exported from the definitional reference. An expected value SHALL NOT be
+copied from the output of analysis or of a tool. A hand value is committed
+with its derivation before the first run of a tool on its case; a later
+change to it carries the corrected derivation in the same commit.
+
+#### Named cases
+
+| Tool | Route | Case |
+| --- | --- | --- |
+| Storm | R-1 | step-bounded reachability under a workload |
+| Storm | R-5 | unbounded reachability on a cyclic chain |
+| Storm | R-6 | minimum and maximum reachability on a cyclic decision process |
+| Storm | R-4 | expected reward to a target on a chain |
+| Storm | R-9 | expected reward to a target on a decision process, with a finite value and with an infinite value |
+| Storm | R-15 | long-run fraction over a chain with two bottom components |
+| TChecker | R-22 | clause safety: a strict bound that is unreachable and its non-strict sibling that is reachable; an invariant that blocks a guard and its looser sibling |
+| TChecker | R-26 | `possible`: reachable through a clock reset, and unreachable in the sibling without it |
+
+Where a hand answer is 0, 1, infinite or "unreachable", the case SHALL have a
+sibling that differs in one guard, weight or bound and has a different hand
+answer, so that an empty or mislabelled export cannot agree by accident.
+
+#### Export
+
+- The exporters are code of the definitional reference crate (so the
+  dependency rule of that crate bounds them): they read the model with the
+  reference's interpreter and write PRISM-language text for Storm and a
+  TChecker system file for `tck-reach`.
+- A probabilistic export holds the states reachable from one initial state. A
+  state with no action is a terminal state and takes a self-loop of
+  probability 1 and zero reward, which is FSpec FR-406's terminal stutter step
+  ("Behaviours and their measure"); FSpec FR-407 "Time windows" counts that
+  stutter position as a position, so one step of the exported model is one
+  position for a step-bounded, a reachability, a reward and a long-run form
+  alike. Where one draw has several post-states, FSpec FR-406 adds an
+  intermediate state that is not a trace position; the export refuses it for
+  every form.
+- A timed export holds one process, one location for each data valuation
+  reachable by the data steps, one edge for each data step with the
+  operation's clock constraints and zero resets, and the invariants of its
+  location. A time-lock adds no location to a reachability answer (FSpec
+  FR-416 "Time-locks": its closing stutter repeats a position).
+- The export SHALL refuse, naming the construct, each construct of the
+  excluded table, and a target label that no state or location carries.
+
+#### Excluded from the external cross-checks
+
+| Construct or route | Reason |
+| --- | --- |
+| fairness sets (R-10, R-11 and fair profiles) | the exported language states no fairness set |
+| observation-admissible schedulers | the tool's schedulers see the whole state |
+| `on each` claims (R-14, R-21) | needs the per-instance product |
+| quantiles, measures and value bounds (R-12, R-13) | needs the monitor and accumulator product |
+| weighted long-run fraction (R-16) | the tool's weighted ratio is not shown to be this measure |
+| windows other than `eventually[0, h] holds(P)` (nested, Boolean or lower-bounded) and `until` or `always` events and reachability | not exported; the first kind needs the monitor product |
+| several post-states for one draw | the intermediate state is not a position |
+| operation parameters that are not random | not read by the reference's weighted exploration |
+| probabilistic timed claims (R-17, R-18) | digitizing here would share the theorem under test |
+| deadlock freedom, time-lock freedom, refinement, `always possible`, `unique path`, liveness, free delay, task products (R-23 to R-25, R-27 to R-31) | not a reachability question of `tck-reach` |
+| urgent operations, quantified clock families, clock collections, non-integer clock constants | not exported |
+| diagonal clock constraints | not source syntax (ADR-026 "Alternatives Considered"); no named case has one |
+| disjunctive timed guards, disjunctive time invariants, nonzero or selected clock resets, hybrid models beside the timed model, models of one state | not one TChecker edge or one exported state graph; refused by name |
+
+#### Running
+
+- The pins are one file: for Storm the image digest and the version; for
+  TChecker the source commit and the SHA-256 of the `tck-reach` binary built
+  from it.
+- A tool runs only as a child process on a copy of the exported text. Storm
+  runs from the pinned image with no pull and no network, as an unprivileged
+  user, with the model mounted read-only under a memory cap. No tool is linked
+  or vendored, and the tests download nothing.
+- The cross-checks are a separate test target that `make external-oracle`
+  runs. `cargo test --workspace` does not run them and does not report them as
+  passed. Within the target there is no skip: a missing tool, image or named
+  case, a version or digest other than the pinned one, a non-zero exit, a
+  timeout, output that is not the expected exact form, or a state or
+  transition count other than the export's fails the run, naming the tool or
+  the route. This differs on purpose from FSpec FR-818, whose export oracles
+  skip an absent tool.
+- The counts are compared for Storm only: `tck-reach` counts zone-graph nodes,
+  not the locations of the export, so the label refusal and the sibling cases
+  guard its vacuous answers.
 
 ## Acceptance Criteria
 
@@ -545,6 +637,15 @@ part of the fragment:
 | FR-1051-AC-24 | On the source route (`from_checked`) and the package route (`from_package`), each check entry reached through `ProbabilityCheckSubject` gives the result its own rule states for the fixture's claim; an entry given a claim identity whose ordinal, node or owning model differs from the checked claim's, or a claim list other than the one the subject's system was built from, refuses it as an identity mismatch (`ClaimNotBound` on the reachability entry) and never checks the certificate over the subject. | Test |
 | FR-1051-AC-25 | For each member of an EN-5 certificate the checker derives with its own code (the objective's strictness, threshold, level and optimization, the ranks, the values, the binding reference and monitor context of every key, and the fairness records), a certificate the analyzer wrote, changed in that one member consistently in every row and key, is refused or rejected by the in-process check entry with the rule FR-201 or `ProbabilityDocumentError` names for it. | Test |
 | FR-1051-AC-26 | The producer's own subject readings (the expected-reward subject admission and the acyclicity reading) admit the fixture subjects with the profile written from their declarations, stop at the hand-counted state, edge and scalar ceilings with the typed limit, and refuse an identity ceiling and a cancellation with their typed causes. | Test |
+| FR-1051-AC-27 | For each Storm row of "Named cases", the test holds the hand value `v` with its derivation, and analysis settles the claim at `v` `proved` and the claim 1/1000000 past `v` (`>= v + 1/1000000` for a lower bound, `<= v - 1/1000000` for an upper bound) `refuted`; a decision-process row does this for the minimum and the maximum; the infinite-value case settles an upper bound `refuted` and its finite sibling `proved`. A test fails, naming the route, when a Storm row has no case. | Test |
+| FR-1051-AC-28 | For each Storm row of "Named cases", Storm in exact mode on the exported model returns the hand value, and the state and transition counts it reports equal the export's. | Test (external: `make external-oracle`; the run record with tool versions and digests on the ticket) |
+| FR-1051-AC-29 | The export of each named case equals a reviewed golden text; the export refuses, naming the construct, each of these: a fairness set, an `on each` claim, a window other than `eventually[0, h] holds(P)`, several post-states for one draw, an operation parameter that is not random, a model of one state, an urgent operation, a disjunctive timed guard, a nonzero or selected clock reset, and a target label on no state or location (the export also refuses a disjunctive time invariant and a hybrid model beside the timed model, but no test reaches them: an invariant has several alternatives only from `Option<Clock>` presences, and no hybrid fixture exists; the other rows of the excluded table are not exported and have no refusal test; a row the source language cannot express, such as an observation-admissible scheduler or a diagonal clock constraint, is outside this criterion); each case with a hand answer of 0, 1, infinite or "unreachable" has its sibling with a different hand answer. | Test |
+| FR-1051-AC-30 | The runner fails, naming the tool, for a program that does not exist, a `tck-reach` whose SHA-256 differs from the pin, a non-zero exit and a run past its time limit; it runs Storm by the pinned image digest with no pull, no network and a read-only mount. | Test |
+| FR-1051-AC-31 | The runner fails, naming the tool, for a version other than the pinned one, for output that is not the expected exact form (for Storm, a result with no exact rational) and for counts other than the export's. | Test |
+| FR-1051-AC-32 | No workspace crate depends on or vendors Storm, PRISM or TChecker; the cross-check target alone executes them, each as a separate program. | Inspection |
+| FR-1051-AC-33 | For each TChecker row of "Named cases", the test holds the hand answer with its derivation, and analysis settles the claim of the case as that answer requires. A test fails, naming the route, when a TChecker row has no case. | Test |
+| FR-1051-AC-34 | For each TChecker row of "Named cases", `tck-reach` on the exported system answers reachability of the target label as the hand answer. | Test (external: `make external-oracle`; the run record with tool versions and digests on the ticket) |
+| FR-1051-AC-35 | `make external-oracle` runs the cross-check target and `cargo test --workspace` does not run it; the target fails, naming the route, when a row of "Named cases" has no case. | Test (external: `make external-oracle`; the run record with tool versions and digests on the ticket) |
 
 ## Status
 
@@ -565,19 +666,23 @@ The exception rows record the sharing on origin/main as of this requirement.
 The first QSL-3501 group is built: P-1, P-2's untimed key builders, P-3, P-4,
 P-5, O-1 and O-7 (66 entries) are removed, and the rows P-1, P-3, P-4, P-5,
 O-1 and O-7 with them; EN-5 is checked through `ProbabilityCheckSubject`.
-S-5's post-spec growth (five entries) is removed (QSL-3659). P-2 keeps its
+S-5's post-spec growth (five entries) is removed (QSL-3659), and so is P-6's
+and P-12's (five entries, QSL-3751). P-2 keeps its
 two timed items (the region key builder left P-2 with QSL-3495) and S-1
 its 27 entries, with their counts. The
 restructuring that removes S-1 and S-3 to S-14, P-6 to P-14, O-2 to O-6, O-8
 and O-9 (QSL-3501, in row groups; see "Removal order and call-site counts"),
-the removal of P-2's timed items, of P-6's and P-12's post-spec growth
-(QSL-3751) and of S-15 (QSL-3656) and the separate
-timed monitor that removes S-2 (QSL-3324) are not yet built; the
+the removal of P-2's timed items and of S-15 (QSL-3656) are not yet built;
+S-2 is removed: the timed-product checker reads nested windows with its own
+FR-196 window monitor (QSL-3324); the
 locked-run mapping of B-10 is on main (QSL-3494, FSL PR #4079); the simulation checker's `dyn` refinement request fields are already
-removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds six seeds; seeds QSL-3324 and QSL-3445 commit after
-the producer fixes they need (S-2 and QSL-3445), or land as expected-fail
-with the ticket named, and QSL-3468 has no seed unless one is added (the
-reason is recorded in QSL-3550).
+removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds five seeds with a forged certificate (QSL-923, QSL-3324, QSL-3414, QSL-3444, QSL-3478) and one with only a reference and an analysis check (QSL-3445).
+AC-17 is NOT met for QSL-3445 and QSL-3468. QSL-3445 has no certificate to forge: the digital route declines its elapsed form (ADR-038) and the region route refutes it with a witness; the corpus holds only its reference value and an analysis check that it is not `proved`. QSL-3468 has no seed (the reason is recorded in QSL-3550). Of the 62 routes, 12 have a corpus entry; the AC-16 gate test stays ignored until the other 50 have one.
+
+The agreement evidence (QSL-3502) is partly built: AC-27, AC-29, AC-30,
+AC-32 and AC-33 need no external tool. AC-28, AC-31, AC-34 and AC-35 are
+PLANNED: they wait for the pinned tools on a build host, and CI does not run
+the external criteria until a workflow job provides the tools.
 
 ## Dependencies
 

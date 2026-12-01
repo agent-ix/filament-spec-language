@@ -166,6 +166,8 @@ pub enum Code {
     /// ADR-013 O-01/QC-5: a second selection of a domain-package identity
     /// already selected at a different (or the same) version.
     DuplicateSelection,
+    /// FSpec FR-011: a snapshot repeats an object identity in one population.
+    DuplicateObject,
     /// A stage-entry limit was reached (`stage_limit_exceeded`). The exhausted kind is a `SyntaxLimit`
     /// or [`LimitKind`] carried alongside, not part of this code.
     StageLimitExceeded,
@@ -238,6 +240,7 @@ impl Code {
             Self::ForeignReference => "foreign_reference",
             Self::CardinalityOutOfBound => "cardinality_out_of_bound",
             Self::DuplicateSelection => "duplicate_selection",
+            Self::DuplicateObject => "duplicate_object",
             Self::StageLimitExceeded => "stage_limit_exceeded",
             Self::NoncanonicalWire => "noncanonical_wire",
             Self::UnimplementedCapability => "unimplemented_capability",
@@ -295,6 +298,7 @@ impl Code {
             Self::ForeignReference,
             Self::CardinalityOutOfBound,
             Self::DuplicateSelection,
+            Self::DuplicateObject,
             Self::StageLimitExceeded,
             Self::NoncanonicalWire,
             Self::UnimplementedCapability,
@@ -710,7 +714,7 @@ pub const RESERVATION_SIZE_OVERFLOW: CatalogCode =
 /// codes (`unsupported_construct`, `unknown_required_feature`,
 /// `unsupported_projection`) and the incomplete `resource_exhausted` that
 /// this table files under `Refusal`.
-const CATALOG_CATEGORIES: [(&str, Category); 51] = [
+const CATALOG_CATEGORIES: [(&str, Category); 52] = [
     ("invalid_syntax", Category::Refusal),
     ("unsupported_construct", Category::Refusal),
     ("unknown_language", Category::Refusal),
@@ -751,6 +755,7 @@ const CATALOG_CATEGORIES: [(&str, Category); 51] = [
     ("resource_exhausted", Category::Refusal),
     ("cancelled", Category::Incomplete),
     ("duplicate_selection", Category::Refusal),
+    ("duplicate_object", Category::Refusal),
     ("stage_limit_exceeded", Category::Incomplete),
     ("noncanonical_wire", Category::Refusal),
     ("invalid_probabilistic_model", Category::Refusal),

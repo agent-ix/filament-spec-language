@@ -86,6 +86,44 @@ would have refused the certificate before reading a value.
   a workload, `values` and `ranking` SHALL be empty arrays (no finite value or
   rank exists, and FR-921 rederives the infinity), and `targets`, which MAY be
   empty, SHALL be the complete target set of the product the engine built.
+- For FR-201-AC-81's finite TS-5 expected-elapsed witness, a `lower`
+  document SHALL retain the maximum objective of the original `AtMost`
+  claim, its finite policy values and observation-progress ranking. FR-202
+  SHALL check the offered policy's admissible infinite continuation on the
+  original product. This witness ranking is required in addition to the
+  numerical lower inequalities; it does not make ordinary expected-reward
+  lower bounds require a ranking. A minimum-side partial lower document
+  instead follows FR-1042's named-row lower rules, without claiming that
+  its prefix establishes global properness or an infinite exact value.
+- A minimum-side expected-elapsed `lower` SHALL omit `ranking` and
+  `policy`. AC-81's maximum-side finite witness SHALL carry both: its
+  `values` and `ranking` name the pretarget states, while `policy` also
+  names every state reachable under its support on the original infinite
+  continuation, including goal-observation states. Each `choice` SHALL be
+  FR-196's canonical product-action body, or FR-202's existing randomized
+  body `{"type":"randomized","choices":[{"choice":<action>,"probability":<rational>},...]}`.
+  Every randomized weight SHALL be positive, the actions distinct and the
+  weights sum exactly to one. The first idle delay from a running state is
+  the `enter-idle-delay` action; subsequent idle delays are `idle-delay`.
+  The replayed witness scheduler SHALL equal this offered policy. Each
+  pretarget supported successor SHALL be named or an independently
+  rederived goal observation, whose terminal value and rank are zero.
+  Each reachable bottom component of the original policy chain SHALL
+  contain a positive-probability observation edge and a positive elapsed
+  edge, establishing almost-sure recurrent observations and time divergence
+  on this finite digital TS-5 route. Missing continuation rows, an offered
+  delay-only continuation or a different witness policy SHALL NOT acquire
+  a reproduced token, even when the pretarget equations hold.
+- For a clock-reading expected-elapsed lower proof, first-hit completion
+  SHALL occur on an actual observation edge whose checked predicate holds,
+  including a discrete step that returns to the same physical product key.
+  Its remaining value and rank are zero on that edge. A pure delay is not
+  such an observation. The initial position is observed before any edge and
+  has elapsed value zero when the predicate already holds. These first-hit
+  boundaries SHALL NOT absorb the original policy chain used for TS-5
+  continuation checking. Complete clock-reading `exact` and `upper`
+  documents are outside this lower profile and SHALL remain unsupported
+  until their checker independently accounts for observation edges.
 
 ### Conditional delay-weighted long-run document
 
@@ -208,8 +246,14 @@ literal enabledness assertion about an excluded closure point.
   `["window",residual]`. Each obligation's `[kind,o,integer,fraction]` reads
   `integer` and `fraction` as a region clock entry does, and the obligation
   clocks are among "the state's nonzero fractional parts" that order every
-  `fraction` of the key: model clocks, the deadline clock and obligations
-  alike. Two keys whose residuals differ in any byte are different states.
+  `fraction` of the key: model clocks and obligations alike. Its
+  `deadline` member is `null`: the obligations hold every clock the claim
+  adds. Two keys whose residuals differ in any byte are different
+  states. Its `objective.timed.scale` and the `scale` of every key's model
+  member SHALL be FR-204's plain least common denominator of the model's and
+  the claim's constants, with no further subdivision. Any finer grid on which
+  a side walks time between regions is that side's own: the document does not
+  state it, and the checker chooses its own from its own limits.
 - A bounded-window document SHALL hold a row for every tail-entry state of
   FR-196 "Idle tail of a timed window monitor": the region key with `tail`
   `"idle-entry"` and every other member, the unfolded residual included,

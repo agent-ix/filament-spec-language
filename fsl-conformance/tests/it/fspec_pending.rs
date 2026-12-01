@@ -38,13 +38,6 @@ pub(crate) const PENDING: &[Pending] = &[
         ticket: "QSL-3028",
         pin: r#"expected Refused("ill_typed"), actual Refused("ambiguous_declaration")"#,
     },
-    // G3
-    Pending {
-        runner: "state-core",
-        case: "typing/unreachable-unknown-name",
-        ticket: "QSL-3029",
-        pin: r#"expected Refused("ill_typed"), actual Refused("missing_declaration")"#,
-    },
     // G4
     Pending {
         runner: "state-core",
@@ -59,39 +52,25 @@ pub(crate) const PENDING: &[Pending] = &[
         ticket: "QSL-3031",
         pin: r#"expected Refused("ill_typed"), actual Completed(true)"#,
     },
-    // G6
-    Pending {
-        runner: "state-core",
-        case: "state/duplicate-object",
-        ticket: "QSL-3032",
-        pin: r#"expected Refused("duplicate_object"), actual Refused("invalid_runtime_input")"#,
-    },
-    // G8
-    Pending {
-        runner: "state-core",
-        case: "boundary/unsupported-collect",
-        ticket: "QSL-3034",
-        pin: r#"expected Refused("unsupported_construct"), actual Refused("invalid_syntax")"#,
-    },
     // G9
     Pending {
         runner: "state-core",
         case: "boundary/foreign-import",
         ticket: "QSL-3035",
-        pin: r#"expected Refused("foreign_reference"), actual Refused("invalid_model_binding")"#,
+        pin: "foreign-import: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation",
     },
     Pending {
         runner: "state-core",
         case: "boundary/ambiguous-export",
         ticket: "QSL-3035",
-        pin: r#"expected Refused("ambiguous_declaration"), actual Refused("invalid_model_binding")"#,
+        pin: "ambiguous-export: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation",
     },
     // G10
     Pending {
         runner: "state-core",
         case: "boundary/unbounded-integer",
         ticket: "QSL-3036",
-        pin: r#"expected Refused("unbounded_domain"), actual Completed(true)"#,
+        pin: "unbounded-integer: model-expectations.json is explicitly not a domain package; this runner checks a predicate over a supplied snapshot, not a finite-state domain",
     },
     // G11: published 0-draft sources
     Pending {

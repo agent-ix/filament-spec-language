@@ -105,7 +105,7 @@ pub(super) fn replay(
             }
         ))
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -255,7 +255,7 @@ pub(super) fn replay(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence: witness.clone(),
-            mass: rational(1),
+            mass: Some(rational(1)),
             undefined: None,
         },
     )))

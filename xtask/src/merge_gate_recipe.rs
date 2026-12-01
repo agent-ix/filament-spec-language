@@ -17,6 +17,8 @@ mod driver;
 
 const LARGE_EMIT_FILTER: &str =
     "emit::tests::protocol_locations::a_function_body_100000_deep_projects_on_a_small_stack";
+const LARGE_FAMILIES_FILTER: &str =
+    "emit::tests::deep_bodies::explicit_limit::two_100000_step_families_measure_complete_wire_and_native_work";
 const EMIT_SKIP: [&str; 2] = [
     "100000",
     "every_nested_form_emits_in_the_stratified_grammar_at_2_and_1000_levels",
@@ -505,6 +507,11 @@ const LARGE_INPUTS: &[LargeInput] = &[
     LargeInput {
         package: "fsl-package",
         filter: LARGE_EMIT_FILTER,
+        exact: true,
+    },
+    LargeInput {
+        package: "fsl-package",
+        filter: LARGE_FAMILIES_FILTER,
         exact: true,
     },
     LargeInput {
@@ -1224,8 +1231,15 @@ impl TestSelector {
             "-p".to_owned(),
             self.package.clone(),
         ];
-        if self.package == "fsl-semantics" && matches!(&self.target, TestTarget::Integration(_)) {
-            arguments.extend(["--features".to_owned(), "test-support".to_owned()]);
+        if self.package == "fsl-semantics" {
+            if let TestTarget::Integration(target) = &self.target {
+                let features = if target == "it_model_dispatch" {
+                    "test-support,allocation-counter-tests"
+                } else {
+                    "test-support"
+                };
+                arguments.extend(["--features".to_owned(), features.to_owned()]);
+            }
         }
         if !self.features.is_empty() {
             arguments.extend(["--features".to_owned(), self.features.join(",")]);
@@ -2228,6 +2242,15 @@ fn integration_roots(package: &str) -> Vec<(String, String)> {
             .iter()
             .map(|(target, path)| ((*target).to_owned(), (*path).to_owned()))
             .collect();
+    }
+    if package == "fsl-semantics" {
+        return vec![
+            ("it".to_owned(), "fsl-semantics/tests/it/main.rs".to_owned()),
+            (
+                "it_model_dispatch".to_owned(),
+                "fsl-semantics/tests/it/model_dispatch.rs".to_owned(),
+            ),
+        ];
     }
     if package == "fsl-bench" {
         return vec![(
@@ -5477,6 +5500,12 @@ mod tests {
                 && item.filter.as_deref()
                     == Some("tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict")
                 && item.timed));
+        assert!(recipe.selectors.iter().any(|item| {
+            item.package == "fsl-package"
+                && item.filter.as_deref() == Some(LARGE_FAMILIES_FILTER)
+                && item.exact
+                && item.timed
+        }));
         assert!(recipe
             .selectors
             .iter()
@@ -6150,9 +6179,15 @@ mod tests {
                 && matches!(&selector.target, TestTarget::Integration(_))
         }) {
             let command = selector.command(false);
+            let expected = match &selector.target {
+                TestTarget::Integration(target) if target == "it_model_dispatch" => {
+                    "test-support,allocation-counter-tests"
+                }
+                _ => "test-support",
+            };
             let features = command
                 .windows(2)
-                .any(|pair| pair[0] == "--features" && pair[1] == "test-support");
+                .any(|pair| pair[0] == "--features" && pair[1] == expected);
             assert!(features, "{}", command.join(" "));
         }
 

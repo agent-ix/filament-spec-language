@@ -412,52 +412,6 @@ fn canonical_count(node: NodeRef<'_>) -> Option<u64> {
     (value.to_string() == text).then_some(value)
 }
 
-fn timed_operator_key(node: NodeRef<'_>) -> Option<(u64, &'static str, u64, u64)> {
-    let Node::Array(record) = node.node() else {
-        return None;
-    };
-    if record.len() != 6 {
-        return None;
-    }
-    let record = record.collect::<Vec<_>>();
-    let occurrence = canonical_count(record[0])?;
-    let kind = match record[1].node() {
-        Node::String("eventually") => "eventually",
-        Node::String("always") => "always",
-        Node::String("until") => "until",
-        _ => return None,
-    };
-    let lower = canonical_count(record[2])?;
-    let upper = canonical_count(record[3])?;
-    canonical_count(record[4])?;
-    if lower > upper
-        || !matches!(
-            record[5].node(),
-            Node::String("pending" | "accept" | "reject")
-        )
-    {
-        return None;
-    }
-    Some((occurrence, kind, lower, upper))
-}
-
-fn nested_timed_formula_key(root: NodeRef<'_>, nested: NodeRef<'_>) -> bool {
-    let Some((root_occurrence, root_kind, _, _)) = timed_operator_key(root) else {
-        return false;
-    };
-    let Some((nested_occurrence, nested_kind, nested_lower, nested_upper)) =
-        timed_operator_key(nested)
-    else {
-        return false;
-    };
-    root_occurrence != nested_occurrence
-        && matches!(
-            (root_kind, nested_kind),
-            ("eventually", "always") | ("always", "eventually")
-        )
-        && nested_lower == nested_upper
-}
-
 fn automaton_key(node: NodeRef<'_>) -> bool {
     let Node::Array(mut parts) = node.node() else {
         return false;
@@ -563,11 +517,16 @@ pub(super) fn admit_parts(
     match parts[5].node() {
         Node::Null => {}
         Node::Array(mut monitor) if monitor.len() == 2 => {
-            if !matches!(
-                monitor.next().map(|part| part.node()),
-                Some(Node::String("formula"))
-            ) || !monitor.next().is_some_and(automaton_key)
-            {
+            let tag = monitor.next().map(|part| part.node());
+            let member = monitor.next();
+            let formula =
+                matches!(tag, Some(Node::String("formula"))) && member.is_some_and(automaton_key);
+            // FR-196's `["window",residual]`: its normal form and fraction
+            // ranks are read by the timed checker's own window reader, which
+            // knows the claim.
+            let window = matches!(tag, Some(Node::String("window")))
+                && member.is_some_and(|member| matches!(member.node(), Node::Array(_)));
+            if !(formula || window) {
                 return Err(ProbabilityDocumentError::Malformed);
             }
         }
@@ -601,9 +560,7 @@ pub(super) fn admit_parts(
                     third.map(|part| part.node()),
                     Some(Node::String("collecting" | "complete"))
                 );
-            let timed_formula = matches!(tag, Some(Node::String("timed-formula")))
-                && matches!((second, third), (Some(root), Some(nested)) if nested_timed_formula_key(root, nested));
-            if !(deadline || measure || fraction || timed_formula) {
+            if !(deadline || measure || fraction) {
                 return Err(ProbabilityDocumentError::Malformed);
             }
         }

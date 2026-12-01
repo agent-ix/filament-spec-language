@@ -1366,7 +1366,7 @@ impl<'a> References<'a> {
     /// to object fields (SR-750 FND-019). Object fields get this check from
     /// [`check_population_closure`]; this is the same rule for the values
     /// check 10 admits (SR-771 FND-001).
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     fn check_closure(&self, raw: &SnapshotValue) -> Result<(), AdmissionRecord> {
         let mut refs = Vec::new();
         collect_references(raw, &mut refs);
@@ -4074,6 +4074,7 @@ fn population_qualified_identity_refusal(
 }
 
 #[implements("FR-663-AC-5")]
+#[implements("FR-106-AC-3")]
 pub(super) fn admit_population_values<'t>(
     views: &[ModelView],
     types: &'t TypeEnvironment,
@@ -4202,7 +4203,7 @@ pub(super) fn admit_population_values<'t>(
             let is_duplicate = !seen.insert(object.key.clone());
             if is_duplicate {
                 return Err(refuse(
-                    admission_record(Code::InvalidRuntimeInput, "conflicting-identity")
+                    admission_record(Code::DuplicateObject, "duplicate-identity")
                         .with("object", object.key.clone())
                         .with("population", entry.population.clone())
                         .with("field", "key")
@@ -5725,7 +5726,7 @@ pub fn unit_id_named(
         .find(|unit| unit_name_of(types, own_package, unit).as_deref() == Some(name))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use crate::model::domain_package::{

@@ -305,7 +305,7 @@ fn lookup<'a, K: Eq + Hash, V>(node: &'a Rc<Node<K, V>>, depth: usize, key: &K) 
 
 impl<K, V> PersistentMap<K, V> {
     /// The trie nodes `maps` hold between them, a shared node counted once.
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     pub(super) fn distinct_nodes(maps: &[&Self]) -> usize {
         let mut seen = std::collections::HashSet::new();
         let mut pending: Vec<&Rc<Node<K, V>>> =
@@ -322,7 +322,7 @@ impl<K, V> PersistentMap<K, V> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
 

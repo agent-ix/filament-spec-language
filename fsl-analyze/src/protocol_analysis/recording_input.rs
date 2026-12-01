@@ -5,7 +5,8 @@ use fsl_eval::simulation::model::ModelCheckInput;
 use fsl_eval::simulation::protocol::{PackageProtocolProgram, ResolvedMemory};
 use fsl_eval::value::ProtocolSlot;
 use fsl_package::protocol_view::{self, ControlBody, ControlOperation};
-use fsl_semantics::check::{self, CheckedBody, CheckedControl, CheckedControlTree, ProtocolNodeId};
+use fsl_semantics::check::{self, CheckedControl, CheckedControlTree, ProtocolNodeId};
+use fsl_semantics::CheckedBody;
 
 pub(super) enum Body<'a> {
     Source(&'a CheckedBody),

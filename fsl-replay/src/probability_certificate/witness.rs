@@ -222,8 +222,20 @@ impl ReproducedProbabilityWitness {
     ) -> Self {
         Self {
             evidence,
-            mass,
+            mass: Some(mass),
             undefined: None,
+        }
+    }
+
+    #[implements("FR-875-AC-9", "FR-875-AC-10")]
+    pub(crate) fn reproduced_undefined(
+        evidence: ProbabilisticCounterexample,
+        witness: ProbabilityUndefinedWitness,
+    ) -> Self {
+        Self {
+            evidence,
+            mass: None,
+            undefined: Some(Box::new(witness)),
         }
     }
 }
@@ -240,7 +252,7 @@ impl ReproducedProbabilityWitness {
 #[derive(Clone, Debug)]
 pub struct ReproducedProbabilityWitness {
     evidence: ProbabilisticCounterexample,
-    mass: Rational,
+    mass: Option<Rational>,
     undefined: Option<Box<ProbabilityUndefinedWitness>>,
 }
 
@@ -249,10 +261,11 @@ impl ReproducedProbabilityWitness {
     pub fn undefined(&self) -> Option<&ProbabilityUndefinedWitness> {
         self.undefined.as_deref()
     }
-    /// The independently recomputed path-set mass. A finite subsystem covers
-    /// the complete probability space and reports mass one.
-    pub fn mass(&self) -> &Rational {
-        &self.mass
+    /// The independently recomputed path-set mass, when this reproduction
+    /// establishes one. Undefined-read witnesses have no path-set mass.
+    #[implements("FR-875-AC-9", "FR-875-AC-10")]
+    pub fn mass(&self) -> Option<&Rational> {
+        self.mass.as_ref()
     }
     /// The evidence bound to this reproduction.
     pub fn evidence(&self) -> &ProbabilisticCounterexample {
@@ -477,6 +490,8 @@ pub enum ProbabilityWitnessSemanticPhase {
     StepEntered,
     /// That path-step call returned without observing cancellation.
     StepReturned,
+    /// A finite timed subsystem passed its checks, before the final token poll.
+    SubsystemFinalPoll,
 }
 
 /// The witness replay of a system the checker itself built (a subject): the
@@ -512,6 +527,7 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-202-AC-47", "FR-203-AC-32", "FR-204-AC-1", "FR-204-AC-5")]
+#[implements("FR-1042-AC-11", "FR-202-AC-3")]
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn replay_probabilistic_witness_impl(
     probabilistic: &fsl_semantics::check::CheckedProbabilisticModel,
@@ -536,6 +552,18 @@ fn replay_probabilistic_witness_impl(
         return Err(ProbabilityWitnessError::Refused);
     }
     if witness.subsystem.is_some() {
+        if matches!(claim.form, ProbForm::MeanTime { .. }) {
+            return super::document::replay_mean_subsystem(
+                system,
+                claim,
+                witness,
+                limits,
+                cancel,
+                work,
+                #[cfg(feature = "test-support")]
+                observe,
+            );
+        }
         if super::document::is_elapsed_quantile_claim(claim)
             && super::document::is_timed_witness_claim(system, claim)
         {
@@ -586,7 +614,7 @@ fn replay_probabilistic_witness_impl(
         }
     }
     if !matches!(
-        TimedSystem::new(system, &claim.subject.alias),
+        TimedSystem::for_subject(system, &claim.subject),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
@@ -1024,7 +1052,7 @@ fn replay_probabilistic_witness_impl(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence,
-            mass,
+            mass: Some(mass),
             undefined: None,
         },
     )))

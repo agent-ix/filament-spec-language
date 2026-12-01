@@ -439,12 +439,12 @@ impl Node {
 ///
 /// Code outside `check` can name the checked body but cannot forge one:
 /// ```compile_fail,E0451
-/// use fsl_semantics::check::CheckedBody;
+/// use fsl_semantics::CheckedBody;
 /// let forged = CheckedBody { data: todo!(), identity: todo!() };
 /// ```
 /// Its public name remains usable:
 /// ```no_run
-/// use fsl_semantics::check::CheckedBody;
+/// use fsl_semantics::CheckedBody;
 /// fn holds(body: CheckedBody) -> CheckedBody { body }
 /// ```
 #[derive(Clone)]
@@ -1456,7 +1456,7 @@ fn try_for_each_node_child<E>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use super::*;
     use filament_checked::node::NodeKind as EvaluatorNodeKind;

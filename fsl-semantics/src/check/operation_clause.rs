@@ -96,7 +96,7 @@ pub struct CheckedOperationClause {
     origin: Origin,
     member: MemberPath,
     parameters: Vec<(String, filament_exact::ValueType)>,
-    body: super::CheckedBody,
+    body: super::ir::CheckedBody,
     observations: Observations,
     slots: usize,
     has_result: bool,

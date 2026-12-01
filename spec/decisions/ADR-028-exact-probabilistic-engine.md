@@ -1027,7 +1027,9 @@ Each amended text carries an "Amended by ADR-028" note.
   correct number FSL cannot check without the tool. FSL needs its own witness
   replay and certificate checker in either case, and that checker is about
   half of a native engine. The Modest Toolset's PTA engine is closed source,
-  so it cannot be a product dependency.
+  so it cannot be a product dependency. PRISM or Storm are used as test
+  oracles only (FR-1051 "Agreement evidence from external tools"), never in a
+  verdict path.
 - **Plain value iteration with a convergence threshold.** Rejected. It
   stops with no bound on its error and can stop far from the value
   (Haddad and Monmege); interval iteration gives both bounds at every sweep.

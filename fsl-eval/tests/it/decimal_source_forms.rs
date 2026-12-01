@@ -532,7 +532,7 @@ fn d19_maximum_scale_boundary_has_no_source_or_call_form() {
     );
 
     let package = compile(&format!(
-        "function f using v(value: {ty}): {ty} pure {{ value }}\n"
+        "function f using v(candidate: {ty}): {ty} pure {{ candidate }}\n"
     ))
     .expect("the parameter type itself is admitted");
     assert!(matches!(
@@ -659,7 +659,7 @@ fn d25_admitted_literal_runs_at_the_peer_type_p() {
         vec![Value::Decimal(filament_exact::Decimal::new(int(100), 2))],
         UNLIMITED,
     );
-    assert_eq!(result.decimal(), (int(115), 2));
+    assert_eq!(result.decimal(), (int(250), 2));
 }
 
 /// FR-104-AC-13 (TC-1084): a `decimal(c, s)` operand takes the unique

@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::node::CheckedNode as EvaluatorCheckedNode;
 use filament_checked::node::NodeKind;
 use filament_exact::{EffectiveId, ObjectReference};
 use filament_semantic_value::declaration::TypeEnvironment;
@@ -13,6 +14,7 @@ use fsl_semantics::source::{
     CheckedLifetime, CheckedNode, FormulaNode, FormulaNodeId, TemporalClauseNode,
 };
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::ModelSimState;
 
@@ -304,6 +306,7 @@ impl ReferenceBindings {
     /// Add the literals from a separately checked hyper clause. Hyper clauses
     /// are checked apart from the package's base graph, so their bindings must
     /// be admitted against each component's subject here.
+    #[implements("FR-1000-AC-11")]
     #[allow(
         clippy::too_many_arguments,
         reason = "each clause form binds its own distinct set of checked parts"
@@ -327,24 +330,28 @@ impl ReferenceBindings {
             ) {
                 continue;
             }
-            let Some((condition, _)) =
-                fsl_semantics::source::hyper_condition(graph, clause.name(), index)
-            else {
+            let Some(condition) = clause.condition(
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(index),
+            ) else {
                 continue;
             };
-            collect_literals(graph, condition, &mut literals);
-            let components =
-                fsl_semantics::source::hyper_component_reads(graph, clause.name(), index);
+            let components = condition.components();
+            let condition = condition.body().root();
+            collect_hyper_literals(graph, condition, &mut literals);
             let mut visited_functions = BTreeSet::new();
             let mut pending = vec![(condition, false)];
             while let Some((node, indexed)) = pending.pop() {
-                let indexed =
-                    indexed || components.is_some_and(|reads| reads.contains_key(node.location()));
+                let indexed = indexed || components.contains_key(node.location());
                 pending.extend(node.children().into_iter().map(|child| (child, indexed)));
                 if let NodeKind::Call { function, .. } = node.kind() {
                     if visited_functions.insert((*function, indexed)) {
                         if let Some(function) = graph.function_state(*function) {
-                            pending.push((function.body, indexed));
+                            let mut function_literals = BTreeSet::new();
+                            collect_literals(graph, function.body, &mut function_literals);
+                            if !indexed {
+                                barred.extend(function_literals.iter().cloned());
+                            }
+                            literals.extend(function_literals);
                         }
                     }
                 }
@@ -835,7 +842,7 @@ fn resolve_literal(
             for (key, objects) in &state.state().populations {
                 prep.work(1)?;
                 if prep.declaration_equal(key, &population.key)? {
-                    for (key, candidate) in objects {
+                    for (key, candidate) in objects.iter() {
                         prep.work(1)?;
                         if prep.text_equal(key, text)? {
                             object = Some(candidate);
@@ -942,6 +949,38 @@ pub(super) fn collect_literals(
             if visited_functions.insert(*function) {
                 if let Some(function) = graph.function_state(*function) {
                     pending.push(function.body);
+                }
+            }
+        }
+        if let NodeKind::ReferenceLiteral {
+            object_type,
+            identity,
+        } = node.kind()
+        {
+            literals.insert(ReferenceLiteralKey {
+                object_type: object_type.clone(),
+                identity: identity.clone(),
+            });
+        }
+    }
+}
+
+/// Collect literals from a source-free hyper condition, consulting the source
+/// graph only to expand calls into their checked function bodies.
+#[implements("FR-1000-AC-11")]
+pub(super) fn collect_hyper_literals(
+    graph: &CheckedGraph,
+    root: EvaluatorCheckedNode<'_>,
+    literals: &mut BTreeSet<ReferenceLiteralKey>,
+) {
+    let mut visited_functions = BTreeSet::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        pending.extend(node.children());
+        if let NodeKind::Call { function, .. } = node.kind() {
+            if visited_functions.insert(*function) {
+                if let Some(function) = graph.function_state(*function) {
+                    collect_literals(graph, function.body, literals);
                 }
             }
         }

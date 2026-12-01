@@ -1665,6 +1665,14 @@ fn map_member(
     }
 }
 
+/// A quantity literal's `n/d` spelling, the denominator written even when it
+/// is 1: the form a [`LiteralValue::ClockBound`] and a claim's quantity
+/// literals take.
+#[must_use]
+pub fn quantity_spelling(value: &Rational) -> String {
+    format!("{}/{}", value.numerator(), value.denominator())
+}
+
 /// A literal's `value_kind` and `value`, typed together so the two cannot
 /// disagree. FR-092 fixes each spelling.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -1690,6 +1698,10 @@ pub enum LiteralValue {
     /// the denominator is 1 and otherwise `"n/d"` in lowest terms (FSpec
     /// FR-322 "Scalar literal values").
     Quantity(Rational),
+    /// `quantity`: the bound of a `clock_constraint`, spelled `"n/d"` also
+    /// for a whole value, as the timed-model writer spells the bound of a
+    /// guard's constraint, so that equal constraints are one node.
+    ClockBound(Rational),
     /// `text`: the text as a JSON string.
     Text(String),
     /// `string`: the exact scalar sequence as a JSON string, with no
@@ -2101,5 +2113,5 @@ pub use guarantee::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
 };
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod ref_tests;

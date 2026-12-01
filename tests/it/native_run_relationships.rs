@@ -6,8 +6,10 @@ use crate::workflow_relationship_navigation::{
     ORDER, PAYMENTS, PAYMENT_ATTEMPT, SHIPMENT, SHIPMENTS,
 };
 use filament_observation::{
-    ProducerConfiguration, ProducerDigest, RelationshipDeclaration,
-    RelationshipEndpointDeclaration, Revision, StaticProducerBundle, PRODUCER_INTERFACE_VERSION,
+    AdmissionRequest, Digest, Identity, ObservationBinding, PackageSelection,
+    ProducerConfiguration, ProducerDigest, QualifiedSubject, RelationshipDeclaration,
+    RelationshipEndpointDeclaration, ResourceLimits, Revision, ScopeKind, ScopeSelection,
+    StaticProducerBundle, SubjectIdentity, SubjectKind, PRODUCER_INTERFACE_VERSION,
 };
 use fsl_command::command::{self, RunLimits};
 use fsl_replay::Operation;
@@ -113,6 +115,114 @@ fn producer_with_relationships(relationships: Vec<(&str, &str, &str)>) -> Value 
     producer["digest"] = wire_digest(&digest.value);
     producer["configuration"]["digest"] = wire_digest(&format!("sha256:{}", "00".repeat(32)));
     producer
+}
+
+fn owner_derived_scope(producer_json: &Value) -> Value {
+    let producer_bytes = serde_json::to_vec(producer_json).expect("producer encodes");
+    let producer = StaticProducerBundle::admit_json(&producer_bytes).expect("producer admits");
+    let members = Vec::new();
+    let membership = filament_observation::authority::population::derive_membership(
+        &members,
+        filament_observation::authority::Limits::owner_max(),
+    )
+    .expect("empty explicit membership derives");
+    let membership_identity = membership.identity().clone();
+    let membership_digest = membership.digest();
+    let subject_kind = SubjectKind::new(b"type".to_vec()).expect("nonempty subject kind");
+    let scope = ScopeSelection {
+        population_identity: Identity::new("pending"),
+        membership_rule_identity: membership_identity.clone(),
+        membership_digest,
+        membership_document: membership.bytes().to_vec(),
+        required_member_identities: members,
+        observation_sources: vec![Identity::new("source")],
+        completeness_dependencies: vec![Identity::new("clock")],
+        progress_dependencies: vec![Identity::new("clock")],
+        clock_identity: Identity::new("clock"),
+        clock_revision: Identity::new("1"),
+        membership_complete: true,
+        closure_identity: Some(membership_identity.clone()),
+        closure_digest: Some(membership_digest),
+        kind: ScopeKind::Snapshot {
+            snapshot_identity: membership_identity,
+        },
+        range: filament_observation::ClockRange::EventPosition {
+            start: 0,
+            end_exclusive: 1,
+        },
+        members: Vec::new(),
+    };
+    let mut request = AdmissionRequest {
+        package: PackageSelection {
+            format: filament_observation::NATIVE_LINKED_PACKAGE_FORMAT.to_owned(),
+            identity: Identity::new("test:package"),
+            revision: Identity::new("1"),
+            digest: Digest::new([0; 32]),
+        },
+        producer: producer.clone(),
+        binding: ObservationBinding {
+            identity: Identity::new("binding"),
+            source_identity: Identity::new("source"),
+            schema_identity: Identity::new("schema"),
+            signal_identity: Identity::new("signal"),
+            trigger_identity: Identity::new("trigger"),
+            unit: Identity::new("unit"),
+            subject_kind: subject_kind.clone(),
+            required: true,
+        },
+        expected_subject: QualifiedSubject::new(
+            &producer,
+            subject_kind,
+            SubjectIdentity::new(vec![1]).expect("nonempty subject identity"),
+        ),
+        relationships: Vec::new(),
+        relationship_extents: Vec::new(),
+        required_relationships: Vec::new(),
+        scope,
+        records: Vec::new(),
+        limits: ResourceLimits {
+            max_records: 1,
+            max_members: 1,
+            max_relationships: 2,
+            max_required_relationships: 2,
+        },
+    };
+    filament_observation::authority::population::assign_request_identities(
+        &mut request,
+        filament_observation::authority::Limits::owner_max(),
+    )
+    .expect("owner assigns membership and population identities");
+
+    let digest_text = |digest: &Digest| {
+        digest
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let scope = request.scope;
+    json!({
+        "population_identity": scope.population_identity.as_str(),
+        "membership_rule_identity": scope.membership_rule_identity.as_str(),
+        "membership_digest": digest_text(&scope.membership_digest),
+        "membership_document": String::from_utf8(scope.membership_document)
+            .expect("owner membership bytes are UTF-8"),
+        "required_member_identities": [],
+        "observation_sources": ["source"],
+        "completeness_dependencies": ["clock"],
+        "progress_dependencies": ["clock"],
+        "clock_identity": "clock",
+        "clock_revision": "1",
+        "membership_complete": true,
+        "closure_identity": scope.closure_identity.expect("owner closure identity").as_str(),
+        "closure_digest": digest_text(&scope.closure_digest.expect("owner closure digest")),
+        "kind": {
+            "kind": "snapshot",
+            "snapshot_identity": scope.membership_rule_identity.as_str()
+        },
+        "range": {"clock_family": "event-position", "start": "0", "end_exclusive": "1"},
+        "members": []
+    })
 }
 
 fn producer_with_interface_version(version: &str) -> Value {
@@ -650,6 +760,90 @@ fn producer_bundle_admits_through_the_producer_reader() {
             .iter()
             .all(|reason| reason["code"] != "missing-relationship"),
         "both mapped declarations satisfy their required slots: {document}"
+    );
+}
+
+#[test]
+#[trace("FR-1045-AC-12")]
+fn both_mapped_relationship_extents_complete_the_selected_call() {
+    let producer = producer_with_relationships(vec![
+        ("producer:Order-ships-Shipment", ORDER, SHIPMENT),
+        (
+            "producer:Order-hasPaymentAttempt-PaymentAttempt",
+            ORDER,
+            PAYMENT_ATTEMPT,
+        ),
+    ]);
+    let mut selection = relationship_selection_with_producer(
+        json!([
+            {
+                "relationship": SHIPMENTS,
+                "declaration_identity": "producer:Order-ships-Shipment"
+            },
+            {
+                "relationship": PAYMENTS,
+                "declaration_identity": "producer:Order-hasPaymentAttempt-PaymentAttempt"
+            }
+        ]),
+        producer.clone(),
+    );
+    selection["scope"] = owner_derived_scope(&producer);
+    let authority = selection["expected_subject"]["authority"].clone();
+    selection["required_relationships"] = json!([
+        {
+            "declaration_identity": "producer:Order-ships-Shipment",
+            "source": {
+                "authority": authority,
+                "subject_kind": ORDER,
+                "authority_local_object_identity": "6f31"
+            },
+            "target": {
+                "authority": authority,
+                "subject_kind": SHIPMENT,
+                "authority_local_object_identity": "7331"
+            }
+        },
+        {
+            "declaration_identity": "producer:Order-hasPaymentAttempt-PaymentAttempt",
+            "source": {
+                "authority": authority,
+                "subject_kind": ORDER,
+                "authority_local_object_identity": "6f31"
+            },
+            "target": {
+                "authority": authority,
+                "subject_kind": PAYMENT_ATTEMPT,
+                "authority_local_object_identity": "7031"
+            }
+        }
+    ]);
+    selection["limits"]["max_relationships"] = json!("2");
+    selection["limits"]["max_required_relationships"] = json!("2");
+
+    let mut shipment = instance("o1", "s1");
+    shipment["identity"] = json!("01");
+    let mut payment = instance("o1", "p1");
+    payment["identity"] = json!("02");
+    let output = run_selected(
+        "shipments",
+        "o1",
+        vec![
+            relationship_row(SHIPMENTS, true, vec![shipment]),
+            relationship_row(PAYMENTS, true, vec![payment]),
+        ],
+        Some(selection),
+    );
+    let document: Value = serde_json::from_slice(&output.stdout)
+        .expect("both mapped relationship extents produce a native-run outcome");
+    assert_eq!(output.status.code(), Some(0), "{document}");
+    assert_eq!(document["outcome"]["kind"], "completed", "{document}");
+    assert_eq!(
+        document["outcome"]["value"],
+        json!({
+            "type": "set",
+            "elements": [canonical_argument_reference(SHIPMENT, "s1")]
+        }),
+        "{document}"
     );
 }
 

@@ -53,7 +53,7 @@ fn source_declarations_for(source_name: &str, body: &str) -> PackageDeclarations
     let unit = fsl_forms::build_unit(&parsed).expect("admitted source builds forms");
     let declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
-        "qualification-enum-rows".to_owned(),
+        format!("qualification-enum-rows-{source_name}"),
         unit,
         Vec::new(),
         Vec::new(),
