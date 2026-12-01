@@ -85,7 +85,7 @@ pub(super) fn parse_storm_output(output: &[u8]) -> Result<StormOutput, Failure> 
             }
         } else if let Some(result) = line.strip_prefix("Result (for initial states):") {
             let result = result.trim();
-            if !is_exact_rational(result) {
+            if !is_exact_value(result) {
                 return Err(Failure::Exit(
                     Tool::Storm,
                     format!("result is not an exact rational: {result}"),
@@ -186,7 +186,10 @@ fn parse_count(field: &str, tool: Tool) -> Result<usize, Failure> {
 }
 
 #[implements("FR-1051-AC-31")]
-fn is_exact_rational(value: &str) -> bool {
+fn is_exact_value(value: &str) -> bool {
+    if value == "Infinity" {
+        return true;
+    }
     let mut parts = value.split('/');
     let numerator = parts.next().unwrap_or_default();
     let denominator = parts.next();
@@ -216,6 +219,12 @@ fn storm_summary_requires_one_exact_value_and_both_counts() {
     ] {
         assert!(parse_storm_output(invalid).is_err());
     }
+    assert_eq!(
+        parse_storm_output(b"States: 3\nTransitions: 3\nResult (for initial states): Infinity\n")
+            .expect("an exact infinite reward is recognized")
+            .value,
+        "Infinity"
+    );
 }
 
 #[trace("FR-1051-AC-31")]

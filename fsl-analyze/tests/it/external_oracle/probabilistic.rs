@@ -10,11 +10,64 @@ use fsl_definitional_reference::{
     ReferenceRefusal,
 };
 use fsl_replay::TerminalValue;
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 
 use super::super::probability_forgery_support::{proof, settled};
 use super::cases::{self, Case};
 use crate::prob_world::World;
+
+/// One Storm input prepared from a named case and its hand value.
+#[allow(
+    dead_code,
+    reason = "consumed by the dedicated FR-1051 external test target"
+)]
+pub(crate) struct StormCase {
+    pub(crate) route: String,
+    pub(crate) name: String,
+    pub(crate) model: String,
+    pub(crate) property: String,
+    pub(crate) value: String,
+    pub(crate) states: usize,
+    pub(crate) transitions: usize,
+}
+
+/// Prepare every exported PRISM claim and hand answer for the external test.
+#[implements("FR-1051-AC-28")]
+#[allow(
+    dead_code,
+    reason = "consumed by the dedicated FR-1051 external test target"
+)]
+pub(crate) fn storm_cases() -> Vec<StormCase> {
+    let mut exports = Vec::new();
+    for case in cases::probabilistic() {
+        let world = World::new(&case.model());
+        for quantity in &case.quantities {
+            let export = export(&world, &case, &quantity.at()).unwrap_or_else(|refusal| {
+                panic!("{} {}: {}", case.route, quantity.name, refusal.construct)
+            });
+            let value = quantity.value.map_or_else(
+                || "Infinity".to_owned(),
+                |(numerator, denominator)| {
+                    if denominator == 1 {
+                        numerator.to_string()
+                    } else {
+                        format!("{numerator}/{denominator}")
+                    }
+                },
+            );
+            exports.push(StormCase {
+                route: case.route.to_owned(),
+                name: format!("{}-{}", case.name, quantity.name),
+                model: export.model,
+                property: export.property,
+                value,
+                states: export.states,
+                transitions: export.transitions,
+            });
+        }
+    }
+    exports
+}
 
 /// The export of claim `claim` of `case` as built in `world`.
 fn export(
@@ -194,100 +247,6 @@ fn an_on_each_claim_is_refused_by_name() {
          { probability {} [ eventually holds(n.at = 2) ] }",
     );
     assert_eq!(refused(case), "on each activation");
-}
-
-#[cfg(feature = "external-oracle")]
-#[trace("FR-1051-AC-28")]
-#[test]
-fn storm_agrees_with_each_exported_hand_value() {
-    use std::path::Path;
-    use std::time::Duration;
-
-    use super::runner::{self, parse_storm_output, storm};
-
-    let found: BTreeSet<String> = cases::probabilistic()
-        .iter()
-        .map(|case| case.route.to_owned())
-        .collect();
-    assert_eq!(
-        found,
-        crate::external_oracle_rows::routes("Storm"),
-        "the external cross-check has a case for every Storm row"
-    );
-    let pins = runner::pins();
-    let docker = std::env::var_os("STORM_DOCKER").unwrap_or_else(|| "docker".into());
-    let models = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let version = storm(
-        &pins.storm,
-        Path::new(&docker),
-        models,
-        &format!("fsl-oracle-version-{}", std::process::id()),
-        &["--version"],
-    )
-    .expect("Storm invocation is configured");
-    let version = runner::run(version, Duration::from_secs(30)).expect("pinned Storm starts");
-    let version = String::from_utf8(version).expect("Storm version output is UTF-8");
-    assert!(
-        version.contains(&pins.storm.version),
-        "storm: expected version {}, got {version}",
-        pins.storm.version
-    );
-
-    for case in cases::probabilistic() {
-        let world = World::new(&case.model());
-        for quantity in &case.quantities {
-            let export = export(&world, &case, &quantity.at()).unwrap_or_else(|refusal| {
-                panic!("{} {}: {}", case.route, quantity.name, refusal.construct)
-            });
-            let file = models.join(format!("{}-{}.pm", case.name, quantity.name));
-            std::fs::write(&file, &export.model)
-                .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
-            let container = format!(
-                "fsl-oracle-{}-{}-{}",
-                case.name,
-                quantity.name,
-                std::process::id()
-            );
-            let arguments = [
-                "--prism",
-                &format!("/model/{}", file.file_name().unwrap().to_string_lossy()),
-                "--prop",
-                &export.property,
-                "--exact",
-            ];
-            let output = runner::run(
-                storm(
-                    &pins.storm,
-                    Path::new(&docker),
-                    models,
-                    &container,
-                    &arguments,
-                )
-                .unwrap_or_else(|failure| panic!("{}: {failure}", case.route)),
-                Duration::from_secs(180),
-            )
-            .unwrap_or_else(|failure| panic!("{}: {failure}", case.route));
-            let parsed = parse_storm_output(&output)
-                .unwrap_or_else(|failure| panic!("{}: {failure}", case.route));
-            let expected = quantity.value.map_or_else(
-                || "inf".to_owned(),
-                |(numerator, denominator)| {
-                    if denominator == 1 {
-                        numerator.to_string()
-                    } else {
-                        format!("{numerator}/{denominator}")
-                    }
-                },
-            );
-            assert_eq!(parsed.value, expected, "{} {}", case.route, quantity.name);
-            assert_eq!(parsed.states, export.states, "{} states", case.route);
-            assert_eq!(
-                parsed.transitions, export.transitions,
-                "{} transitions",
-                case.route
-            );
-        }
-    }
 }
 
 #[trace("FR-1051-AC-29")]

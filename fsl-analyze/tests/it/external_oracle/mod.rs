@@ -4,5 +4,5 @@
 //! run a tool are the separate cross-check target.
 
 mod cases;
-mod probabilistic;
-mod runner;
+pub(crate) mod probabilistic;
+pub(crate) mod runner;

@@ -16,7 +16,7 @@ use fsl_definitional_reference::{
     export_tchecker, ReferenceFiniteState, ReferenceObject, ReferenceOperation, ReferenceRefusal,
     ReferenceTcheckerExport, ReferenceTimedClaim,
 };
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 use serde_json::json;
 
 use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
@@ -53,6 +53,44 @@ struct Case {
 
 /// The `Rpc` operations the export reads.
 const RPC_OPERATIONS: [&str; 4] = ["send", "reply", "timeout", "reset"];
+
+/// One TChecker input prepared from a named case and its hand answer.
+#[allow(
+    dead_code,
+    reason = "consumed by the dedicated FR-1051 external test target"
+)]
+pub(crate) struct TcheckerCase {
+    pub(crate) route: String,
+    pub(crate) name: String,
+    pub(crate) reachable: bool,
+    pub(crate) label: &'static str,
+    pub(crate) system: String,
+}
+
+/// Prepare every exported timed system and hand-derived reachability answer.
+#[implements("FR-1051-AC-34")]
+#[allow(
+    dead_code,
+    reason = "consumed by the dedicated FR-1051 external test target"
+)]
+pub(crate) fn tchecker_cases() -> Vec<TcheckerCase> {
+    cases()
+        .into_iter()
+        .map(|case| {
+            let world = case.world();
+            let export = case
+                .export(&world)
+                .unwrap_or_else(|refusal| panic!("{}: {}", case.route, refusal.construct));
+            TcheckerCase {
+                route: case.route.to_owned(),
+                name: case.name.to_owned(),
+                reachable: case.reachable,
+                label: export.label,
+                system: export.system,
+            }
+        })
+        .collect()
+}
 
 fn safety(claim: &str, forbidden: &str) -> String {
     format!(
@@ -374,48 +412,4 @@ fn an_urgent_operation_is_refused_by_name() {
         ),
         "urgent operation"
     );
-}
-
-#[cfg(feature = "external-oracle")]
-#[trace("FR-1051-AC-34")]
-#[test]
-fn tck_reach_agrees_with_each_exported_hand_answer() {
-    use std::path::Path;
-    use std::time::Duration;
-
-    let found: BTreeSet<String> = cases().iter().map(|case| case.route.to_owned()).collect();
-    assert_eq!(
-        found,
-        crate::external_oracle_rows::routes("TChecker"),
-        "the external cross-check has a case for every TChecker row"
-    );
-    let pin = crate::external_oracle_runner::pins().tchecker;
-    assert_eq!(
-        pin.commit, "fa36f8aa26bc642510d92b56def4b6220845a588",
-        "tck-reach upstream commit pin"
-    );
-    let program = std::env::var_os("TCK_REACH")
-        .map(std::path::PathBuf::from)
-        .expect("tck-reach: set TCK_REACH to the binary built from the pinned commit");
-
-    for case in cases() {
-        let world = case.world();
-        let export = case
-            .export(&world)
-            .unwrap_or_else(|refusal| panic!("{}: {refusal}", case.route));
-        let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{}.tck", case.name));
-        std::fs::write(&file, &export.system)
-            .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
-        let mut invocation = crate::external_oracle_runner::tck_reach(&pin, &program)
-            .unwrap_or_else(|failure| panic!("{}: {failure}", case.route));
-        invocation
-            .command
-            .args(["-a", "reach", "-l", export.label])
-            .arg(&file);
-        let output = crate::external_oracle_runner::run(invocation, Duration::from_secs(180))
-            .unwrap_or_else(|failure| panic!("{}: {failure}", case.route));
-        let reachable = crate::external_oracle_runner::parse_tck_reach_output(&output)
-            .unwrap_or_else(|failure| panic!("{}: {failure}", case.route));
-        assert_eq!(reachable, case.reachable, "{} {}", case.route, case.name);
-    }
 }
