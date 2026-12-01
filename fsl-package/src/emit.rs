@@ -6276,7 +6276,9 @@ pub fn emit_checked_for_analysis_with_cancel(
     .map(|(emission, _)| emission)
     .map_err(|refusal| locate_output_limit(refusal, graph));
     let result = result.map_err(|refusal| {
-        if matches!(refusal, EmitRefusal::Cancelled { .. }) {
+        if refusal.limit().is_some()
+            || matches!(refusal.code(), Code::Cancelled | Code::ResourceExhausted)
+        {
             refusal
         } else {
             retained.refusal.unwrap_or(refusal)
@@ -9396,12 +9398,16 @@ fn emit_package_nodes(
                 }
                 final_unavailable.insert(key, cause);
             }
-            retained.graph = Some(crate::EmissionGraph::from_emitted_nodes(
+            let indexed = crate::EmissionGraph::from_emitted_nodes(
                 wire,
                 final_unavailable,
                 &nodes,
                 cancel,
-            )?);
+                &mut use_budget,
+            );
+            let (work, storage) = use_budget.consumed();
+            probe.use_location_spend(work, storage);
+            retained.graph = Some(indexed?);
         }
         return Err(refusal);
     }
@@ -12714,6 +12720,9 @@ mod location_paths;
 mod use_budget;
 mod use_locations;
 use use_budget::{source_use_refusal, UseEmissionBudget};
+pub(crate) use use_locations::{
+    heap_order as order_metadata, reserve_slot as reserve_metadata_slot, UseProducerBudget,
+};
 mod monitor_plan;
 pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};

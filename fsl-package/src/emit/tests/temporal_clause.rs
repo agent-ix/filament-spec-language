@@ -702,6 +702,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         crate::emit_checked_for_analysis(&package, &[], crate::EmitLimits::new(1)),
         crate::AnalysisEmission::Refused(crate::EmitRefusal::OutputLimit(_))
     ));
+    assert_graph_only_identity_budget(&package, &source_text, &partial);
 }
 
 /// FR-322-AC-294: configuration shape is checked against the selected law,
@@ -2654,5 +2655,174 @@ fn an_unbounded_operator_has_no_interval_operand_and_a_bounded_one_has_its_text(
     assert!(
         bounded.iter().any(|path| path.contains("\"steps:0..2\"")),
         "{bounded:?}"
+    );
+}
+
+fn assert_graph_only_identity_budget(
+    package: &CheckedPackage,
+    source_text: &str,
+    expected: &crate::EmissionGraph,
+) {
+    use fsl_foundation::Setting;
+    #[derive(Default)]
+    struct Spend {
+        checkpoints: [(u64, u64); 2],
+        seen: usize,
+        cancel_on_producer: Option<filament_exact::Cancel>,
+    }
+    impl EmitProbe for Spend {
+        fn event(&mut self, _: EmitProbeEvent<'_>) {}
+        fn use_location_spend(&mut self, work: u64, storage: u64) {
+            self.checkpoints[self.seen] = (work, storage);
+            self.seen += 1;
+            if let Some(cancel) = self.cancel_on_producer.take() {
+                cancel.cancel(filament_exact::CancelCause::Deadline);
+            }
+        }
+    }
+    let cancel = filament_exact::Cancel::new();
+    let run =
+        |package: &CheckedPackage, limits, spend: &mut Spend, cancel: &filament_exact::Cancel| {
+            let mut retained = AnalysisGraphCapture::default();
+            let graph = package.graph();
+            let result = emit_package_nodes(
+                package,
+                |location| graph.region(location),
+                |_| None,
+                cancel,
+                &ir_decodes,
+                &[],
+                limits,
+                false,
+                Some(&mut retained),
+                spend,
+            );
+            (result, retained)
+        };
+    let mut measured = Spend::default();
+    let (result, retained) = run(package, EmitLimits::fixture(), &mut measured, &cancel);
+    assert!(matches!(
+        result,
+        Err(EmitRefusal::MissingTemporalClockSelection { .. })
+    ));
+    assert_eq!(
+        retained.graph.unwrap().graph().keys(),
+        expected.graph().keys()
+    );
+    assert_eq!(measured.seen, 2);
+    let (before, total) = (measured.checkpoints[0], measured.checkpoints[1]);
+    assert!(before.0 > 0 && before.1 > 0);
+    assert!(
+        total.0 > before.0 && total.1 > before.1,
+        "index work/storage adds to the same already-spent producer ledger"
+    );
+    let exact = EmitLimits::fixture().with_use_location_limits(total.0, total.1);
+    let mut exact_spend = Spend::default();
+    let (result, retained) = run(package, exact, &mut exact_spend, &cancel);
+    assert!(matches!(
+        result,
+        Err(EmitRefusal::MissingTemporalClockSelection { .. })
+    ));
+    let actual = retained.graph.unwrap();
+    assert_eq!(actual.graph().keys(), expected.graph().keys());
+    assert_eq!(actual.unavailable(), expected.unavailable());
+    assert_eq!(exact_spend.checkpoints[1], total);
+    let delta = (total.0 - before.0, total.1 - before.1);
+    for (setting, work, storage, bound) in [
+        (
+            Setting::EmitUseLocationWorkUnits,
+            total.0 - 1,
+            total.1,
+            total.0 - 1,
+        ),
+        (
+            Setting::EmitUseLocationStorage,
+            total.0,
+            total.1 - 1,
+            total.1 - 1,
+        ),
+        (
+            Setting::EmitUseLocationWorkUnits,
+            before.0.max(delta.0),
+            total.1,
+            before.0.max(delta.0),
+        ),
+        (
+            Setting::EmitUseLocationStorage,
+            total.0,
+            before.1.max(delta.1),
+            before.1.max(delta.1),
+        ),
+    ] {
+        let limits = EmitLimits::fixture().with_use_location_limits(work, storage);
+        let mut spend = Spend::default();
+        let (result, retained) = run(package, limits, &mut spend, &cancel);
+        let refusal = result.err().expect("combined producer/index limit refuses");
+        let diagnostic = refusal.limit().expect("original typed resource cause");
+        assert_eq!(diagnostic.setting(), setting);
+        assert_eq!(diagnostic.configured_bound(), bound);
+        assert!(diagnostic.actual() > u128::from(bound));
+        assert_eq!(spend.seen, 2, "denial occurs in the index phase");
+        assert_eq!(spend.checkpoints[0], before);
+        assert!(spend.checkpoints[1].0 <= work && spend.checkpoints[1].1 <= storage);
+        assert!(
+            retained.graph.is_none(),
+            "no partial identity graph escapes"
+        );
+        assert!(matches!(
+            refusal,
+            EmitRefusal::UseLocationLimit {
+                locus: fsl_semantics::check::SourceUseLocus::CanonicalNode(_),
+                ..
+            }
+        ));
+        assert!(
+            matches!(crate::emit_checked_for_analysis(package, &[], limits),
+            crate::AnalysisEmission::Refused(EmitRefusal::UseLocationLimit { limit, .. })
+                if limit.setting() == setting && limit.configured_bound() == bound)
+        );
+    }
+    for (work, storage) in [(0, total.1), (total.0, 0)] {
+        assert!(matches!(
+            crate::emit_checked_for_analysis(
+                package,
+                &[],
+                EmitLimits::fixture().with_use_location_limits(work, storage)
+            ),
+            crate::AnalysisEmission::Refused(EmitRefusal::UseLocationLimit { .. })
+        ));
+    }
+    let extra = CheckedPackage::link(check_graph(&format!(
+        "{source_text}\n{}",
+        declared("Third", "always[0,1] holds(c.versionNumber = 1)")
+    )));
+    let mut extra_spend = Spend::default();
+    let (_, retained) = run(&extra, EmitLimits::fixture(), &mut extra_spend, &cancel);
+    assert!(retained.graph.is_some());
+    let extra_delta = (
+        extra_spend.checkpoints[1].0 - extra_spend.checkpoints[0].0,
+        extra_spend.checkpoints[1].1 - extra_spend.checkpoints[0].1,
+    );
+    assert!(
+        extra_delta.0 > delta.0 && extra_delta.1 > delta.1,
+        "additional genuine declarations increase accounted index costs"
+    );
+    let cancellation = filament_exact::Cancel::new();
+    let mut spent = Spend {
+        cancel_on_producer: Some(cancellation.clone()),
+        ..Spend::default()
+    };
+    let (result, retained) = run(package, EmitLimits::fixture(), &mut spent, &cancellation);
+    assert!(matches!(
+        result,
+        Err(EmitRefusal::Cancelled {
+            cause: filament_exact::CancelCause::Deadline
+        })
+    ));
+    assert!(retained.graph.is_none());
+    assert_eq!(spent.seen, 2);
+    assert_eq!(
+        spent.checkpoints[0], spent.checkpoints[1],
+        "cancelled before the first unpaid index operation"
     );
 }

@@ -2,12 +2,17 @@
 //! The emitter's complete node-index graph when temporal bindings cannot
 //! finish. This graph supplies result identity conversion, never evaluation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use filament_contract_model::{CheckedOccurrenceRole, CheckedSemanticNodeV2};
+use crate::emit::{order_metadata, reserve_metadata_slot, UseProducerBudget};
+use filament_contract_model::{
+    CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedSemanticNodeV2, ClaimForm,
+    NativeJoinChargeKind,
+};
 use filament_exact::{Cancel, NodeKey, Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::wire_id::WireGraph;
+use fsl_semantics::check::SourceUseLocus;
 use ix_trace_rs::implements;
 
 use crate::{Emission, EmitRefusal};
@@ -41,7 +46,19 @@ pub enum AnalysisEmission {
 pub struct EmissionGraph {
     pub(crate) graph: WireGraph,
     pub(crate) unavailable: BTreeMap<NodeKey, EmitRefusal>,
-    identities: BTreeMap<OccurrenceKey, EmissionIdentity>,
+    identities: Vec<IdentityRow>,
+}
+
+#[derive(Clone)]
+struct IdentityRow {
+    occurrence: OccurrenceKey,
+    identity: EmissionIdentity,
+    holder: usize,
+}
+
+struct Wrapper {
+    key: NodeKey,
+    holder: usize,
 }
 
 /// The declaration kind of a retained source identity.
@@ -82,29 +99,57 @@ impl EmissionGraph {
         unavailable: BTreeMap<NodeKey, EmitRefusal>,
         nodes: &[CheckedSemanticNodeV2],
         cancel: &Cancel,
+        budget: &mut impl UseProducerBudget,
     ) -> Result<Self, EmitRefusal> {
         let poll = || match cancel.poll().then(|| cancel.cause()).flatten() {
             Some(cause) => Err(EmitRefusal::Cancelled { cause }),
             None => Ok(()),
         };
-        let mut wrappers = BTreeSet::new();
+        let mut wrappers = Vec::<Wrapper>::new();
         for (holder, node) in nodes.iter().enumerate() {
+            let locus = SourceUseLocus::CanonicalNode(holder);
+            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
             poll()?;
             if let Some(wrapper) = crate::checked_v2::emitted_hyper_wrapper(&graph, holder, node)
                 .map_err(|_| EmitRefusal::SourceMapInvariant)?
             {
-                wrappers.insert(wrapper);
+                reserve_metadata_slot(&mut wrappers, budget, locus)?;
+                wrappers.push(Wrapper {
+                    key: wrapper,
+                    holder,
+                });
             }
         }
-        let mut identities = BTreeMap::new();
+        order_metadata(&mut wrappers, budget, &mut |left, right, budget| {
+            budget.charge(
+                NativeJoinChargeKind::Work,
+                1,
+                SourceUseLocus::CanonicalNode(left.holder),
+            )?;
+            Ok(left.key.cmp(&right.key))
+        })?;
+        let mut identities = Vec::<IdentityRow>::new();
         for (holder, node) in nodes.iter().enumerate() {
+            let locus = SourceUseLocus::CanonicalNode(holder);
+            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
             poll()?;
             let key = graph
                 .keys()
                 .get(holder)
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
-            if wrappers.contains(key) {
+            if is_wrapper(&wrappers, key, budget, locus)? {
                 continue;
+            }
+            // The state-root parser finds the actual claim occurrence.
+            if CheckedNodeTag::from_wire(&node.node_tag)
+                .and_then(|tag| CheckedNodeKind::decode(tag, &node.semantic_form))
+                == Some(CheckedNodeKind::Claim(ClaimForm::StateGraph))
+            {
+                budget.charge(
+                    NativeJoinChargeKind::Work,
+                    node.occurrences.len() as u128,
+                    locus,
+                )?;
             }
             let identity = if let Some(identity) =
                 crate::checked_v2::emitted_clause_identity(&graph, holder, node)
@@ -120,21 +165,44 @@ impl EmissionGraph {
                 crate::checked_v2::emitted_hyper_identity(node)
             };
             let Some(identity) = identity else { continue };
-            for occurrence in node
-                .occurrences
-                .iter()
-                .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim)
-            {
+            for occurrence in &node.occurrences {
+                budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+                if occurrence.role != CheckedOccurrenceRole::Claim {
+                    continue;
+                }
+                reserve_metadata_slot(&mut identities, budget, locus)?;
+                let role = copy_role(
+                    crate::checked_v2::role_spelling(&occurrence.role),
+                    budget,
+                    locus,
+                )?;
                 let occurrence = OccurrenceKey::new(
                     key.clone(),
-                    Origin::new(
-                        Role::new(crate::checked_v2::role_spelling(&occurrence.role)),
-                        occurrence.ordinal,
-                    ),
+                    Origin::new(Role::new(role), occurrence.ordinal),
                 );
-                if identities.insert(occurrence, identity.clone()).is_some() {
-                    return Err(EmitRefusal::SourceMapInvariant);
-                }
+                identities.push(IdentityRow {
+                    occurrence,
+                    identity: identity.clone(),
+                    holder,
+                });
+            }
+        }
+        order_metadata(&mut identities, budget, &mut |left, right, budget| {
+            budget.charge(
+                NativeJoinChargeKind::Work,
+                1,
+                SourceUseLocus::CanonicalNode(left.holder),
+            )?;
+            Ok(left.occurrence.cmp(&right.occurrence))
+        })?;
+        for pair in identities.windows(2) {
+            budget.charge(
+                NativeJoinChargeKind::Work,
+                1,
+                SourceUseLocus::CanonicalNode(pair[1].holder),
+            )?;
+            if pair[0].occurrence == pair[1].occurrence {
+                return Err(EmitRefusal::SourceMapInvariant);
             }
         }
         Ok(Self {
@@ -154,13 +222,16 @@ impl EmissionGraph {
         kind: EmissionIdentityKind,
         occurrence: &OccurrenceKey,
     ) -> Result<Option<&EmissionIdentity>, &EmitRefusal> {
-        let Some(identity) = self
+        let Ok(index) = self
             .identities
-            .get(occurrence)
-            .filter(|identity| identity.kind == kind)
+            .binary_search_by(|row| row.occurrence.cmp(occurrence))
         else {
             return Ok(None);
         };
+        let identity = &self.identities[index].identity;
+        if identity.kind != kind {
+            return Ok(None);
+        }
         if let Some(refusal) = self.unavailable.get(occurrence.node()) {
             return Err(refusal);
         }
@@ -183,4 +254,40 @@ impl EmissionGraph {
     pub fn into_parts(self) -> (WireGraph, BTreeMap<NodeKey, EmitRefusal>) {
         (self.graph, self.unavailable)
     }
+}
+
+fn is_wrapper(
+    wrappers: &[Wrapper],
+    key: &NodeKey,
+    budget: &mut impl UseProducerBudget,
+    locus: SourceUseLocus,
+) -> Result<bool, EmitRefusal> {
+    let (mut low, mut high) = (0, wrappers.len());
+    while low < high {
+        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        let middle = low + (high - low) / 2;
+        match wrappers[middle].key.cmp(key) {
+            std::cmp::Ordering::Less => low = middle + 1,
+            std::cmp::Ordering::Greater => high = middle,
+            std::cmp::Ordering::Equal => return Ok(true),
+        }
+    }
+    Ok(false)
+}
+
+fn copy_role(
+    role: &str,
+    budget: &mut impl UseProducerBudget,
+    locus: SourceUseLocus,
+) -> Result<String, EmitRefusal> {
+    budget.text_copy(role, locus)?;
+    let mut copied = String::new();
+    copied
+        .try_reserve_exact(role.len())
+        .map_err(|_| EmitRefusal::UseLocationAllocation {
+            requested: role.len() as u128,
+            locus,
+        })?;
+    copied.push_str(role);
+    Ok(copied)
 }

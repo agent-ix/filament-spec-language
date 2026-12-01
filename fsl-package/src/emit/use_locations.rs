@@ -19,7 +19,7 @@ use super::location_paths::Paths;
 use super::{checked_occurrence, source_artifact, EmitRefusal, OutputMeter};
 
 /// The same producer allowance, using the shared ID and text copy owners.
-pub(super) trait UseProducerBudget: SourceUseBudget<Error = EmitRefusal> {
+pub(crate) trait UseProducerBudget: SourceUseBudget<Error = EmitRefusal> {
     fn node_copy(&mut self, node: &CheckedNodeId, locus: SourceUseLocus)
         -> Result<(), EmitRefusal>;
     fn text_copy(&mut self, text: &str, locus: SourceUseLocus) -> Result<(), EmitRefusal>;
@@ -360,7 +360,7 @@ fn reserve_to<T>(
 
 /// Admit a container and its initialized entry before any explicit growth.
 #[implements("FR-531-AC-68")]
-fn reserve_slot<T>(
+pub(crate) fn reserve_slot<T>(
     values: &mut Vec<T>,
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
@@ -386,7 +386,7 @@ fn reserve_slot<T>(
 
 /// Heap ordering charges comparisons before inspection and owns no scratch.
 #[implements("FR-531-AC-68")]
-fn heap_order<
+pub(crate) fn heap_order<
     T,
     B: UseProducerBudget,
     F: FnMut(&T, &T, &mut B) -> Result<std::cmp::Ordering, EmitRefusal>,
