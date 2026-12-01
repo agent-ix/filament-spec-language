@@ -6828,4 +6828,110 @@ mod tests {
             "a fresh checkout must expose `cargo xtask`"
         );
     }
+
+    /// FR-356-AC-10: an `include!` inside 100,000 nested groups, lexed by
+    /// proc-macro2, is found on a 512 KiB stack.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn an_include_under_100000_groups_is_found_on_a_small_stack() {
+        let includes = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let source = format!(
+                    "{}include!(\"x.rs\"){}",
+                    "(".repeat(100_000),
+                    ")".repeat(100_000)
+                );
+                let stream: proc_macro2::TokenStream = source.parse().expect("the groups lex");
+                let mut references = References::default();
+                collect_references(stream, &mut references);
+                references
+                    .includes
+                    .into_iter()
+                    .map(|include| include.path)
+                    .collect::<Vec<_>>()
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(includes, ["x.rs"]);
+    }
+
+    /// FR-356-AC-10: 2,000 nested inline modules whose innermost declares a
+    /// `#[path]` file that starts a chain of `mod a;` files, 2,000 files in
+    /// all, are walked on a 512 KiB stack: every file is recorded, children
+    /// before parents. With the chain's last file missing, the walk fails
+    /// at the file its last module declares.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn a_2000_file_module_chain_walks_on_a_small_stack() {
+        const FILES: usize = 2_000;
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let base = temp.path().to_path_buf();
+        fs::write(base.join("root.rs"), "mod a;\n").expect("write the root file");
+        let mut directory = base.clone();
+        for index in 1..FILES {
+            let body = if index + 1 < FILES {
+                "mod a;\n"
+            } else {
+                "#[test]\nfn innermost() {}\n"
+            };
+            fs::write(directory.join("a.rs"), body).expect("write a chain file");
+            directory.push("a");
+            fs::create_dir_all(&directory).expect("create a chain directory");
+        }
+        let walk_from = move |base: PathBuf| {
+            std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn(move || {
+                    let root: syn::ItemMod = syn::parse_str(&format!(
+                        "#[path = {:?}] mod a;",
+                        base.join("root.rs").display().to_string()
+                    ))
+                    .expect("the root declaration parses");
+                    let mut items = vec![syn::Item::Mod(root)];
+                    for _ in 0..FILES {
+                        let mut module: syn::ItemMod = syn::parse_quote!(
+                            mod m {}
+                        );
+                        module.content = Some((syn::token::Brace::default(), items));
+                        items = vec![syn::Item::Mod(module)];
+                    }
+                    let mut walk = ModuleWalk::default();
+                    walk.items(items, &base, &base)
+                        .map(|tests| {
+                            let depths: Vec<usize> = walk
+                                .files
+                                .iter()
+                                .map(|file| file.path.components().count())
+                                .collect();
+                            let chain = &depths[..depths.len().saturating_sub(1)];
+                            (
+                                walk.files.len(),
+                                chain.windows(2).all(|pair| pair[0] > pair[1]),
+                                walk.files
+                                    .last()
+                                    .is_some_and(|file| file.path.ends_with("root.rs")),
+                                tests.len(),
+                            )
+                        })
+                        .map_err(|error| error.to_string())
+                })
+                .expect("spawn the small-stack thread")
+                .join()
+                .expect("the small-stack thread finishes")
+        };
+        assert_eq!(walk_from(base.clone()), Ok((FILES, true, true, 1)));
+        let last = directory
+            .parent()
+            .expect("the last file's directory")
+            .join("a.rs");
+        fs::write(&last, "mod a;\n").expect("declare a missing module");
+        let error = walk_from(base).expect_err("the missing file fails the walk");
+        assert!(
+            error.starts_with("merge-gate-recipe: cannot read integration test file ")
+                && error.contains(&directory.join("a").join("mod.rs").display().to_string()),
+            "{error}"
+        );
+    }
 }

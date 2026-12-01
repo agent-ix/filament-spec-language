@@ -650,3 +650,44 @@ impl RenameRule {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-10: a `json!` object nested in 100,000 groups of another
+    /// macro's tokens, lexed by proc-macro2, is read on a 512 KiB stack:
+    /// exactly one hand-written transition identity is found.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn a_json_object_under_100000_groups_is_read_on_a_small_stack() {
+        let hits = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let source = format!(
+                    "{}json!({{\"type\": \"transition\"}}){}",
+                    "[".repeat(100_000),
+                    "]".repeat(100_000)
+                );
+                let stream: TokenStream = source.parse().expect("the groups lex");
+                let labels = BTreeSet::new();
+                let mut visit = WireVisit::new("fixture.rs", &labels, (false, false, false));
+                visit.tokens(&stream);
+                visit
+                    .hits
+                    .iter()
+                    .map(|hit| {
+                        (
+                            matches!(hit.rule, Rule::WireTransition),
+                            hit.written.clone(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(hits, [(true, "transition".to_owned())]);
+    }
+}

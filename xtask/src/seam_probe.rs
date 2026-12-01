@@ -1053,7 +1053,7 @@ impl ModelArms<'_> {
     #[ix_trace_rs::implements("FR-356-AC-10")]
     fn pattern(&mut self, pattern: &syn::Pat) {
         struct Cases<'m, 'p>(&'m mut ModelArms<'p>);
-        impl<'a> filament_walk::Walk for Cases<'_, '_> {
+        impl<'a> filament_walk::Walk for Cases<'a, '_> {
             type Node = &'a syn::Pat;
             type Frame = ();
             type Stop = std::convert::Infallible;
@@ -2226,5 +2226,40 @@ mod tests {
             passing.status.success(),
             "a succeeding prerequisite must not fail the aggregate gate target"
         );
+    }
+
+    /// FR-356-AC-10: a 100,000-deep or-pattern, built directly, is walked
+    /// on a 512 KiB stack and its innermost variant recorded.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn a_100000_deep_or_pattern_records_its_variant_on_a_small_stack() {
+        let variants = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut pattern: syn::Pat = syn::parse_quote!(Value::Innermost);
+                for _ in 0..100_000 {
+                    let mut cases = syn::punctuated::Punctuated::new();
+                    cases.push(pattern);
+                    cases.push(syn::parse_quote!(_));
+                    pattern = syn::Pat::Or(syn::PatOr {
+                        attrs: Vec::new(),
+                        leading_vert: None,
+                        cases,
+                    });
+                }
+                // Leaked: syn's own `Drop` is recursive.
+                let pattern: &'static syn::Pat = Box::leak(Box::new(pattern));
+                let mut arms = ModelArms {
+                    prefix: "Value",
+                    variants: BTreeSet::new(),
+                    wildcard: false,
+                };
+                arms.pattern(pattern);
+                arms.variants
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(variants, BTreeSet::from(["Innermost".to_owned()]));
     }
 }

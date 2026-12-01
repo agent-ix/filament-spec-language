@@ -1730,3 +1730,67 @@ mod tests {
             .contains("fsl-eval/src/plant.rs:1: signature"));
     }
 }
+
+#[cfg(test)]
+mod deep_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    const DEEP: usize = 100_000;
+
+    /// FR-356-AC-10: 100,000 `type` aliases each naming the next are
+    /// followed on a 512 KiB stack, to the contract-model representation
+    /// at the end and to every value path through them, deepest first.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_100000_alias_chain_resolves_on_a_small_stack() {
+        let (representations, value_paths) = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut targets: Vec<syn::Type> = (1..DEEP)
+                    .map(|next| syn::parse_str(&format!("A{next}")).expect("an alias path"))
+                    .collect();
+                targets.push(syn::parse_quote!(filament_contract_model::Value));
+                let pre_check = PreCheck::default();
+                let resolver = Resolver {
+                    pre_check: &pre_check,
+                    uses: vec![UseTable::default()],
+                    aliases: targets
+                        .iter()
+                        .enumerate()
+                        .map(|(index, ty)| (format!("A{index}"), vec![(0, ty)]))
+                        .collect(),
+                    reexports: Reexports::new(),
+                };
+                let root: syn::Path = syn::parse_quote!(A0);
+                let representations = resolver.representations(0, &root, &mut BTreeSet::new());
+                let value_paths = resolver.value_paths(
+                    0,
+                    &["A0".to_owned(), "member".to_owned()],
+                    &mut BTreeSet::new(),
+                );
+                let ends = (
+                    value_paths.len(),
+                    value_paths.first().cloned(),
+                    value_paths.last().cloned(),
+                );
+                (representations, ends)
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(
+            representations,
+            BTreeSet::from(["filament_contract_model::Value".to_owned()])
+        );
+        let path = |segments: &[&str]| segments.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            value_paths,
+            (
+                DEEP + 1,
+                Some(path(&["filament_contract_model", "Value", "member"])),
+                Some(path(&["A0", "member"])),
+            )
+        );
+    }
+}

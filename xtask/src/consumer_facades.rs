@@ -1073,4 +1073,42 @@ mod tests {
         assert!(!accessor_resolves(&api, "sample::facade::hidden", "Secret"));
         assert!(!accessor_resolves(&api, "sample::owners", "Thing::field"));
     }
+
+    /// FR-356-AC-10: a public path whose re-export leads through 100,000
+    /// nested parent resolutions (`m0` imports `m1::T`, which imports
+    /// `m2::T`, ...) resolves on a 512 KiB stack to the named terminal.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn a_100000_deep_resolution_chain_runs_on_a_small_stack() {
+        const DEEP: usize = 100_000;
+        let resolved = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut api = PublicApi::default();
+                api.paths.extend(["c".to_owned(), "end".to_owned()]);
+                api.reexports.insert("c::T".to_owned(), "m0::T".to_owned());
+                for index in 0..DEEP {
+                    api.imports
+                        .insert(format!("m{index}"), format!("m{}::T", index + 1));
+                }
+                api.modules.insert(format!("m{DEEP}"));
+                api.reexports
+                    .insert(format!("m{DEEP}::T"), format!("r{}", DEEP - 1));
+                for index in 0..DEEP {
+                    api.modules.insert(format!("r{index}"));
+                    let next = index
+                        .checked_sub(1)
+                        .map_or_else(|| "end".to_owned(), |below| format!("r{below}"));
+                    api.reexports.insert(format!("r{index}::T"), next);
+                }
+                (
+                    resolve_internal_path(&api, "m0::T", &mut BTreeSet::new()),
+                    resolve_public_path(&api, "c::T"),
+                )
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(resolved, (Some("end".to_owned()), Some("end".to_owned())));
+    }
 }
