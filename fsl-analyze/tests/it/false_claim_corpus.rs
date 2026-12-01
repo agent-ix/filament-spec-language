@@ -269,6 +269,7 @@ fn qsl_3444_reference_evaluates_the_strict_two_clock_witness() {
 
 /// QSL-3445 uses an interior first delay. Both outcomes then take 3/2 ms,
 /// giving zero mass at or below 1 ms, less than the claimed 0.4 quantile.
+#[trace("FR-1051-AC-17")]
 #[test]
 fn qsl_3445_reference_computes_zero_mass_for_the_elapsed_quantile_bound() {
     use filament_exact::{Integer, Rational};
