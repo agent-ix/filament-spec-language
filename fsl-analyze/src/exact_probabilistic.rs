@@ -45,6 +45,60 @@ mod witness;
 
 use ix_trace_rs::implements;
 
+/// Build a digital timed product from activation roots already discovered by
+/// the exact on-each adapter. This deliberately takes the admitted system and
+/// timed view so the activation-prefix traversal and each inner window product
+/// share the same package admission and model expansion.
+pub(crate) fn build_digital_from_timed_roots(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &filament_exact::Cancel,
+    decided: Option<bool>,
+    starts: Vec<fsl_eval::simulation::model::TimedState>,
+    binding: (
+        fsl_eval::model_subject::ModelInstance,
+        filament_exact::ObjectReference,
+    ),
+) -> Result<ProbBuild, ProductRefusal> {
+    digital::build_with_starts(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        decided,
+        Some(starts),
+        Some(binding),
+        false,
+    )
+}
+
+/// Explore a workload product only until each on-each activation, retaining
+/// the exact timed state and product key of every first activation root.
+pub(crate) fn build_activation_frontier(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &filament_exact::Cancel,
+    starts: Vec<fsl_eval::simulation::model::TimedState>,
+    binding: (ModelInstance, filament_exact::ObjectReference),
+) -> Result<ProbBuild, ProductRefusal> {
+    digital::build_with_starts(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        Some(false),
+        Some(starts),
+        Some(binding),
+        true,
+    )
+}
+
 /// Actual product-construction events on the current test thread.
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -144,7 +198,31 @@ pub(crate) use finite_horizon::round as round_probability;
 pub use finite_horizon::{
     backward_induction, decide_bounded_event, Dyadic, FhError, FhObjective, FhResult,
 };
-pub(crate) use finite_horizon::{decide_measure_exact, decide_terminal_values, QualifiedFhError};
+pub(crate) use finite_horizon::{
+    build_reset_process, decide_measure_exact, decide_reset_process, decide_terminal_values,
+    QualifiedFhError,
+};
+
+/// Build FR-196's activated reset process for focused integration tests.
+#[cfg(feature = "test-support")]
+pub fn build_reset_process_for_test(
+    prefix: &ProbProduct,
+    active: &[(ProbStateId, Rational)],
+) -> Result<Option<(ProbProduct, Vec<Option<Rational>>)>, FhError> {
+    build_reset_process(prefix, active)
+}
+
+/// Optimize an FR-196 reset process for focused integration tests.
+#[cfg(feature = "test-support")]
+pub fn decide_reset_process_for_test(
+    product: &ProbProduct,
+    terminal: &[Option<Rational>],
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<(Vec<Rational>, Vec<Option<usize>>), UnboundedError> {
+    decide_reset_process(product, terminal, objective, limits, cancel)
+}
 pub use fsl_replay::FreeDelayRow;
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
 pub(crate) use route::{every_delay_free, every_delay_given, region_product, timed_route, TimedRoute};
@@ -502,6 +580,9 @@ pub enum ProductAction {
     /// The resolution of a draw with several post-states: the complete
     /// target key (SCH-2).
     PostState(Box<ProbKey>),
+    /// The FR-196 reset process returns from a waiting end component to its
+    /// instance's initial product key.
+    Reset,
     /// The untimed terminal stutter step (ADR-018 SM-4).
     TerminalStutter,
     /// A timed product's ordinary running delay by one digital unit
@@ -599,6 +680,19 @@ pub struct ProbProduct {
     pub fairness: Vec<filament_semantic_value::fairness::FairnessConstraint>,
 }
 
+/// A first activating product state found by the exact timed prefix walk.
+#[derive(Clone, Debug)]
+pub struct TimedActivationRoot {
+    /// The original initial-state index this activation is reachable from.
+    pub initial: u32,
+    /// The full digital timed state at activation.
+    pub state: fsl_eval::simulation::model::TimedState,
+    /// The complete certificate key at activation.
+    pub key: ProbabilityProductKey,
+    /// The activation state in the prefix product.
+    pub id: ProbStateId,
+}
+
 /// A checked operation name and the exact transition identity text it denotes.
 #[derive(Clone, Debug)]
 pub struct FairnessOperationIdentity {
@@ -640,6 +734,8 @@ pub enum UndefinedRead {
 /// Which predicate of a claim a state predicate is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PredicateRole {
+    /// The `on each` activation guard.
+    Activation,
     /// `A`: a measure's activation, or the left of an `until`.
     From,
     /// `B`: a measure's end, an `until`'s right, or an expected reward's
@@ -703,6 +799,13 @@ pub struct UndefinedPath {
 pub enum ProbBuild {
     /// The product.
     Built(ProbProduct),
+    /// A workload product stopped at every first activation state.
+    ActivationFrontier {
+        /// The prefix graph, with each activation terminal distinguished.
+        product: ProbProduct,
+        /// The reachable activation roots and their corresponding states.
+        roots: Vec<TimedActivationRoot>,
+    },
     /// The explored product prefix and its lower-completion for computation
     /// when `max_states` stopped admission.
     Partial {

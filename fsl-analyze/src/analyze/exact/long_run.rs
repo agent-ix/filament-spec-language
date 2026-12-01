@@ -116,7 +116,9 @@ pub(super) fn run(
             Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
             // A timed walk that reaches no undefined read is refused as the
             // long-run form's shape: the form is not yet decided here.
-            Ok((ProbBuild::Built(_), _)) | Err(ProductRefusal::TimedFormShape { .. }) => not_yet(),
+            Ok((ProbBuild::Built(_), _))
+            | Ok((ProbBuild::ActivationFrontier { .. }, _))
+            | Err(ProductRefusal::TimedFormShape { .. }) => not_yet(),
             Err(error) => build_refusal(error, subject),
         };
     }
@@ -134,6 +136,7 @@ pub(super) fn run(
         ) {
             Ok((ProbBuild::Built(product), _)) => product,
             Ok((ProbBuild::Partial { .. }, _)) => return max_states_limit(&limits, subject),
+            Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(),
             Ok((ProbBuild::Undefined(path), monitor)) => {
                 return undefined::run(
                     simulation.clone(),
@@ -177,6 +180,7 @@ pub(super) fn run(
                     Ok((ProbBuild::Partial { .. }, _)) => {
                         return max_states_limit(&limits, subject);
                     }
+                    Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(),
                     Ok((ProbBuild::Built(_), _)) => return broken(),
                     Err(error) => return build_refusal(error, subject),
                 }

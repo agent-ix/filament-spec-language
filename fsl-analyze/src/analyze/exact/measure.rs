@@ -131,6 +131,7 @@ pub(super) fn run(
             }
             (product, Some(lower_product))
         }
+        Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(),
         Ok((ProbBuild::Undefined(path), monitor)) => {
             return undefined::run(
                 simulation,

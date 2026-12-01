@@ -348,6 +348,8 @@ impl SourceGraph {
             partial: false,
             omitted: Vec::new(),
             observed_goals: Vec::new(),
+            start_states: None,
+            activation_frontier: false,
             symbolic_elapsed: true,
             lattice_elapsed: builder.lattice_elapsed,
             lattice_probe: false,

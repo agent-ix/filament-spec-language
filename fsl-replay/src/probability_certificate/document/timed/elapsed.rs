@@ -295,6 +295,7 @@ pub(super) fn check_event(
         timed,
         claim,
         binding.as_ref(),
+        None,
         &watch,
         window,
         scale,
@@ -304,6 +305,7 @@ pub(super) fn check_event(
         storage,
         &mut terminals,
         &mut activated,
+        None,
     )?;
     let mut targets = terminals
         .iter()
@@ -424,6 +426,7 @@ fn enumerate(
             timed,
             claim,
             binding.as_ref(),
+            None,
             &watch,
             window,
             scale,
@@ -433,6 +436,7 @@ fn enumerate(
             storage,
             &mut terminals,
             &mut activated,
+            None,
         )?
     };
     Ok((graph, terminals, activated))

@@ -431,25 +431,6 @@ pub(super) struct WindowClaim<'a> {
 pub(super) fn claim_measure(
     claim: &CheckedProbabilisticClaim,
 ) -> Option<(Rational, WindowKind, MeasureReads<'_>, Bound, bool)> {
-    let activation_supported = match &claim.activation {
-        ClaimActivation::Origin => true,
-        ClaimActivation::Each { .. } => matches!(
-            &claim.form,
-            ProbForm::Probability {
-                event: Event::Compare {
-                    measure: BoundedMeasure::Steps {
-                        timed_within: Some(_),
-                        ..
-                    },
-                    ..
-                },
-                ..
-            }
-        ),
-    };
-    if !activation_supported {
-        return None;
-    }
     fn weighted(fraction: &FractionMeasure) -> Option<(&Identifier, Rational)> {
         match (&fraction.weight, &fraction.timed_window) {
             (Some(Weighting::Reward(name)), Some(h)) => Some((name, h.clone())),
@@ -998,7 +979,7 @@ fn graph_failure(
 /// The checker's own graph of a time-window measure under its admitted scheduler,
 /// after the lock pre-pass, with each terminal's payoff.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-#[implements("FR-204-AC-41", "FR-875-AC-11")]
+#[implements("FR-204-AC-41", "FR-204-AC-44", "FR-875-AC-11")]
 pub(super) fn rebuild(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -1010,6 +991,8 @@ pub(super) fn rebuild(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
+    starts: Option<&[fsl_eval::simulation::model::TimedState]>,
+    binding_override: Option<&filament_exact::ObjectReference>,
 ) -> Result<
     (
         CheckerGraph,
@@ -1020,9 +1003,12 @@ pub(super) fn rebuild(
     if !claim.fairness.is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let binding = claim_binding(system, claim)
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?
-        .map(|binding| binding.reference);
+    let binding = match binding_override {
+        Some(binding) => Some(binding.clone()),
+        None => claim_binding(system, claim)
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?
+            .map(|binding| binding.reference),
+    };
     *measure.watch.instance.borrow_mut() = activation.cloned();
     let watch = Watch::Window(&measure.watch);
     let mut terminals = BTreeMap::new();
@@ -1031,6 +1017,7 @@ pub(super) fn rebuild(
         timed,
         claim,
         binding.as_ref(),
+        starts,
         &watch,
         measure.watch.query.horizon,
         scale,
@@ -1040,6 +1027,7 @@ pub(super) fn rebuild(
         storage,
         &mut terminals,
         &mut BTreeSet::new(),
+        None,
     )?;
     lock_closed_zero_time_classes(
         &mut graph,
@@ -1084,7 +1072,7 @@ pub(super) fn rebuild(
     Ok((graph, terminals))
 }
 
-#[implements("FR-204-AC-41", "FR-875-AC-11")]
+#[implements("FR-204-AC-41", "FR-204-AC-44", "FR-875-AC-11")]
 pub(super) fn activation_key(
     key: &ProbabilityProductKey,
     activation: &filament_exact::ObjectReference,
@@ -1207,8 +1195,89 @@ pub(super) fn check_with(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
+    check_with_options(
+        system, claim, document, timed, route, scale, bound, witness, limits, cancel, meter,
+        storage, None, None,
+    )
+    .map(|checked| checked.map(|(checked, _)| checked))
+}
+
+/// Check an inner timed-window certificate from an independently rebuilt
+/// activation root and the `on each` instance reference.
+#[implements("FR-204-AC-44")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_with_starts(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    document: ProbabilityCertificateDocument,
+    timed: &TimedSystem<'_, '_>,
+    route: TimedProbabilityRoute,
+    scale: u64,
+    bound: Option<&Bound>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+    starts: Option<&[fsl_eval::simulation::model::TimedState]>,
+    binding: Option<&filament_exact::ObjectReference>,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_with_options(
+        system, claim, document, timed, route, scale, bound, None, limits, cancel, meter, storage,
+        starts, binding,
+    )?
+    .map(|(checked, _)| checked)
+    .ok_or(ProbabilityDocumentError::ObjectiveMismatch)
+}
+
+/// Check the timed-window document and return the independently rebuilt
+/// product's initial key for an activation-envelope identity check.
+#[implements("FR-204-AC-44")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_with_starts_and_initial(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    document: ProbabilityCertificateDocument,
+    timed: &TimedSystem<'_, '_>,
+    route: TimedProbabilityRoute,
+    scale: u64,
+    bound: Option<&Bound>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+    starts: Option<&[fsl_eval::simulation::model::TimedState]>,
+    binding: Option<&filament_exact::ObjectReference>,
+) -> Result<(ExactProbabilityCertificateCheck, ProbabilityProductKey), ProbabilityDocumentError> {
+    check_with_options(
+        system, claim, document, timed, route, scale, bound, None, limits, cancel, meter, storage,
+        starts, binding,
+    )?
+    .ok_or(ProbabilityDocumentError::ObjectiveMismatch)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-44")]
+fn check_with_options(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    document: ProbabilityCertificateDocument,
+    timed: &TimedSystem<'_, '_>,
+    route: TimedProbabilityRoute,
+    scale: u64,
+    bound: Option<&Bound>,
+    witness: Option<&Witnessed<'_>>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+    starts: Option<&[fsl_eval::simulation::model::TimedState]>,
+    binding: Option<&filament_exact::ObjectReference>,
+) -> Result<
+    Option<(ExactProbabilityCertificateCheck, ProbabilityProductKey)>,
+    ProbabilityDocumentError,
+> {
     let Some(measure) = window_claim(system, claim, scale, limits, cancel, storage)? else {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+        return Ok(None);
     };
     if route != TimedProbabilityRoute::Digital {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -1222,13 +1291,14 @@ pub(super) fn check_with(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let rebuilt = rebuild(
-        system, claim, &measure, timed, scale, limits, None, cancel, meter, storage,
+        system, claim, &measure, timed, scale, limits, None, cancel, meter, storage, starts, binding,
     );
     let (graph, terminals) = rebuilt?;
     // A reachable window of total weight 0 has no value: no certificate prices it.
     if !measure.watch.undefined.borrow().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
+    let initial = graph.initial.clone();
     let every = matches!(claim.scheduler, ProbScheduler::Every);
     // Over every scheduler a `>=` bound reads the minimum and a `<=` bound
     // the maximum (FSpec FR-420 "The race"); a workload states its own.
@@ -1357,8 +1427,8 @@ pub(super) fn check_with(
         )
     };
     checked
-        .map(Some)
         .map_err(|error| graph_failure(&mut work, error))
+        .map(|checked| Some((checked, initial)))
 }
 
 /// FR-923's path-set replay of a refuted time-window event (`probability op
@@ -1452,6 +1522,8 @@ pub(in crate::probability_certificate) fn replay(
         cancel,
         &mut meter,
         &mut storage,
+        None,
+        None,
     )
     .map_err(from_document)?;
     if !measure.watch.undefined.borrow().is_empty() {
@@ -1614,6 +1686,8 @@ pub(in crate::probability_certificate) fn replay_undefined(
         cancel,
         &mut meter,
         &mut storage,
+        None,
+        None,
     )
     .map_err(from_document)?;
     if !measure.watch.undefined.borrow().contains(&witness.product_state)
@@ -1808,6 +1882,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ExactProbabilityValue;
     use ix_trace_rs::trace;
 
     fn ratio(numerator: i64, denominator: i64) -> Rational {
@@ -2328,6 +2403,90 @@ mod tests {
             scheduler_actions: BTreeMap::new(),
             actions_by_state: None,
         }
+    }
+
+    /// TC-709, FR-196-AC-16, FR-204-AC-44: the checker reconstructs one
+    /// shared waiting choice, rejects the improper wait in the ranking, and
+    /// independently verifies both post-value extrema.
+    #[trace("FR-196-AC-16", "FR-204-AC-44")]
+    #[test]
+    fn reset_checker_verifies_shared_choice_extrema_and_proper_ranks() {
+        let key = |byte: u8| ProbabilityProductKey::from_canonical_bytes(vec![byte]);
+        let initial = key(0);
+        let row = key(1);
+        let zero_root = key(2);
+        let one_root = key(3);
+        let graph = || {
+            graph_of(vec![
+                (
+                    initial.clone(),
+                    None,
+                    vec![vec![(initial.clone(), int(1))], vec![(row.clone(), int(1))]],
+                ),
+                (
+                    row.clone(),
+                    None,
+                    vec![
+                        vec![(zero_root.clone(), int(1))],
+                        vec![(one_root.clone(), int(1))],
+                    ],
+                ),
+                (zero_root.clone(), Some(true), Vec::new()),
+                (one_root.clone(), Some(true), Vec::new()),
+            ])
+        };
+        let activation_values = BTreeMap::from([
+            (zero_root.clone(), ratio(0, 1)),
+            (one_root.clone(), ratio(1, 1)),
+        ]);
+        let action_bytes = crate::ProductAction::TerminalStutter
+            .to_bytes()
+            .expect("a canonical non-reset action");
+        let check = |objective, value: Rational, choice| {
+            let value_rows = vec![
+                ExactProbabilityValue {
+                    state: initial.clone(),
+                    value: value.clone(),
+                },
+                ExactProbabilityValue {
+                    state: zero_root.clone(),
+                    value: ratio(0, 1),
+                },
+                ExactProbabilityValue {
+                    state: one_root.clone(),
+                    value: ratio(1, 1),
+                },
+                ExactProbabilityValue {
+                    state: row.clone(),
+                    value: if objective == ProbabilityObjective::Minimum {
+                        ratio(0, 1)
+                    } else {
+                        ratio(1, 1)
+                    },
+                },
+            ];
+            let policies = BTreeMap::from([
+                (initial.clone(), (1, action_bytes.clone())),
+                (row.clone(), (choice, action_bytes.clone())),
+            ]);
+            let ranks = BTreeMap::from([(initial.clone(), 2_u64), (row.clone(), 1_u64)]);
+            assert_eq!(
+                super::super::check_window_reset(
+                    graph(),
+                    &activation_values,
+                    Some(&value),
+                    &value_rows,
+                    &policies,
+                    &ranks,
+                    objective,
+                    &mut meter(),
+                    &Cancel::new(),
+                ),
+                Ok(Some(value))
+            );
+        };
+        check(ProbabilityObjective::Minimum, ratio(0, 1), 0);
+        check(ProbabilityObjective::Maximum, ratio(1, 1), 1);
     }
 
     fn meter() -> filament_exact::Meter {
