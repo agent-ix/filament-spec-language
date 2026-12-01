@@ -57,11 +57,21 @@ fn clause(world: &World, name: &str) -> OccurrenceKey {
 }
 
 fn run(world: &World, claim: &OccurrenceKey, max_cases: Option<u64>) -> AnalyzeRecord {
+    run_over(world, claim, max_cases, &["a"])
+}
+
+/// [`run`] over the universe `keys`.
+fn run_over(
+    world: &World,
+    claim: &OccurrenceKey,
+    max_cases: Option<u64>,
+    keys: &[&str],
+) -> AnalyzeRecord {
     let request = select_contract(&world.package, claim).map(|selected| ContractRequest {
         package: Some(&world.package),
         input: None,
         claim: selected,
-        subject: world.subject(&["a"], UNLIMITED).simulation,
+        subject: world.subject(keys, UNLIMITED).simulation,
         abstract_subject: None,
         max_cases: max_cases.and_then(NonZeroU64::new),
     });
@@ -287,7 +297,12 @@ fn an_initial_state_that_breaks_an_invariant_is_refuted_with_no_operation() {
 
 /// The wire document of the one refuted item of `world`'s claim `name`.
 fn written(world: &World, name: &str) -> serde_json::Value {
-    let record = run(world, &clause(world, name), None);
+    written_over(world, name, &["a"])
+}
+
+/// [`written`] over the universe `keys`.
+fn written_over(world: &World, name: &str, keys: &[&str]) -> serde_json::Value {
+    let record = run_over(world, &clause(world, name), None, keys);
     let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
     let [found] = counterexamples.as_slice() else {
         panic!("one refuted item");
@@ -409,6 +424,82 @@ fn the_replay_boundary_reproduces_the_written_document_and_refuses_a_broken_one(
         serde_json::from_value::<ContractCounterexampleDocument>(no_context).is_err(),
         "context_object is required, nullable"
     );
+}
+
+/// The contract target of `world`'s claim `name` over its universe `keys`.
+fn read_received(
+    world: &World,
+    name: &str,
+    keys: &[&str],
+    wire: &serde_json::Value,
+) -> fsl_replay::contract_check::ReadDocument {
+    use fsl_replay::contract_check::ContractCounterexampleDocument;
+    let selected = select_contract(&world.package, &clause(world, name)).expect("selects");
+    let system = ModelSystem::new(world.subject(keys, UNLIMITED).simulation).expect("admits");
+    let target = ContractTarget::new(selected, &world.package, &system, None)
+        .expect("no fault")
+        .expect("decided");
+    let document: ContractCounterexampleDocument =
+        serde_json::from_value(wire.clone()).expect("a document");
+    target.read_document(&document).expect("no fault")
+}
+
+/// FSpec FR-485-AC-18: replay evaluates the `initial-state` obligation at
+/// the object `context_object` names in the recorded state. In an initial
+/// state where both `a` and `b` break `Small`, the arm names `a`; a received
+/// counterexample naming `b`, with `b`'s record as the first part, is a
+/// violation the records reproduce although the arm would not write it.
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-18")]
+#[test]
+fn an_initial_state_counterexample_is_replayed_at_the_object_its_records_name() {
+    use fsl_replay::contract_check::ReadDocument;
+    const SMALL: &str =
+        "invariant Small using v on Config::ConfigVersion at current { self.versionNumber <= 2 }\n";
+    let world = config_world_over(SMALL, "", &["a", "b"], &[vec![3, 3]]);
+    let wire = written_over(&world, "Small", &["a", "b"]);
+    assert_eq!(wire["obligation"], "initial-state", "{wire}");
+    let execution = &wire["executions"][0];
+    let entries = execution["pre_state"]["fields"][1]["value"]["entries"]
+        .as_array()
+        .expect("the population map");
+    let other = entries
+        .iter()
+        .find(|entry| entry["key"] != execution["context_object"])
+        .expect("the population holds a second object");
+    let mut renamed = wire.clone();
+    renamed["executions"][0]["context_object"] = other["key"].clone();
+    renamed["executions"][0]["pre_state"]["fields"][0] = other["value"]["fields"][0].clone();
+    assert!(
+        matches!(
+            read_received(&world, "Small", &["a", "b"], &renamed),
+            ReadDocument::Reproduced(_)
+        ),
+        "the records name b, where Small is false"
+    );
+
+    // The same records naming an object at which Small holds do not
+    // reproduce: the obligation is evaluated at that object only.
+    let world = config_world_over(SMALL, "", &["a", "b"], &[vec![3, 0]]);
+    let wire = written_over(&world, "Small", &["a", "b"]);
+    let execution = &wire["executions"][0];
+    let entries = execution["pre_state"]["fields"][1]["value"]["entries"]
+        .as_array()
+        .expect("the population map");
+    let other = entries
+        .iter()
+        .find(|entry| entry["key"] != execution["context_object"])
+        .expect("the population holds a second object");
+    let mut renamed = wire.clone();
+    renamed["executions"][0]["context_object"] = other["key"].clone();
+    renamed["executions"][0]["pre_state"]["fields"][0] = other["value"]["fields"][0].clone();
+    assert!(matches!(
+        read_received(&world, "Small", &["a", "b"], &renamed),
+        ReadDocument::NotReproduced(_)
+    ));
+    assert!(matches!(
+        read_received(&world, "Small", &["a", "b"], &wire),
+        ReadDocument::Reproduced(_)
+    ));
 }
 
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-4")]
