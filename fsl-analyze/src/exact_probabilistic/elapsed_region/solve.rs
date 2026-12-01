@@ -519,7 +519,10 @@ fn matrix_solve(
                 continue;
             }
             let factor = row[column].clone();
-            for (entry, pivot_entry) in row[column..=count].iter_mut().zip(&pivot_row[column..=count]) {
+            for (entry, pivot_entry) in row[column..=count]
+                .iter_mut()
+                .zip(&pivot_row[column..=count])
+            {
                 *entry = entry.sub(&factor.mul(pivot_entry));
                 budget.value(entry)?;
             }
