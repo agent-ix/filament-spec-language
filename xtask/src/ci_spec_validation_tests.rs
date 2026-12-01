@@ -157,7 +157,7 @@ fn write_npm_launcher(root: &Path) -> PathBuf {
 #[cfg(unix)]
 fn write_native_quire(bin: &Path) -> PathBuf {
     let quire = bin.join("quire");
-    std::os::unix::fs::symlink("/bin/true", &quire).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/true", &quire).unwrap();
     quire
 }
 
@@ -233,6 +233,7 @@ fn spec_validation_uses_lexicographically_first_npm_launcher_independent_of_path
     std::os::unix::fs::symlink(&first_launcher, first_bin.join("quire")).unwrap();
     std::os::unix::fs::symlink(&second_launcher, second_bin.join("quire")).unwrap();
     let calls = root.join("node calls");
+    let rustc = rustc_bin(root);
 
     for launcher_order in [[&first_bin, &second_bin], [&second_bin, &first_bin]] {
         let path = prepend_path(&[
@@ -240,7 +241,7 @@ fn spec_validation_uses_lexicographically_first_npm_launcher_independent_of_path
             &native_bin,
             launcher_order[0],
             launcher_order[1],
-            &rustc_bin(root),
+            &rustc,
         ]);
         let output = run(make(root)
             .arg("check-spec-validation")
