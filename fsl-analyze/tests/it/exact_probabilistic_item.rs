@@ -1570,6 +1570,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
         draw: Some(returning.random),
         post: returning.post,
         post_key: workload.path.initial_key.clone(),
+        resolved: None,
         elapsed: ratio(0, 1),
     };
     workload.path.paths[0].steps.insert(0, first);

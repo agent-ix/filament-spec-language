@@ -2,6 +2,17 @@
 //! Semantic step replay shared by finite path sets and undefined paths.
 use super::*;
 
+pub(super) fn same_model_state(
+    left: &ProbabilityProductKey,
+    right: &ProbabilityProductKey,
+    limits: &ExactProbLimits,
+    storage: &mut u64,
+    cancel: &Cancel,
+) -> Result<bool, ProbabilityWitnessError> {
+    left.same_model_state_with_limits(right, limits.document, cancel, storage)
+        .map_err(bounded::document_error)
+}
+
 /// Preserve the entry point's established settlement of a semantic action refusal.
 #[derive(Clone, Copy)]
 pub(super) enum ActionRefusal {
@@ -54,6 +65,7 @@ pub(super) fn scheduler<'a>(
     Ok(parsed)
 }
 
+#[implements("FR-202-AC-5")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn replay<T>(
     system: &ModelSystem<'_>,
@@ -73,6 +85,13 @@ pub(super) fn replay<T>(
         &mut u64,
     ) -> Result<Option<T>, ProbabilityWitnessError>,
 ) -> Result<(Rational, ModelSimState, T), ProbabilityWitnessError> {
+    if step
+        .resolved
+        .as_ref()
+        .is_some_and(|resolved| resolved != &step.post_key)
+    {
+        return Err(ProbabilityWitnessError::Refused);
+    }
     if matches!(step.choice, ProductAction::TerminalStutter) {
         if step.action.is_some()
             || step.transition.is_some()
@@ -188,7 +207,10 @@ pub(super) fn replay<T>(
         }
         if let Some(projected) = project(&post, &rewards, meter, storage)? {
             if matched.is_some() {
-                return Err(ExactProbabilityGraphError::UnsupportedDraw.into());
+                if step.resolved.is_none() {
+                    return Err(ExactProbabilityGraphError::UnsupportedDraw.into());
+                }
+                continue;
             }
             matched = Some((probability, post, projected));
         }

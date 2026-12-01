@@ -21,6 +21,7 @@ pub struct ProbabilityUndefinedWitness {
 /// package-identity guard of the free entry is redundant there. The witness
 /// and item pairing guard stays: a witness for another item is a real mixup.
 #[implements(
+    "FR-202-AC-5",
     "FR-202-AC-47",
     "FR-203-AC-33",
     "FR-875-AC-9",
@@ -432,6 +433,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         }
         used.insert(key);
         let expected = key_of(system, reference, &step.post, limits, cancel)?;
+        let selected = step.resolved.as_ref().unwrap_or(&expected);
         let (probability, post, ()) = step::replay(
             system,
             &state,
@@ -443,8 +445,12 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             &mut transition_count,
             cancel,
             step::ActionRefusal::UnsupportedDraw,
-            |post, _, _, _| {
-                Ok((key_of(system, reference, post, limits, cancel)? == expected).then_some(()))
+            |post, _, _, storage| {
+                let candidate = key_of(system, reference, post, limits, cancel)?;
+                Ok(
+                    step::same_model_state(selected, &candidate, limits, storage, cancel)?
+                        .then_some(()),
+                )
             },
         )?;
         mass = bounded::arithmetic(
