@@ -580,7 +580,10 @@ mod tests {
             .expect("canonicalises")
             .0;
         let canonical_key = system
-            .state_key(&canonical_key, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &canonical_key,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("canonical key")
             .0;
         for images in permutations() {
@@ -592,7 +595,7 @@ mod tests {
             let shares_canonical_key = system
                 .state_key(
                     &canonical_permuted,
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
                 .expect("permuted canonical key")
                 .0
@@ -637,10 +640,16 @@ mod tests {
             assert_eq!(permutation, expected_permutation);
             assert_eq!(
                 system
-                    .state_key(&actual, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &actual,
+                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                    )
                     .expect("actual key"),
                 fresh
-                    .state_key(&expected, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &expected,
+                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                    )
                     .expect("expected key")
             );
         }
@@ -695,11 +704,17 @@ mod tests {
                 .expect("canonical state canonicalises")
                 .0;
             let keys_are_equal = system
-                .state_key(&once, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &once,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("canonical key")
                 .0
                 == system
-                    .state_key(&twice, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &twice,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .expect("twice canonical key")
                     .0;
             assert!(

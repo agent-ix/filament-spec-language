@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-type AdmittedInitial<P> = (Vec<u8>, usize, P);
+type AdmittedInitial<K, P> = (K, usize, P);
 
 #[cfg(feature = "test-support")]
 thread_local! {
@@ -39,22 +39,22 @@ pub(super) enum Refused<E, I> {
 ///
 /// [`Refused::OverBudget`] past the budget, [`Refused::Construction`] with a
 /// source error, or [`Refused::Keying`] with a key error.
-pub(super) fn admit_initial<T, P, E, I>(
+pub(super) fn admit_initial<T, K: Ord, P, E, I>(
     states: impl IntoIterator<Item = Result<T, I>>,
     max_states: usize,
-    key: impl FnMut(usize, T) -> Result<(Vec<u8>, P), E>,
-) -> Result<Vec<AdmittedInitial<P>>, Refused<E, I>> {
+    key: impl FnMut(usize, T) -> Result<(K, P), E>,
+) -> Result<Vec<AdmittedInitial<K, P>>, Refused<E, I>> {
     admit_initial_with_indices(states, max_states, key).map(|(states, _)| states)
 }
 
 /// [`admit_initial`] with a source-position mapping to each key's first
 /// occurrence, so callers retain indices instead of another copy of keys.
-pub(super) fn admit_initial_with_indices<T, P, E, I>(
+pub(super) fn admit_initial_with_indices<T, K: Ord, P, E, I>(
     states: impl IntoIterator<Item = Result<T, I>>,
     max_states: usize,
-    mut key: impl FnMut(usize, T) -> Result<(Vec<u8>, P), E>,
-) -> Result<(Vec<AdmittedInitial<P>>, Vec<usize>), Refused<E, I>> {
-    let mut distinct: BTreeMap<Vec<u8>, (usize, P)> = BTreeMap::new();
+    mut key: impl FnMut(usize, T) -> Result<(K, P), E>,
+) -> Result<(Vec<AdmittedInitial<K, P>>, Vec<usize>), Refused<E, I>> {
+    let mut distinct: BTreeMap<K, (usize, P)> = BTreeMap::new();
     let mut source_to_first = Vec::new();
     for (index, state) in states.into_iter().enumerate() {
         let state = state.map_err(Refused::Construction)?;

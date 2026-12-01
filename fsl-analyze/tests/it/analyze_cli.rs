@@ -10,8 +10,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, below_three, bounded, clause, counter_request, label, litmus_request, order_protocol,
-    Workspace,
+    analyze, below_three, bounded, clause, counter_request, decoded_state, label, litmus_request,
+    order_protocol, Workspace,
 };
 
 const DONE: &str = "terminal Done using v on M when { self.value = 3 };\n";
@@ -201,7 +201,7 @@ fn weak_fairness_decides_liveness() {
         let transition = step["transition"].to_string();
         assert!(transition.contains("setTo"), "a setTo step: {step}");
         assert!(
-            step["post_state"]["state"]
+            decoded_state(&step["post_state"])
                 .to_string()
                 .contains(r#""name":"value","value":{"type":"integer","value":"0"}"#),
             "at value = 0: {step}"
@@ -786,7 +786,7 @@ fn a_deadlock_counterexample_ends_at_the_stuck_state_and_replays() {
         .as_array()
         .expect("a finite prefix");
     assert_eq!(prefix.len(), 3, "inc runs three times from value 0");
-    let last = prefix.last().expect("a last step")["post_state"]["state"].to_string();
+    let last = decoded_state(&prefix.last().expect("a last step")["post_state"]).to_string();
     assert!(last.contains(r#""name":"value","value":{"type":"integer","value":"3"}"#));
     assert_eq!(run.exit, 10);
 }

@@ -11,7 +11,7 @@
 
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::FairnessKind;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::planner::{read_result_entry, EntryOrigin};
 use fsl_replay::{
@@ -21,7 +21,8 @@ use fsl_replay::{
 };
 use fsl_route::BackendDescriptor;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{Capability, CheckedGraph, CheckedHybridClaim};
+use fsl_semantics::check::{Capability, CheckedHybridClaim};
+use fsl_semantics::CheckedGraph;
 use serde_json::{json, Map, Value};
 
 use super::hybrid_item::HybridReport;

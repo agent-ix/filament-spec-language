@@ -4,7 +4,7 @@
 //! returns as the test-only digest counter.
 
 use filament_exact::{Cancel, CancelCause, Integer, Value};
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::trace;
 
 use super::world::{self, field, initial, World};

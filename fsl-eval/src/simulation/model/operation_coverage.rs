@@ -39,6 +39,141 @@ pub enum ModelOperationCoverageLimit {
     Accounting(filament_exact::LimitKind),
 }
 
+/// Who cancelled a stopped exploration (FSpec FR-331 `cancelled{source}`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelCancelSource {
+    /// The caller asked for the stop.
+    Requested,
+    /// The caller's deadline ended the run.
+    Deadline,
+}
+
+/// The FSpec FR-331 incomplete cause that stopped a coverage exploration:
+/// the FR-461 limit with its value and setting, or the cancellation.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum ModelStoppedBy {
+    /// An FR-461 limit stopped the exploration.
+    LimitReached {
+        /// The limit's name.
+        limit: String,
+        /// The configured limit value.
+        #[serde(deserialize_with = "limit_value")]
+        value: u128,
+        /// The setting that raises the limit.
+        setting: String,
+    },
+    /// The exploration was cancelled.
+    Cancelled {
+        /// Who cancelled it.
+        source: ModelCancelSource,
+    },
+}
+
+/// A limit value read as `u64`: a tagged enum's buffered members hold no
+/// `u128`.
+fn limit_value<'de, D>(deserializer: D) -> Result<u128, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    u64::deserialize(deserializer).map(u128::from)
+}
+
+impl ModelOperationCoverageLimit {
+    /// The FR-331 cause of an exploration this limit stopped at `value`, the
+    /// limit and its setting read from the engine's own limit identities.
+    pub fn stopped_by(self, value: u128) -> ModelStoppedBy {
+        let (limit, setting) = match self {
+            Self::States => (
+                "max_states".to_owned(),
+                fsl_foundation::Setting::ExploreStates.name().to_owned(),
+            ),
+            Self::Transitions => (
+                "max_transitions".to_owned(),
+                fsl_foundation::Setting::ExploreTransitions
+                    .name()
+                    .to_owned(),
+            ),
+            Self::Candidates => (
+                "max_candidates".to_owned(),
+                fsl_foundation::Setting::ExpansionMaxCandidates
+                    .name()
+                    .to_owned(),
+            ),
+            Self::Accounting(counter) => (
+                counter.as_str().to_owned(),
+                format!("accounting.{}", counter.as_str()),
+            ),
+            Self::Cancelled => {
+                return ModelStoppedBy::Cancelled {
+                    source: ModelCancelSource::Requested,
+                }
+            }
+        };
+        ModelStoppedBy::LimitReached {
+            limit,
+            value,
+            setting,
+        }
+    }
+}
+
+/// The state an uncovered operation is enabled at: FSpec FR-190's
+/// `enabled_at` `{initial_state, prefix}`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelEnabledAt {
+    /// The zero-based index of the prefix's initial state in the subject's
+    /// ordered list of initial states (FSpec FR-364 `initial_state`).
+    pub initial_state: usize,
+    /// The shortest invocation prefix from that initial state, each entry a
+    /// canonical FR-181 transition identity text retaining the receiver and
+    /// arguments as well as the operation.
+    pub prefix: Vec<String>,
+}
+
+impl Serialize for ModelEnabledAt {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let prefix = self
+            .prefix
+            .iter()
+            .map(|text| serde_json::from_str::<serde_json::Value>(text))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(serde::ser::Error::custom)?;
+        let mut members = serializer.serialize_map(Some(2))?;
+        members.serialize_entry("initial_state", &self.initial_state)?;
+        members.serialize_entry("prefix", &prefix)?;
+        members.end()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnabledAtWire {
+    initial_state: usize,
+    prefix: Vec<serde_json::Value>,
+}
+
+impl<'de> Deserialize<'de> for ModelEnabledAt {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let wire = EnabledAtWire::deserialize(deserializer)?;
+        Ok(Self {
+            initial_state: wire.initial_state,
+            prefix: wire
+                .prefix
+                .iter()
+                .map(serde_json::Value::to_string)
+                .collect(),
+        })
+    }
+}
+
 impl Serialize for ModelOperationCoverageLimit {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -55,6 +190,7 @@ impl Serialize for ModelOperationCoverageLimit {
 }
 
 impl<'de> Deserialize<'de> for ModelOperationCoverageLimit {
+    /// `#[string_edge]`: reads the wire name this type's `Serialize` writes.
     #[ix_trace_rs::string_edge]
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -89,17 +225,14 @@ pub enum ModelOperationCoverageReason {
     /// An enabling state was reached, but no evaluated case applied the
     /// operation. The path is the shortest invocation prefix to that state.
     NotGenerated {
-        /// Shortest invocation prefix from an initial state to an enabling
-        /// state. Each entry is a canonical FR-181 transition identity text,
-        /// retaining the receiver and arguments as well as the operation.
-        enabled_at: Vec<String>,
+        /// The initial state and shortest invocation prefix to an enabling
+        /// state.
+        enabled_at: ModelEnabledAt,
     },
     /// Exploration stopped before deciding operation reachability.
     Undetermined {
-        /// The exploration limit that stopped the decision.
-        limit: ModelOperationCoverageLimit,
-        /// The configured limit value used by this exploration.
-        value: u128,
+        /// The FR-331 cause that stopped the decision.
+        stopped_by: ModelStoppedBy,
     },
 }
 
@@ -154,16 +287,9 @@ impl Serialize for ModelOperationCoverageEntry {
                         entry.serialize_entry("reason", "not-generated")?;
                         entry.serialize_entry("enabled_at", enabled_at)?;
                     }
-                    ModelOperationCoverageReason::Undetermined { limit, value } => {
+                    ModelOperationCoverageReason::Undetermined { stopped_by } => {
                         entry.serialize_entry("reason", "undetermined")?;
-                        entry.serialize_entry("limit", limit)?;
-                        entry.serialize_entry("value", value)?;
-                        if let ModelOperationCoverageLimit::Accounting(counter) = limit {
-                            entry.serialize_entry(
-                                "setting",
-                                &format!("accounting.{}", counter.as_str()),
-                            )?;
-                        }
+                        entry.serialize_entry("stopped_by", stopped_by)?;
                     }
                 }
             }
@@ -214,22 +340,12 @@ struct EntryWire {
         default,
         deserialize_with = "fsl_foundation::serde_object::omitted_not_null"
     )]
-    enabled_at: Option<Vec<String>>,
+    enabled_at: Option<ModelEnabledAt>,
     #[serde(
         default,
         deserialize_with = "fsl_foundation::serde_object::omitted_not_null"
     )]
-    limit: Option<ModelOperationCoverageLimit>,
-    #[serde(
-        default,
-        deserialize_with = "fsl_foundation::serde_object::omitted_not_null"
-    )]
-    value: Option<u128>,
-    #[serde(
-        default,
-        deserialize_with = "fsl_foundation::serde_object::omitted_not_null"
-    )]
-    setting: Option<String>,
+    stopped_by: Option<ModelStoppedBy>,
 }
 
 impl<'de> Deserialize<'de> for ModelOperationCoverageEntry {
@@ -251,9 +367,7 @@ impl<'de> Deserialize<'de> for ModelOperationCoverageEntry {
             (EntryStatus::Covered, None) => {
                 extra(wire.bounds.is_some(), "bounds")?;
                 extra(wire.enabled_at.is_some(), "enabled_at")?;
-                extra(wire.limit.is_some(), "limit")?;
-                extra(wire.value.is_some(), "value")?;
-                extra(wire.setting.is_some(), "setting")?;
+                extra(wire.stopped_by.is_some(), "stopped_by")?;
                 let first_case = wire.first_case.ok_or_else(|| missing("first_case"))?;
                 ModelOperationCoverageStatus::Covered { first_case }
             }
@@ -267,9 +381,7 @@ impl<'de> Deserialize<'de> for ModelOperationCoverageEntry {
                     for (name, present) in [
                         ("bounds", wire.bounds.is_some()),
                         ("enabled_at", wire.enabled_at.is_some()),
-                        ("limit", wire.limit.is_some()),
-                        ("value", wire.value.is_some()),
-                        ("setting", wire.setting.is_some()),
+                        ("stopped_by", wire.stopped_by.is_some()),
                     ] {
                         if !keep.contains(&name) {
                             extra(present, name)?;
@@ -295,21 +407,10 @@ impl<'de> Deserialize<'de> for ModelOperationCoverageEntry {
                         }
                     }
                     EntryReason::Undetermined => {
-                        only(&["limit", "value", "setting"])?;
-                        let limit = wire.limit.ok_or_else(|| missing("limit"))?;
-                        let value = wire.value.ok_or_else(|| missing("value"))?;
-                        let setting = match limit {
-                            ModelOperationCoverageLimit::Accounting(counter) => {
-                                Some(format!("accounting.{}", counter.as_str()))
-                            }
-                            _ => None,
-                        };
-                        if wire.setting != setting {
-                            return Err(D::Error::custom(
-                                "`setting` is written exactly for an accounting limit",
-                            ));
+                        only(&["stopped_by"])?;
+                        ModelOperationCoverageReason::Undetermined {
+                            stopped_by: wire.stopped_by.ok_or_else(|| missing("stopped_by"))?,
                         }
-                        ModelOperationCoverageReason::Undetermined { limit, value }
                     }
                 };
                 ModelOperationCoverageStatus::NotCovered { reason }
@@ -370,6 +471,7 @@ impl Serialize for ModelOperationCoverageReasonKind {
 }
 
 impl<'de> Deserialize<'de> for ModelOperationCoverageReasonKind {
+    /// `#[string_edge]`: reads the wire name this type's `Serialize` writes.
     #[ix_trace_rs::string_edge]
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -490,7 +592,7 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        ModelOperation, ModelOperationCoverageEntry, ModelOperationCoverageLimit,
+        ModelEnabledAt, ModelOperation, ModelOperationCoverageEntry, ModelOperationCoverageLimit,
         ModelOperationCoverageReason, ModelOperationCoverageReasonKind,
         ModelOperationCoverageStatus,
     };
@@ -536,29 +638,36 @@ mod tests {
             ),
             (
                 uncovered(ModelOperationCoverageReason::NotGenerated {
-                    enabled_at: vec!["add(by=300)".to_owned()],
+                    enabled_at: ModelEnabledAt {
+                        initial_state: 1,
+                        prefix: vec![r#"{"operation":"op","type":"transition"}"#.to_owned()],
+                    },
                 }),
                 json!({"operation": operation, "status": "uncovered",
-                    "reason": "not-generated", "enabled_at": ["add(by=300)"]}),
+                    "reason": "not-generated",
+                    "enabled_at": {"initial_state": 1,
+                        "prefix": [{"type": "transition", "operation": "op"}]}}),
             ),
             (
                 uncovered(ModelOperationCoverageReason::Undetermined {
-                    limit: ModelOperationCoverageLimit::States,
-                    value: 1,
+                    stopped_by: ModelOperationCoverageLimit::States.stopped_by(1),
                 }),
                 json!({"operation": operation, "status": "uncovered",
-                    "reason": "undetermined", "limit": "states", "value": 1}),
+                    "reason": "undetermined",
+                    "stopped_by": {"type": "limit-reached", "limit": "max_states",
+                        "value": 1, "setting": "explore.states"}}),
             ),
             (
                 uncovered(ModelOperationCoverageReason::Undetermined {
-                    limit: ModelOperationCoverageLimit::Accounting(
+                    stopped_by: ModelOperationCoverageLimit::Accounting(
                         filament_exact::LimitKind::WorkUnits,
-                    ),
-                    value: 1_000_000,
+                    )
+                    .stopped_by(1_000_000),
                 }),
                 json!({"operation": operation, "status": "uncovered",
-                    "reason": "undetermined", "limit": "work_units", "value": 1_000_000,
-                    "setting": "accounting.work_units"}),
+                    "reason": "undetermined",
+                    "stopped_by": {"type": "limit-reached", "limit": "work_units",
+                        "value": 1_000_000, "setting": "accounting.work_units"}}),
             ),
         ];
         for (typed, wire) in forms {
@@ -579,7 +688,7 @@ mod tests {
         for wire in [
             json!({"operation": operation, "status": "uncovered", "reason": "lost"}),
             json!({"operation": operation, "status": "uncovered", "reason": "undetermined",
-                "limit": "rows", "value": 1}),
+                "stopped_by": {"type": "limit-reached", "limit": "rows"}}),
             json!({"operation": operation, "status": "covered", "first_case": 0,
                 "reason": "unreachable"}),
             json!({"operation": operation, "status": "covered"}),
@@ -588,8 +697,6 @@ mod tests {
             json!({"operation": operation, "status": "uncovered", "reason": "not-generated"}),
             json!({"operation": operation, "status": "uncovered", "reason": "undetermined",
                 "limit": "work_units", "value": 1}),
-            json!({"operation": operation, "status": "uncovered", "reason": "undetermined",
-                "limit": "states", "value": 1, "setting": "accounting.states"}),
             json!({"operation": operation, "status": "uncovered", "reason": "unreachable",
                 "extra": 1}),
         ] {

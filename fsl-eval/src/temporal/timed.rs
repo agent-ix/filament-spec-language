@@ -33,12 +33,12 @@
 //! Work: one unit for each atom read at a position, one for each (node,
 //! position) value and one for each window position a scan reads.
 
-use filament_exact::{Charge, ChargePoint, Incomplete, Integer, Meter, NonZeroInteger, Rational};
-use fsl_foundation::bound::TimedInterval;
-use fsl_semantics::check::{
+use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause, FormulaNode,
     TemporalProfile, UnaryTemporal,
 };
+use filament_exact::{Charge, ChargePoint, Incomplete, Integer, Meter, NonZeroInteger, Rational};
+use filament_semantic_value::bound::TimedInterval;
 
 use super::letters::{AtomReading, LetterStop, TemporalLetters, UndefinedCause};
 use super::outcome::{

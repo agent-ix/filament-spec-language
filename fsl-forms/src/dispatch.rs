@@ -220,9 +220,12 @@ impl ParsedUnit {
                 first = false;
             }
             for profile in unit.selections.profiles {
-                if !combined.selections.profiles.iter().any(|existing| {
-                    existing.alias == profile.alias && existing.identity == profile.identity
-                }) {
+                if !combined
+                    .selections
+                    .profiles
+                    .iter()
+                    .any(|existing| existing.selection == profile.selection)
+                {
                     combined.selections.profiles.push(profile);
                 }
             }
@@ -842,8 +845,8 @@ fn with_declaration_context(
         selections
             .profiles
             .iter()
-            .find(|selection| selection.alias == alias)
-            .map(|selection| selection.identity.as_str().into())
+            .find(|selection| selection.selection.alias == alias)
+            .map(|selection| selection.selection.identity.as_str().into())
     });
     match &mut refusal.cause {
         FormsCause::NoDispatchEntry {

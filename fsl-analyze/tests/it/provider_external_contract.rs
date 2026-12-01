@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use filament_exact::{Cancel, CancelCause, Integer, Value};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
     analyze, AnalyzeLimits, AnalyzeOutcome, AnalyzeRequest, ClaimItem, Counterexample,
     DeadlineSupply, Engine, Engines, ItemCounterexample, NegotiatedItem, SourceProvision,
@@ -16,7 +17,6 @@ use fsl_analyze::analyze::{
 };
 use fsl_analyze::provider::{self, ProviderResults};
 use fsl_analyze::provider::{ExternalProvider, ProviderLimit, ProviderRequest, ProviderVerdict};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::value_check::ValueTarget;

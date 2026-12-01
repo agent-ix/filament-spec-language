@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
@@ -56,7 +57,6 @@ use super::check::{fault, BOUND_POSITIONS};
 use super::ModelCheckRefusal;
 use crate::analyze::EngineBounds;
 use fsl_foundation::budget::Budget;
-use fsl_foundation::selection::DefinitionRef;
 
 /// One state-graph item of a request: a checked claim. Its instances are
 /// derived from the subject's universes (FR-125 Instancing): one per key of

@@ -4,8 +4,8 @@
 //! invalid identity of a `model` declaration, is located at its own literal. Formerly in the root crate's
 //! `complete::package_tests`; it parses and never resolves, so it is
 //! layer 1's.
+use filament_semantic_value::selection::{DefinitionRef, InvalidDefinitionComponent};
 use fsl_cst::{parse, Limits};
-use fsl_foundation::selection::{DefinitionRef, InvalidDefinitionComponent};
 use fsl_foundation::{Code, SourceIdentity};
 use ix_trace_rs::trace;
 

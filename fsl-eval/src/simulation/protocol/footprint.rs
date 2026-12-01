@@ -79,13 +79,13 @@
 
 use std::collections::BTreeSet;
 
-use fsl_semantics::check::{
-    AccessClass, ChannelOverflow, CheckedJoinPolicy, CheckedOutstanding, ControlStep,
-    ProtocolNodeId,
-};
+use filament_checked::model::protocol::AccessClass;
+use filament_semantic_value::protocol::ChannelOverflow;
+use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId};
 
-use fsl_semantics::check::footprint::FootprintRefusal;
-use fsl_semantics::check::{FormulaNodeId, TemporalClauseNode};
+use filament_checked::model::temporal::FormulaNodeId;
+use fsl_semantics::source::footprint::FootprintRefusal;
+use fsl_semantics::source::TemporalClauseNode;
 
 use super::access::{InstanceAccess, StateWeakAccesses, ThreadAttempt};
 use super::identity::{PositionAnchor, ProtocolTransition, RegistrationKey, StepKind, ThreadPath};
@@ -431,7 +431,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let observed = self.memory.atom_values(&state.memory, &state.model);
         let mut locations = BTreeSet::new();
         for atom in atoms {
-            let Some((condition, _)) = clause.condition(*atom) else {
+            let Some((condition, _)) =
+                fsl_semantics::source::temporal_condition(clause, atom.index())
+            else {
                 continue;
             };
             let reads = self.model.atom_reads(clause.clause().over(), condition)?;

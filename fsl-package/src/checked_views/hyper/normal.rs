@@ -4,7 +4,7 @@
 use super::{malformed, pending, Nodes, FORMULA_VISITS};
 use crate::BareClauseRefusal;
 use filament_contract_model::{CheckedNodeId, CheckedTerm};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{CopyGenerator, CopyGroup, PackageFormulaNode, PackageHyperQuantifier};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -714,7 +714,7 @@ pub(super) fn copy_group(
     let mut budget = Budget {
         node: inputs.root,
         work: FORMULA_VISITS,
-        storage: fsl_foundation::IdentityLimits::default().input_bytes,
+        storage: filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
     };
     copy_group_with_budget(
         inputs,

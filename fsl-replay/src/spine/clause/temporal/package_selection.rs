@@ -289,9 +289,10 @@ pub fn run_package_snapshots(
         ..
     } = trace
     {
+        let evaluator_clause = clause.evaluator_view();
         fsl_eval::temporal::evaluate_package_timed(
             input.evaluator,
-            clause,
+            &evaluator_clause,
             key,
             positions,
             (
@@ -311,9 +312,10 @@ pub fn run_package_snapshots(
             &mut meter,
         )
     } else {
+        let evaluator_clause = clause.evaluator_view();
         evaluate_package_positions_decisive(
             input.evaluator,
-            clause,
+            &evaluator_clause,
             key,
             positions,
             shape,
@@ -521,13 +523,15 @@ fn run_model(
         Err(_) => return fault("model-clause-has-letters"),
     };
     let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
-    let evaluated = match evaluate_model_trace(&system, &payload, clause, &letters, accounting) {
-        Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
-        Ok(ModelTraceEnd::Stopped(stop)) => {
-            return stopped(expansion_stop(&stop, accounting, *max_candidates), admitted);
-        }
-        Err(refusal) => return stopped(replay_refusal(refusal), admitted),
-    };
+    let evaluator_clause = clause.evaluator_view();
+    let evaluated =
+        match evaluate_model_trace(&system, &payload, &evaluator_clause, &letters, accounting) {
+            Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
+            Ok(ModelTraceEnd::Stopped(stop)) => {
+                return stopped(expansion_stop(&stop, accounting, *max_candidates), admitted);
+            }
+            Err(refusal) => return stopped(replay_refusal(refusal), admitted),
+        };
     let ModelTraceRun {
         bound_over,
         terminal_state,
@@ -547,6 +551,7 @@ fn run_model(
             None,
         ));
     }
+    let undefined = super::super::model_trace::undefined_evaluation(&outcome, undefined);
     let (disposition, _) = super::package_disposition(None, outcome, false);
     let violated = matches!(
         disposition,
@@ -604,6 +609,8 @@ fn decisive_fault(invariant: &'static str) -> Box<ClauseDisposition> {
 /// Re-evaluate the selected false atom with the witness channel, then follow
 /// the actual short-circuit decisions through its admitted expression.
 #[allow(clippy::too_many_arguments)]
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
 pub(super) fn decisive_over(
     package: &fsl_package::BarePackage<'_>,
     clause: &CheckedTemporalClause,

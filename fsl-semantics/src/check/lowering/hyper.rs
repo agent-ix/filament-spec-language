@@ -280,14 +280,14 @@ impl Lowering<'_> {
                     continue;
                 }
                 match form.kind {
-                    fsl_forms::StateClauseKind::Precondition => {
+                    filament_semantic_value::temporal::StateClauseKind::Precondition => {
                         preconditions.push(node.key.clone())
                     }
-                    fsl_forms::StateClauseKind::Postcondition => {
+                    filament_semantic_value::temporal::StateClauseKind::Postcondition => {
                         postconditions.push(node.key.clone())
                     }
-                    fsl_forms::StateClauseKind::Invariant
-                    | fsl_forms::StateClauseKind::Constraint => {}
+                    filament_semantic_value::temporal::StateClauseKind::Invariant
+                    | filament_semantic_value::temporal::StateClauseKind::Constraint => {}
                 }
             }
             preconditions.sort();
@@ -329,7 +329,7 @@ impl Lowering<'_> {
             let mut invariants = Vec::new();
             for (form, node) in input.state_forms.iter().zip(input.state_nodes) {
                 let Some(node) = node else { continue };
-                if form.kind != fsl_forms::StateClauseKind::Invariant {
+                if form.kind != filament_semantic_value::temporal::StateClauseKind::Invariant {
                     continue;
                 }
                 // The actual lowered invariant anchor is a model-owned

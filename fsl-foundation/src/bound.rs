@@ -2,9 +2,6 @@
 //! ADR-014 §4 and §11: the wire-level bound types that cross from
 //! layer 3 to the O-20 request writer, to CG and to replay.
 //!
-//! - [`DomainKey`] names one unbounded domain of a requested item by its
-//!   subject: a node and the child-index path into that node's type, or a
-//!   population by its member type and declaration ordinal.
 //! - [`FiniteBound`] is the finite domain a caller substitutes for one
 //!   unbounded domain. Each variant is valid by construction: an empty or
 //!   inverted range cannot be built.
@@ -12,75 +9,30 @@
 //!   of a bounded request's obligation identity, never a resource limit.
 //! - [`IntervalKey`] is FSpec FR-255's key of one bounded temporal interval,
 //!   in its wire form, so `fsl-replay` can name it.
-//! - [`TimedInterval`] is FSL FR-234's validated timed interval, exact
-//!   rational bounds with open or closed ends, and [`TimedIntervalKey`] its
-//!   FSpec FR-255 key with the ends' openness.
+//! - [`TimedIntervalKey`] is the FSpec FR-255 key of FSL FR-234's timed
+//!   interval, with the ends' openness.
+//!
+//! The domain keys and the interval values themselves are SV's
+//! (`filament_semantic_value::bound`, FSL FR-400).
 //!
 //! ADR-014 §1: no value of another bound kind converts into these types.
 //! This module defines no `From`/`TryFrom` from an authored bound (B-1), an
 //! accounting limit (B-2), a stage limit (B-3), a backend tool budget (B-5)
 //! or a profile ceiling (B-6). A caller builds a [`FiniteBound`] explicitly.
 //!
-//! The module imports only K (`filament-exact`) and F's own `selection`:
-//! `selection` because an [`IntervalKey`] names its profile by
-//! [`DefinitionRef`].
+//! The module imports only K (`filament-exact`) and SV
+//! (`filament-semantic-value`).
 
 use alloc::{string::String, vec::Vec};
-use core::fmt;
 use core::num::NonZeroU64;
 
-use filament_exact::{EmptyInterval, Integer, IntegerInterval, NodeKey, Rational};
+use filament_exact::{EmptyInterval, Integer, IntegerInterval, NodeKey};
+use filament_semantic_value::bound::{
+    DomainKey, InvertedInterval, TemporalInterval, TemporalUpper, TimedInterval,
+};
 
-use crate::selection::DefinitionRef;
-
-/// One unbounded domain of a requested item (ADR-014 §4 "Domain key"),
-/// keyed by what it is a domain *of*. The subject is explicit, so a key of
-/// one kind never coincides with a key of another.
-///
-/// Keys order by variant (`Node` first), then by their fields in
-/// declaration order, so a map keyed by them iterates deterministically.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum DomainKey {
-    /// A domain inside a node's type. `node` is the checked node that
-    /// carries the domain: a parameter, a bound variable, a loop, a
-    /// temporal clause, a frame (whose roots are indexed by the first path
-    /// element), or the `model`/`object_type` node of the type that
-    /// declares a state field (ADR-012 §15.4, the field's name ordinal
-    /// first). `path` is the child-index path into the type (element,
-    /// field, variant payload); empty for the node itself, a loop or a
-    /// clause.
-    Node {
-        /// The checked node that carries the domain.
-        node: NodeKey,
-        /// The child-index path into the node's type.
-        path: Vec<u32>,
-    },
-    /// A population with no maximum (ADR-012 §15.7): its canonical member
-    /// type's `model`/`object_type` node, and its ordinal among its domain
-    /// package's population declarations in ascending `DeclarationKey`
-    /// order.
-    Population {
-        /// The population's canonical member type node.
-        member_type: NodeKey,
-        /// The population's declaration ordinal.
-        ordinal: u32,
-    },
-}
-
-impl fmt::Display for DomainKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Node { node, path } => {
-                write!(f, "{node}")?;
-                path.iter().try_for_each(|index| write!(f, "/{index}"))
-            }
-            Self::Population {
-                member_type,
-                ordinal,
-            } => write!(f, "population {ordinal} of {member_type}"),
-        }
-    }
-}
+use filament_semantic_value::selection::DefinitionRef;
+use ix_trace_rs::implements;
 
 /// The kind of one unbounded domain (ADR-014 §4's table). Its wire
 /// spelling is the FSpec FR-331 `kind` of an extent's `domains` and
@@ -351,16 +303,6 @@ pub struct IntervalKey {
     clock_binding: NodeKey,
 }
 
-/// An [`IntervalKey`] with `lower > upper` (FSpec FR-091, FR-255).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("temporal interval [{lower}, {upper}] is inverted")]
-pub struct InvertedInterval {
-    /// The refused lower bound.
-    pub lower: u64,
-    /// The refused upper bound.
-    pub upper: u64,
-}
-
 impl IntervalKey {
     /// The key of `[lower, upper]` under `profile` and `clock_binding`,
     /// refusing `lower > upper`.
@@ -379,6 +321,22 @@ impl IntervalKey {
             profile,
             clock_binding,
         })
+    }
+
+    /// The key of `interval` under `profile` and `clock_binding`, or `None`
+    /// for an `[a, *]` interval: the key's upper offset is a number, and
+    /// FSpec FR-255 names no key for an open end.
+    pub fn of(
+        interval: &TemporalInterval,
+        profile: DefinitionRef,
+        clock_binding: NodeKey,
+    ) -> Option<Self> {
+        match interval.upper() {
+            TemporalUpper::Finite(upper) => {
+                Self::new(interval.lower(), upper, profile, clock_binding).ok()
+            }
+            TemporalUpper::Open => None,
+        }
     }
 
     /// The inclusive lower offset.
@@ -402,217 +360,6 @@ impl IntervalKey {
     }
 }
 
-/// The upper end of a [`TemporalInterval`] (FR-326).
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum TemporalUpper {
-    /// `[a, b]`: the inclusive bound `b`.
-    Finite(u64),
-    /// `[a, *]`, admitted under `filament.temporal.infinite-trace/v1` only
-    /// (ADR-018 IV-1).
-    Open,
-}
-
-/// A validated operator interval (FR-326): `lower <= upper` whenever the
-/// upper end is finite. [`Self::new`] is the only constructor.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct TemporalInterval {
-    lower: u64,
-    upper: TemporalUpper,
-}
-
-impl TemporalInterval {
-    /// The interval `[lower, upper]`, refusing a finite `upper` below
-    /// `lower` (FSpec FR-091, FR-255).
-    pub fn new(lower: u64, upper: TemporalUpper) -> Result<Self, InvertedInterval> {
-        if let TemporalUpper::Finite(upper) = upper {
-            if lower > upper {
-                return Err(InvertedInterval { lower, upper });
-            }
-        }
-        Ok(Self { lower, upper })
-    }
-
-    /// The inclusive lower offset.
-    pub fn lower(&self) -> u64 {
-        self.lower
-    }
-
-    /// The upper end.
-    pub fn upper(&self) -> TemporalUpper {
-        self.upper
-    }
-
-    /// This interval's FSpec FR-255 key under `profile` and
-    /// `clock_binding`, or `None` for an `[a, *]` interval: the key's upper
-    /// offset is a number, and FSpec FR-255 names no key for an open end.
-    pub fn key(&self, profile: DefinitionRef, clock_binding: NodeKey) -> Option<IntervalKey> {
-        match self.upper {
-            TemporalUpper::Finite(upper) => {
-                IntervalKey::new(self.lower, upper, profile, clock_binding).ok()
-            }
-            TemporalUpper::Open => None,
-        }
-    }
-}
-
-/// A validated timed interval (FSL FR-234, ADR-026 DF-2): exact rational
-/// bounds `0 <= lower <= upper` in the clock binding's time unit, each end
-/// closed or open, an open end only with `lower < upper`; or a lower bound
-/// with no upper bound, `[q, *]` or `(q, *)` (FSL FR-943). [`Self::new`] and
-/// [`Self::unbounded`] are the only constructors.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct TimedInterval {
-    lower: Rational,
-    lower_closed: bool,
-    /// The upper bound, or `None` for an interval with no upper bound.
-    upper: Option<Rational>,
-    /// Whether the upper end is closed; `false` when there is no upper bound.
-    upper_closed: bool,
-}
-
-/// Why [`TimedInterval::new`] refused its bounds: one of FR-234's
-/// `invalid_timed_model`/`invalid-interval` conditions.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, thiserror::Error)]
-pub enum InvalidTimedInterval {
-    /// The lower bound is below zero.
-    #[error("a timed interval's lower bound is negative")]
-    NegativeLower,
-    /// `lower > upper`.
-    #[error("a timed interval's lower bound exceeds its upper bound")]
-    Inverted,
-    /// `lower = upper` with an open end: the interval holds no offset.
-    #[error("a timed interval with equal bounds has an open end")]
-    EmptyOpenEnd,
-}
-
-impl TimedInterval {
-    /// The interval with `lower` and `upper`, each end closed when its flag
-    /// is `true`, refusing a negative lower bound, `lower > upper`, and an
-    /// open end with `lower = upper` (FR-234 "Behavior").
-    pub fn new(
-        lower: Rational,
-        lower_closed: bool,
-        upper: Rational,
-        upper_closed: bool,
-    ) -> Result<Self, InvalidTimedInterval> {
-        if lower < Rational::from_integer(Integer::zero()) {
-            return Err(InvalidTimedInterval::NegativeLower);
-        }
-        match lower.cmp(&upper) {
-            core::cmp::Ordering::Greater => return Err(InvalidTimedInterval::Inverted),
-            core::cmp::Ordering::Equal if !(lower_closed && upper_closed) => {
-                return Err(InvalidTimedInterval::EmptyOpenEnd)
-            }
-            core::cmp::Ordering::Equal | core::cmp::Ordering::Less => {}
-        }
-        Ok(Self {
-            lower,
-            lower_closed,
-            upper: Some(upper),
-            upper_closed,
-        })
-    }
-
-    /// The interval `[lower, *)` or `(lower, *)` with no upper bound (FSL
-    /// FR-943), refusing a negative lower bound.
-    pub fn unbounded(lower: Rational, lower_closed: bool) -> Result<Self, InvalidTimedInterval> {
-        if lower < Rational::from_integer(Integer::zero()) {
-            return Err(InvalidTimedInterval::NegativeLower);
-        }
-        Ok(Self {
-            lower,
-            lower_closed,
-            upper: None,
-            upper_closed: false,
-        })
-    }
-
-    /// The lower bound.
-    pub fn lower(&self) -> &Rational {
-        &self.lower
-    }
-
-    /// Whether the lower end is closed.
-    pub fn lower_closed(&self) -> bool {
-        self.lower_closed
-    }
-
-    /// The upper bound, or `None` for an interval with no upper bound.
-    pub fn upper(&self) -> Option<&Rational> {
-        self.upper.as_ref()
-    }
-
-    /// Whether the upper end is closed; `false` for an interval with no
-    /// upper bound.
-    pub fn upper_closed(&self) -> bool {
-        self.upper_closed
-    }
-
-    /// Whether the interval has an upper bound.
-    pub fn is_bounded(&self) -> bool {
-        self.upper.is_some()
-    }
-
-    /// Whether the interval is `[0, *)`, the whole non-negative half line,
-    /// which denotes the operator written with no interval.
-    pub fn is_whole(&self) -> bool {
-        self.upper.is_none()
-            && self.lower_closed
-            && self.lower == Rational::from_integer(Integer::zero())
-    }
-
-    /// Whether the interval is punctual: `lower = upper`, both ends closed
-    /// (ADR-026 DF-2).
-    pub fn is_punctual(&self) -> bool {
-        self.upper.as_ref() == Some(&self.lower)
-    }
-
-    /// Whether the time-stamp difference `offset` lies in the interval,
-    /// read with each end's openness, in exact arithmetic.
-    pub fn contains(&self, offset: &Rational) -> bool {
-        let above = match offset.cmp(&self.lower) {
-            core::cmp::Ordering::Greater => true,
-            core::cmp::Ordering::Equal => self.lower_closed,
-            core::cmp::Ordering::Less => false,
-        };
-        above && self.admits_at_most(offset)
-    }
-
-    /// Whether some offset of the interval is at least `offset`.
-    pub fn reaches(&self, offset: &Rational) -> bool {
-        match &self.upper {
-            None => true,
-            Some(upper) => match upper.cmp(offset) {
-                core::cmp::Ordering::Greater => true,
-                core::cmp::Ordering::Equal => self.upper_closed,
-                core::cmp::Ordering::Less => false,
-            },
-        }
-    }
-
-    fn admits_at_most(&self, offset: &Rational) -> bool {
-        match &self.upper {
-            None => true,
-            Some(upper) => match offset.cmp(upper) {
-                core::cmp::Ordering::Less => true,
-                core::cmp::Ordering::Equal => self.upper_closed,
-                core::cmp::Ordering::Greater => false,
-            },
-        }
-    }
-
-    /// This interval's FSpec FR-255 key under `profile` and
-    /// `clock_binding`: its bounds and each end's openness, so `[a, b)` and
-    /// `[a, b]` have different keys.
-    pub fn key(&self, profile: DefinitionRef, clock_binding: NodeKey) -> TimedIntervalKey {
-        TimedIntervalKey {
-            interval: self.clone(),
-            profile,
-            clock_binding,
-        }
-    }
-}
-
 /// FSpec FR-255's key of one timed interval: its bounds with each end's
 /// openness, the selected profile identity and the clock binding (FSL
 /// FR-234-AC-2). Equality is componentwise.
@@ -624,6 +371,16 @@ pub struct TimedIntervalKey {
 }
 
 impl TimedIntervalKey {
+    /// The key of `interval` under `profile` and `clock_binding`.
+    #[implements("FR-234-AC-2")]
+    pub fn new(interval: TimedInterval, profile: DefinitionRef, clock_binding: NodeKey) -> Self {
+        Self {
+            interval,
+            profile,
+            clock_binding,
+        }
+    }
+
     /// The interval the key names.
     pub fn interval(&self) -> &TimedInterval {
         &self.interval
@@ -713,6 +470,8 @@ mod tests {
 
     use super::*;
     use alloc::{borrow::ToOwned, format, string::ToString, vec, vec::Vec};
+    use filament_exact::Rational;
+    use filament_semantic_value::bound::InvalidTimedInterval;
     use ix_trace_rs::trace;
 
     fn node(fill: u8) -> NodeKey {
@@ -867,10 +626,13 @@ mod tests {
 
         let closed = TimedInterval::new(zero, true, three, true).unwrap();
         assert_ne!(
-            right_open.key(profile(), node(1)),
-            closed.key(profile(), node(1))
+            TimedIntervalKey::new(right_open.clone(), profile(), node(1)),
+            TimedIntervalKey::new(closed.clone(), profile(), node(1))
         );
-        assert_eq!(closed.key(profile(), node(1)).interval(), &closed);
+        assert_eq!(
+            TimedIntervalKey::new(closed.clone(), profile(), node(1)).interval(),
+            &closed
+        );
     }
 
     /// FR-943: `[q, *)` has a least distance and no upper bound; it contains
@@ -899,8 +661,8 @@ mod tests {
         assert!(!TimedInterval::unbounded(zero, false).unwrap().is_whole());
         let bounded = TimedInterval::new(five, true, ratio(9, 1), true).unwrap();
         assert_ne!(
-            bounded.key(profile(), node(1)),
-            closed.key(profile(), node(1))
+            TimedIntervalKey::new(bounded.clone(), profile(), node(1)),
+            TimedIntervalKey::new(closed.clone(), profile(), node(1))
         );
     }
 }

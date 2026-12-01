@@ -718,10 +718,8 @@ fn tc235_m19_state_machine_specialization_vectors() {
     let mut effective: Vec<_> = view
         .declarations()
         .iter()
-        .filter(|entry| {
-            entry.visible && entry.preimage.owner_effective_type == Some(express.clone())
-        })
-        .map(|entry| entry.preimage.original.node.clone())
+        .filter(|entry| entry.visible() && entry.owner_effective_type() == Some(express.clone()))
+        .map(|entry| entry.original().node.clone())
         .collect();
     effective.sort();
     // The declarations carry operations, fields and clauses; states and
@@ -1214,7 +1212,7 @@ fn tc1049_view_exposes_machine_scope_and_conformance_by_key() {
     assert_eq!(view.declarations(), without_calls.declarations());
     assert_eq!(view.type_identities(), without_calls.type_identities());
     assert!(view.declarations().iter().all(|entry| {
-        let node = &entry.preimage.original.node;
+        let node = &entry.original().node;
         !node.contains("/transition") && !node.ends_with("/Draft") && !node.ends_with("/Expedited")
     }));
 }

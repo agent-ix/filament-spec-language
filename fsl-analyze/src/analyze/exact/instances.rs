@@ -31,7 +31,7 @@ pub(super) fn run(
 ) -> EngineReport {
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
-    let probabilistic = simulation.input.probabilistic;
+    let source_probabilistic = simulation.input.source_probabilistic;
     let limits = request.limits;
     let work = filament_exact::WorkScope::new(simulation.meter);
     let meter = simulation.meter;
@@ -58,7 +58,10 @@ pub(super) fn run(
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
         None => return broken(),
     };
-    let claims = probabilistic.claims();
+    let Some(source_probabilistic) = source_probabilistic else {
+        return broken();
+    };
+    let claims = source_probabilistic.claims();
     let outcome = match on_each_outcome(
         &system,
         claim,
@@ -159,7 +162,15 @@ fn instance_failure(
         Document::Graph(Graph::ExtentLimit) => EngineReport::Refused(Refusal::Incomplete(
             fsl_replay::IncompleteCause::ResourceExhausted,
         )),
-        Document::Graph(Graph::UnsupportedBinding | Graph::ExpansionRefused)
+        Document::Graph(Graph::NoInitialState) => {
+            EngineReport::Exact(Box::new(ExactReport::NoInitialState))
+        }
+        Document::Graph(Graph::NoInstance) => {
+            EngineReport::Exact(Box::new(ExactReport::NoInstance))
+        }
+        Document::Graph(
+            Graph::UnsupportedBinding | Graph::ExpansionRefused | Graph::ConflictingIdentity,
+        )
         | Document::Unsupported => super::not_yet(),
         Document::Graph(_) => broken(),
         error => document_failure(error, subject),

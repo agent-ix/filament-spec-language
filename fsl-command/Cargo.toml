@@ -46,9 +46,11 @@ thiserror = "2.0.20"
 # share the same public syntax and evaluator types.
 tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
-filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "ae0e7731aef4f6a8178c2eac6980960c0678737f" }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "6be9052c4b965e9d28889c81a79b4ac251e551bb" }
 
 [dev-dependencies]
+# FSpec State keys of a counterexample are decoded to read the state.
+base64 = "0.22"
 filament-observation = { workspace = true }
 # QSL-3570's S4 regression reads the feature-gated operand rewrite counter.
 fsl-package = { path = "../fsl-package", features = ["test-support"] }

@@ -27,7 +27,9 @@ use std::num::NonZeroUsize;
 use fsl_cst::ParserContext;
 use ix_trace_rs::implements;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::model_check::{
     check_model, check_state_graph, ModelCheckRequest, StateGraphItem, StateGraphRequest,
 };
@@ -39,10 +41,8 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalOutcome};
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
-use fsl_semantics::check::FormulaNodeId;
 
 type Reads = Result<
     BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
@@ -699,7 +699,10 @@ pub fn run_encode(system: &ModelSystem<'_>) -> Result<Work, AxisError> {
         .first()
         .ok_or_else(|| fail("initial", "the subject has no initial state"))?;
     let (bytes, _) = system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|refusal| fail("state_key", refusal))?;
     Ok(Work {
         states: 1,
@@ -929,6 +932,35 @@ mod tests {
                 counts.raw_state_encodes > 0,
                 "{axis}: raw provider observed"
             );
+            if axis == "liveness" {
+                let initial_writes = u64::try_from(n).expect("one initial state per bound object");
+                let state_writes = counts.raw_state_encodes
+                    + counts.budgeted_state_encodes
+                    + counts.tree_state_encodes;
+                assert!(
+                    state_writes <= counts.generated_successors + initial_writes,
+                    "{state_writes} state writes exceed one per generated successor plus {initial_writes} initial writes"
+                );
+                assert_eq!(
+                    counts.budgeted_state_encodes, 0,
+                    "metadata-only proof passes do not restore and re-encode model states"
+                );
+                assert_eq!(
+                    counts.tree_state_encodes, 0,
+                    "reconstruction reuses the admitted raw identity"
+                );
+            }
+            if axis == "state_graph" {
+                assert!(
+                    counts.raw_state_encodes <= counts.generated_successors + 1,
+                    "at most one initial write and one write per generated successor"
+                );
+                assert_eq!(
+                    counts.budgeted_state_encodes + counts.tree_state_encodes,
+                    0,
+                    "plain graph consumers reuse the raw identity"
+                );
+            }
             if axis == "state_graph_symmetric" {
                 assert!(
                     counts.symmetry_object_encodes > 0,
@@ -945,7 +977,7 @@ mod tests {
         let world = keys(1, 1, &parser).expect("key fixture builds");
         let system = ModelSystem::new(world.simulation()).expect("model admits");
         let state = system.initial().remove(0);
-        let identity = fsl_foundation::IdentityLimits::default();
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let expected = quire_canonical::to_vec(
             &system.key(&state),
             quire_canonical::Limits::new(identity.input_bytes),

@@ -703,7 +703,10 @@ fn walk(system: &fsl_eval::simulation::model::ModelSystem<'_>, inputs: &[i64]) -
             })
             .expect("the step is enabled");
         let (_, post_state) = system
-            .state_key(&next, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &next,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("the state has a key");
         steps.push(ClosedStep {
             transition,
@@ -1436,7 +1439,10 @@ fn the_producer_and_the_replay_each_read_the_closed_finding() {
         .next()
         .expect("an initial state");
     let (_, initial_key) = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("the state has a key");
     for wrong in [
         |undefined: &mut fsl_replay::HyperUndefined, _: &fsl_eval::simulation::StateKey| {

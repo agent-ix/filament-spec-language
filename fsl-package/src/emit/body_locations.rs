@@ -12,7 +12,7 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionOwner as Origin;
-use fsl_semantics::check::CheckedGraph;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::location_paths::Paths;

@@ -91,6 +91,7 @@ fn two_model_parity(equal: bool) {
 fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bool) {
     use crate::counter::UNLIMITED;
     use filament_exact::{Cancel, Meter, ValueType};
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_analyze::model_check::{check_hyper, HyperCheckRequest};
     use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch, HyperLetters, ParameterBinding};
     use fsl_eval::model_subject::ModelSubject;
@@ -99,7 +100,6 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         PackageModelInput,
     };
     use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
-    use fsl_foundation::source::provenance::OccurrenceKey;
     use fsl_package::{AnalysisView, BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
     use fsl_replay::{
         check_package_hyper_closure, HyperOutcome, ModelCheckLimits, PackageHyperClosureRequest,

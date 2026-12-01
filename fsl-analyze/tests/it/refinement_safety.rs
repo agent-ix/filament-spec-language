@@ -315,7 +315,7 @@ fn an_undefined_items_row_refutes_at_the_first_non_empty_queue() {
         .occurrences()
         .next()
         .expect("the package holds an occurrence");
-    let claim = fsl_foundation::source::provenance::OccurrenceKey::new(node, origin);
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(node, origin);
     let wire = fsl_replay::temporal_wire(&counterexample, None, Some(&claim))
         .expect("the failure is spelled");
     assert_eq!(wire["refinement_failure"]["kind"], "Undefined");

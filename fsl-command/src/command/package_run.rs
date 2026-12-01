@@ -548,17 +548,17 @@ fn execute_clause(
                 .ok()
                 .and_then(|subject| subject.declaration_key())
                 .ok_or_else(|| RunCause::TlFault("an admitted clause node has a key".to_owned()))?;
-            let claim = fsl_foundation::source::provenance::OccurrenceKey::new(
+            let claim = filament_semantic_value::provenance::OccurrenceKey::new(
                 key.clone(),
                 filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
             );
-            let clause = model
-                .temporal_run_clause(
+            let (source_clause, _evaluator_clause) = model
+                .temporal_run_clause_with_source(
                     &claim,
                     filament_semantic_value::checking::CheckingLimits::default().nodes(),
                 )
                 .map_err(|refusal| not_read(refusal.to_string()))?;
-            Ok::<_, RunCause>((clause, key))
+            Ok::<_, RunCause>((source_clause, key))
         })
         .transpose()?;
     let report = match &work.over {
@@ -1402,7 +1402,7 @@ fn settle_value_call(
                 format!("unsupported requirement kind: {:?}", row.kind),
             ));
         }
-        let claim = fsl_foundation::source::provenance::OccurrenceKey::new(
+        let claim = filament_semantic_value::provenance::OccurrenceKey::new(
             bare.node_key(&row.claim).ok_or_else(|| RunCause::AnalyzePackage {
                 code: fsl_foundation::Code::UnsupportedConstruct,
                 cause: Some("not-yet-implemented".to_owned()),

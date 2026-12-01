@@ -14,6 +14,7 @@ use fsl_analyze::model_check::{
     SingleExistentialRequest, SingleExistentialRun,
 };
 use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch, ParameterBinding};
+use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::simulation::{with_seen_set_probe, SeenSetProbe};
@@ -22,10 +23,12 @@ use fsl_package::CheckedPackage;
 use fsl_replay::{
     replay_hyper_trace_tuple, settle_existential, DisagreementCause, ExistentialOutcome,
     HyperCounterexampleKind, HyperOutcome, HyperReplay, HyperStep, InconclusiveCause,
-    ModelCheckLimits, ModelStep, ProductClosureClause, ProductClosureRefusal,
-    ProductClosureRequest, ResultLabel, StateGraphMethod, TerminalValue, UndecidedCause,
+    ModelCheckLimits, ModelStep, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
+    ProductClosureClause, ProductClosureRefusal, ProductClosureRequest, ResultLabel,
+    StateGraphMethod, TerminalValue, UndecidedCause,
 };
 use fsl_route::reductions::Reductions;
+use fsl_semantics::check::CheckedHyperClause;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -34,6 +37,7 @@ use crate::analyze_cli_support::{
     analyze, counter_snapshot, label, package_selection, request_over, Run, Workspace,
 };
 use crate::counter::{declarations_in, unit_text_in, Documents, UNLIMITED};
+use crate::hyper_world::{Vault, World as VaultWorld};
 use crate::model_instances::{
     hex_key, ident, the_admitted_lamp, typed_key, universes, world, Held, World, PACKAGE,
 };
@@ -215,9 +219,12 @@ fn the_single_existential_instances_are_the_admitted_keys_under_constant_hash() 
         };
         let both = || universes(&[("pets", &["l", "m"])]);
         let system = ModelSystem::new(held.subject(&package, both()).simulation).expect("admitted");
-        let letters = CheckedHyperLetters::new(&package, clause, vec![&system]).expect("letters");
+        let evaluator_clause = clause.evaluator_view();
+        let letters =
+            CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system]).expect("letters");
         let request = || SingleExistentialRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subject: held.subject(&package, both()),
             letters: &letters,
             limits: ModelCheckLimits::default(),
@@ -828,12 +835,14 @@ fn run_universal(
     let subject = || held.subject(package, universes(listed));
     let system = ModelSystem::new(subject().simulation)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    let letters =
-        CheckedHyperLetters::new(package, clause, vec![&system, &system]).expect("letters");
-    let matcher = CheckedStepMatch::new(package, clause);
+    let evaluator_clause = clause.evaluator_view();
+    let letters = CheckedHyperLetters::new(package, &evaluator_clause, vec![&system, &system])
+        .expect("letters");
+    let matcher = CheckedStepMatch::new(package, &evaluator_clause);
     check_hyper(
         HyperCheckRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],
             letters: &letters,
             matcher: &matcher,
@@ -860,10 +869,13 @@ fn run_single(
     let subject = || held.subject(package, universes(listed));
     let system = ModelSystem::new(subject().simulation)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    let letters = CheckedHyperLetters::new(package, clause, vec![&system]).expect("letters");
+    let evaluator_clause = clause.evaluator_view();
+    let letters =
+        CheckedHyperLetters::new(package, &evaluator_clause, vec![&system]).expect("letters");
     check_single_existential(
         SingleExistentialRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subject: subject(),
             letters: &letters,
             limits: ModelCheckLimits::default(),
@@ -892,6 +904,197 @@ fn a_two_universal_run_certifies_the_admitted_instance_alone() {
         .map(|certificate| certificate.instance.clone())
         .collect();
     assert_eq!(certified, [[("v".to_owned(), "l".to_owned())].to_vec()]);
+}
+
+/// A certificate member's property key: the automaton state key, or for a
+/// forall-exists member that of its one witness.
+fn property_key_of(member: &Json) -> String {
+    let written = match member.get("witness_set") {
+        Some(set) => {
+            let [witness] = set.as_array().expect("a witness set").as_slice() else {
+                panic!("one witness member: {member}");
+            };
+            &witness["automaton_state"]
+        }
+        None => &member["automaton_state"],
+    };
+    written.as_str().expect("an automaton state key").to_owned()
+}
+
+/// The members of `certificate`'s product closure, as written, once the
+/// checker has derived its own keys and accepted them.
+fn accepted_members(
+    package: &CheckedPackage,
+    clause: &CheckedHyperClause,
+    subject: ModelSubject<'_>,
+    certificate: &ProductClosureCertificate,
+) -> Vec<Json> {
+    let subjects = [subject];
+    let checked = fsl_replay::check_product_closure(
+        &ProductClosureRequest {
+            package,
+            clause: ProductClosureClause::Hyper(clause),
+            subjects: &subjects,
+            meter: UNLIMITED,
+        },
+        certificate,
+        &ModelCheckLimits::default(),
+        &Cancel::new(),
+    );
+    assert_eq!(checked, Ok(ProductClosureCheck::Accepted));
+    let ProductClosure::Product(members) = &certificate.closure else {
+        panic!("a product closure: {:?}", certificate.closure);
+    };
+    members
+        .iter()
+        .map(|member| serde_json::to_value(member).expect("a member key"))
+        .collect()
+}
+
+/// Assert `members` are `count` distinct members over exactly `automaton`
+/// distinct automaton states.
+fn assert_distinct(members: &[Json], count: usize, automaton: usize) {
+    assert_eq!(members.len(), count, "{members:?}");
+    let distinct: BTreeSet<String> = members.iter().map(Json::to_string).collect();
+    assert_eq!(distinct.len(), count, "{members:?}");
+    let states: BTreeSet<String> = members.iter().map(property_key_of).collect();
+    assert_eq!(states.len(), automaton, "{members:?}");
+}
+
+/// The certificate of the one instance of a holding HP-2, HP-3 or HP-6 run.
+fn held_certificate(outcome: HyperOutcome) -> ProductClosureCertificate {
+    let HyperOutcome::Holds { certificates, .. } = outcome else {
+        panic!("the body holds: {outcome:?}");
+    };
+    let [certificate] = certificates.as_slice() else {
+        panic!("one instance: {certificates:?}");
+    };
+    certificate.clone()
+}
+
+/// `p` over positions 0, 1 and 2, true of every lamp: the automaton is in a
+/// different state after each, so a rebuilt state keyed with the wrong one
+/// is not the member the checker derives (FR-163).
+const WINDOW: &str = "always [0, 2] holds((v = v) @ a)";
+
+/// The members of `certificate` over the one lamp `l`, which only stutters,
+/// once the checker has accepted them: three, one per automaton state of
+/// [`WINDOW`], over one and the same component state.
+fn lamp_members(
+    held: &World,
+    package: &CheckedPackage,
+    certificate: &ProductClosureCertificate,
+) -> Vec<Json> {
+    let [clause] = package.graph().hyper_clauses() else {
+        panic!("one hyper clause");
+    };
+    let subject = held.subject(package, universes(&[("pets", &["l", "m"])]));
+    let members = accepted_members(package, clause, subject, certificate);
+    assert_distinct(&members, 3, 3);
+    let components: BTreeSet<String> = members
+        .iter()
+        .map(|member| member["states"].to_string())
+        .collect();
+    assert_eq!(components.len(), 1, "{members:?}");
+    members
+}
+
+/// FR-163: a certificate member's key is the component state keys with the
+/// automaton state key, and the engine writes it from a state it rebuilt
+/// after releasing it. The two-universal product pairs the lamp state with
+/// itself.
+#[trace("TC-645", "FR-163-AC-1")]
+#[test]
+fn a_two_universal_certificate_member_of_a_released_state_keeps_its_key() {
+    let held = Pets::LAMP.initial();
+    let package = checked(&held, &universal("Thing", WINDOW));
+    let outcome =
+        run_universal(&held, &package, &[("pets", &["l", "m"])]).expect("the run is not refused");
+    for member in lamp_members(&held, &package, &held_certificate(outcome)) {
+        assert_eq!(member["states"][0], member["states"][1], "{member}");
+        assert_eq!(member["states"].as_array().map(Vec::len), Some(2));
+        assert!(member.get("witness_set").is_none(), "{member}");
+    }
+}
+
+/// As the two-universal case, for forall-exists: one universal component and
+/// a witness set of one member over the same lamp state.
+#[trace("TC-645", "FR-163-AC-1")]
+#[test]
+fn a_forall_exists_certificate_member_of_a_released_state_keeps_its_key() {
+    let held = Pets::LAMP.initial();
+    let declaration = format!(
+        "hyper H using t0 over behaviours (v: M::Thing) \
+         forall trace a of M exists trace b of M {{ {WINDOW} }}\n"
+    );
+    let package = checked(&held, &declaration);
+    let outcome =
+        run_universal(&held, &package, &[("pets", &["l", "m"])]).expect("the run is not refused");
+    for member in lamp_members(&held, &package, &held_certificate(outcome)) {
+        assert_eq!(member["states"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            member["witness_set"][0]["states"], member["states"],
+            "{member}"
+        );
+    }
+}
+
+/// As the two-universal case, for the single-existential form: the one lamp
+/// component.
+#[trace("TC-645", "FR-163-AC-1")]
+#[test]
+fn a_single_existential_certificate_member_of_a_released_state_keeps_its_key() {
+    let held = Pets::LAMP.initial();
+    let package = checked(&held, &exists("Thing", WINDOW));
+    let run =
+        run_single(&held, &package, &[("pets", &["l", "m"])]).expect("the run is not refused");
+    let [decided] = run.instances.as_slice() else {
+        panic!("one instance: {}", run.instances.len());
+    };
+    let certificate = decided.certificate.as_ref().expect("a certificate");
+    for member in lamp_members(&held, &package, certificate) {
+        assert_eq!(member["states"].as_array().map(Vec::len), Some(1));
+        assert!(member.get("witness_set").is_none(), "{member}");
+    }
+}
+
+/// The projected (HP-6) product, over ADR-023 section 13's vault started at
+/// `(h, l, busy) = (0, 0, 0)`: `mix` is never enabled and each joint `step`
+/// of equal input `i` sets both `l` to `i`. The window's automaton is in a
+/// different state after positions 0, 1 and 2: the members are the initial
+/// `l = 0` after position 0, and `l = 0` and `l = 1` after each of positions
+/// 1 and 2.
+#[trace("TC-645", "FR-163-AC-1")]
+#[test]
+fn a_projected_certificate_member_of_a_released_state_keeps_its_key() {
+    let world = VaultWorld::busy(
+        Vault::Busy,
+        &[(0, 0, 0)],
+        "hyper NonInterference using inf over behaviours (v: V::Vault) \
+         forall trace a of V forall trace b of V align skip { V::Vault::mix } \
+         match { (if present(a.step.Vault::step.i) and present(b.step.Vault::step.i) \
+         then value(a.step.Vault::step.i) = value(b.step.Vault::step.i) else true) } \
+         { always [0, 2] holds(v.l @ a = v.l @ b) }",
+    );
+    let outcome = world
+        .run(ModelCheckLimits::default(), &Cancel::new())
+        .expect("the run is not refused");
+    let members = accepted_members(
+        &world.package,
+        &world.clause,
+        world.subject(),
+        &held_certificate(outcome),
+    );
+    assert_distinct(&members, 5, 3);
+    for member in &members {
+        assert_eq!(member["states"][0], member["states"][1], "{member}");
+        assert!(member.get("witness_set").is_none(), "{member}");
+    }
+    let vaults: BTreeSet<String> = members
+        .iter()
+        .map(|member| member["states"].to_string())
+        .collect();
+    assert_eq!(vaults.len(), 2, "{members:?}");
 }
 
 /// FR-125-AC-21: the instancing outcomes the engine reports for both forms
@@ -1084,10 +1287,14 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
         )
     };
     let system = ModelSystem::new(subject().simulation).expect("the subject admits");
-    let letters = CheckedHyperLetters::new(&package, clause, vec![&system]).expect("letters");
+    let evaluator_clause = clause.evaluator_view();
+    let letters =
+        CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system]).expect("letters");
+    let evaluator_clause = clause.evaluator_view();
     let run = check_single_existential(
         SingleExistentialRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subject: subject(),
             letters: &letters,
             limits: ModelCheckLimits::default(),
@@ -1185,7 +1392,8 @@ fn a_temporal_item_reports_the_first_refuted_instance_in_universe_order() {
         assert_eq!(label(&item), "refuted", "{}", run.document());
         assert_eq!(
             item["counterexample"]["over_binding"]["identity"],
-            "b",
+            // FSpec FR-181: the UTF-8 byte of the object identity "b".
+            "62",
             "{}",
             run.document()
         );
@@ -1297,13 +1505,16 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     };
     let subject = || world.subject(&["p", "q"], UNLIMITED);
     let system = ModelSystem::new(subject().simulation).expect("admitted");
+    let evaluator_clause = clause.evaluator_view();
     let letters =
-        CheckedHyperLetters::new(&world.package, clause, vec![&system, &system]).expect("letters");
-    let matcher = CheckedStepMatch::new(&world.package, clause);
+        CheckedHyperLetters::new(&world.package, &evaluator_clause, vec![&system, &system])
+            .expect("letters");
+    let matcher = CheckedStepMatch::new(&world.package, &evaluator_clause);
     let limits = ModelCheckLimits::default();
     let mut outcome = check_hyper(
         HyperCheckRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],
             letters: &letters,
             matcher: &matcher,
@@ -1337,7 +1548,10 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     let idle = HyperStep::Model(ModelStep {
         transition,
         post_state: system
-            .state_key(&next, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &next,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a key")
             .0
             .into(),
@@ -1369,6 +1583,7 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
             replay_hyper_trace_tuple(
                 &HyperReplay {
                     clause,
+                    evaluator_clause: clause.evaluator_view(),
                     systems: vec![&system, &system],
                     instance: &[ParameterBinding {
                         parameter: parameter.clone(),

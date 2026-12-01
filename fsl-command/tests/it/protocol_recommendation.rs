@@ -6,6 +6,17 @@ use serde_json::{json, Value};
 
 use crate::cli_contract::{analyze, Case};
 
+/// FSpec closes a step's `State` to `key`, the unpadded base64url of the
+/// state's canonical bytes.
+fn decoded_state(post_state: &Value) -> Value {
+    use base64::Engine;
+    assert_eq!(post_state, &json!({"key": post_state["key"]}));
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(post_state["key"].as_str().expect("a state key"))
+        .expect("unpadded base64url");
+    serde_json::from_slice(&bytes).expect("canonical state bytes")
+}
+
 const SOURCE: &str = include_str!("../../../examples/protocol-recommendation/workflow.native");
 const REQUEST: &str = include_str!("../../../examples/protocol-recommendation/analyze.json");
 const SNAPSHOT: &[u8] = include_bytes!("../../../examples/protocol-recommendation/start.json");
@@ -133,7 +144,7 @@ fn a_recommendation_reaches_the_analyze_counterexample() {
         item["exploration"]["transitions"], "2",
         "one recommendation per application, regardless of possible post-states: {item}"
     );
-    let semantic = |index: usize| &prefix[index]["post_state"]["state"]["semantic"];
+    let semantic = |index: usize| decoded_state(&prefix[index]["post_state"])["semantic"].clone();
     let field = |index: usize| {
         semantic(index)["entries"][0]["value"]["entries"][0]["value"]["fields"][0]["value"]["value"]
             .clone()

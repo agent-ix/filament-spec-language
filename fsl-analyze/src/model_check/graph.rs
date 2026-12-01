@@ -9,6 +9,7 @@
 use std::collections::VecDeque;
 
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_eval::simulation::protocol::ProtocolSystem;
@@ -18,7 +19,6 @@ use fsl_eval::simulation::{
     EncodingRefusal, ExpansionStop, Limit, Limits, Outcome, Permutation, Stats, SymmetryGroup,
     TransitionSystem,
 };
-use fsl_foundation::IdentityLimits;
 use ix_trace_rs::implements;
 use quire_canonical::Encode;
 

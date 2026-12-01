@@ -16,8 +16,8 @@
 //! queued entry a `head` or `tail` selector removed for it.
 
 use filament_exact::{Meter, Value};
-use fsl_semantics::check::ProtocolNodeId;
-use fsl_semantics::check::{ChannelDelivery, ChannelOverflow, LossSelector};
+use filament_semantic_value::protocol::{ChannelDelivery, ChannelOverflow, LossSelector};
+use fsl_semantics::source::ProtocolNodeId;
 
 use super::identity::{
     DeliveryIdentity, MessageOccurrence, ProtocolTransition, QueueEvent, QueueFlow, Removal,

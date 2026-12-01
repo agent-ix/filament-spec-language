@@ -2,13 +2,13 @@
 //! Each analysis route run on a corpus model, read as one [`Verdict`].
 
 use filament_exact::{Cancel, Rational};
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
 };
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::RequestIndex;
 use fsl_replay::statistical::{
     Decision, StatisticalLimits, StatisticalMethod, StatisticalOutcome, TimedSampling,

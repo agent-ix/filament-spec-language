@@ -13,7 +13,7 @@ use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation, Qualifi
 use fsl_package::emit_checked;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::footprint::{derive_footprint, SymbolicLocation};
-use fsl_semantics::check::{CheckedGraph, FormulaNode};
+use fsl_semantics::check::FormulaNode;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_observations, admit_trace_snapshot, AdmissionFailure, AdmittedObservations, ClauseFacts,
@@ -22,6 +22,7 @@ use fsl_semantics::model::observation::{
 };
 use fsl_semantics::model::operation::OperationLookup;
 use fsl_semantics::model::state::StateModel;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 

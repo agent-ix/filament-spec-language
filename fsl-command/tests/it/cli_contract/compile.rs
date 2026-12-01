@@ -59,6 +59,78 @@ fn compile_succeeds_with_one_package_outcome_and_a_checked_package() {
     assert_eq!(package["contract_version"], "filament.checked-package/v2");
 }
 
+/// FR-027-AC-7 (TC-435): a language the command does not admit carries
+/// FR-272's typed unsupported-selection cause in both command projections.
+#[test]
+#[trace("FR-027-AC-7", "TC-435")]
+fn an_unadmitted_language_has_a_typed_selection_cause() {
+    let source = SOURCE.replace("ix:native", "ix:another-language");
+    let (_case, path) = parcel(source.as_bytes());
+    let error = match fsl_command::command::compile_outcome_with_overrides(
+        &path,
+        &RequestOverrides::default(),
+    ) {
+        Ok(_) => panic!("the command refuses an unadmitted language"),
+        Err(error) => error,
+    };
+
+    let value = error.value().expect("the command error serializes");
+    assert_eq!(value["code"], "unknown_language", "{value}");
+    assert_eq!(value["cause"], "unsupported-selection", "{value}");
+
+    let document: Value = serde_json::from_slice(
+        &error
+            .outcome_document(fsl_replay::Operation::Package)
+            .to_bytes()
+            .expect("the outcome serializes"),
+    )
+    .expect("the outcome is JSON");
+    assert_eq!(
+        document["diagnostics"][0]["code"], "unknown_language",
+        "{document}"
+    );
+    assert_eq!(
+        document["diagnostics"][0]["cause"], "unsupported-selection",
+        "{document}"
+    );
+}
+
+/// FR-110-AC-2 (TC-490): an unknown header profile retains its typed
+/// unsupported-selection cause at both command boundaries.
+#[test]
+#[trace("FR-110-AC-2", "TC-490")]
+fn an_unknown_profile_has_a_typed_selection_cause() {
+    let source = SOURCE.replace("filament.value.complete/v1", "test:unknown-profile");
+    let (_case, path) = parcel(source.as_bytes());
+    let error = match fsl_command::command::compile_outcome_with_overrides(
+        &path,
+        &RequestOverrides::default(),
+    ) {
+        Ok(_) => panic!("the command refuses an unknown profile"),
+        Err(error) => error,
+    };
+
+    let value = error.value().expect("the command error serializes");
+    assert_eq!(value["code"], "unknown_profile", "{value}");
+    assert_eq!(value["cause"], "unsupported-selection", "{value}");
+
+    let document: Value = serde_json::from_slice(
+        &error
+            .outcome_document(fsl_replay::Operation::Package)
+            .to_bytes()
+            .expect("the outcome serializes"),
+    )
+    .expect("the outcome is JSON");
+    assert_eq!(
+        document["diagnostics"][0]["code"], "unknown_profile",
+        "{document}"
+    );
+    assert_eq!(
+        document["diagnostics"][0]["cause"], "unsupported-selection",
+        "{document}"
+    );
+}
+
 /// FR-810-AC-3 (`--output`): the override writes the package byte-equal to
 /// the returned package; FR-810-AC-2: a second run over the now-existing
 /// path refuses `invalid-request`, exit 20, and leaves its bytes unchanged.

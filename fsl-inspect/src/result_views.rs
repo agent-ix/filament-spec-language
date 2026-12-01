@@ -3,9 +3,10 @@
 
 use alloc::{string::String, vec::Vec};
 use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{
     diagnostic::{StageFailure, Staged},
-    source::provenance::{OccurrenceKey, SourceRegion},
+    source::provenance::SourceRegion,
 };
 
 use crate::{check_cancel, EntryBudget, InspectCause, InspectLimits, View};
@@ -227,7 +228,7 @@ pub fn inspect_trace<'a>(
 #[derive(Clone, Debug)]
 pub struct StateGraphView<'a, S, T, F> {
     /// Retained states in producer order.
-    pub states: Vec<RetainedStateView<'a, S, F>>,
+    pub states: Vec<RetainedNodeView<'a, S, F>>,
     /// Retained edges in producer order, including duplicates.
     pub transitions: Vec<&'a fsl_analyze::model_check::RetainedEdge<T>>,
     /// The producer's exact completion status.
@@ -238,7 +239,7 @@ pub struct StateGraphView<'a, S, T, F> {
 
 /// The inspection-visible portion of a retained state.
 #[derive(Clone, Debug)]
-pub struct RetainedStateView<'a, S, F> {
+pub struct RetainedNodeView<'a, S, F> {
     /// Live payload, when the producer has not released it.
     pub state: Option<&'a S>,
     /// Canonical state identity bytes.
@@ -269,7 +270,7 @@ pub fn inspect_state_graph<'a, S, T, F, R>(
     let mut states = Vec::with_capacity(exploration.graph.states().len());
     for state in exploration.graph.states() {
         budget.charge(cancel)?;
-        states.push(RetainedStateView {
+        states.push(RetainedNodeView {
             state: state.state.as_ref(),
             key: &state.key,
             depth: state.depth,

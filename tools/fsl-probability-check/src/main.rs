@@ -2,6 +2,7 @@
 //! A separate process boundary around the qualified source-backed checker.
 #![forbid(unsafe_code)]
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
@@ -283,9 +284,15 @@ struct SourceFailure {
     at: Option<fsl_replay::CertificateLocus>,
 }
 
+#[implements("FR-201-AC-86")]
 fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
+    use fsl_replay::ExactProbabilityGraphError as Graph;
     use ProbabilityDocumentError as Document;
     let status = match &error {
+        // FR-201 "Instancing outcomes": refusals of the entry, not stops.
+        ProbabilitySourceError::Document(Document::Graph(
+            Graph::RequiresBound | Graph::ConflictingIdentity,
+        )) => "refused",
         ProbabilitySourceError::Document(Document::Build(issue))
             if matches!(
                 issue.as_ref(),
@@ -402,9 +409,15 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
         ),
         _ => None,
     };
+    let reason = match &error {
+        ProbabilitySourceError::Document(Document::Graph(Graph::ConflictingIdentity)) => {
+            "invalid_runtime_input/conflicting-identity".to_owned()
+        }
+        _ => error.to_string(),
+    };
     serde_json::to_value(SourceFailure {
         status,
-        reason: error.to_string(),
+        reason,
         limit,
         at,
     })

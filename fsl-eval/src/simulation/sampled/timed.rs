@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-253/FR-254: exact conditioning of timed delay laws over enabled windows.
 
+use filament_checked::model::probabilistic::DelayDistribution;
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::check::DelayDistribution;
 use ix_trace_rs::implements;
 
 use super::super::bounds::{exp_neg, ln, significant_floor};
@@ -97,10 +97,10 @@ pub fn draw_timed_delay(
             draw_listed(&delays, &weights, at)
         }
         DelayDistribution::Uniform => draw_uniform(&ranges(windows, None)?, at, q),
-        DelayDistribution::UniformRange { a, b } => {
-            let ranges = ranges(windows, Some((a, b)))?;
+        DelayDistribution::UniformRange { lower, upper } => {
+            let ranges = ranges(windows, Some((lower, upper)))?;
             // A law over `[a, b]` with `a < b` has no mass on points alone.
-            if a < b && !ranges.iter().any(DelayInterval::has_length) {
+            if lower < upper && !ranges.iter().any(DelayInterval::has_length) {
                 return Err(TimedDelayRefusal::NoMass);
             }
             draw_uniform(&ranges, at, q)

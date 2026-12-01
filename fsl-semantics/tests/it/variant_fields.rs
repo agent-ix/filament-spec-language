@@ -14,12 +14,12 @@ use filament_semantic_value::declaration::CompositeShape;
 use fsl_forms::{build_unit, BinaryOperator, BinderQuery, Expression};
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    AssemblyLimits, CheckCause, CheckedGraph, PackageDeclarations, SemanticCheckRefusal,
-    VariantTypeDeclaration,
+    AssemblyLimits, CheckCause, PackageDeclarations, SemanticCheckRefusal, VariantTypeDeclaration,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ValueTypeRef};
 use fsl_semantics::model::intake::{admit_unit, admit_units_with_cancel, package_input};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -1808,7 +1808,10 @@ fn identity_json(reference: &DocumentRef) -> serde_json::Value {
 
 impl Replay {
     /// The facts of a clause over `Account.promote(t: Tier): Tier`.
-    fn promote_facts(&self, kind: fsl_forms::StateClauseKind) -> ClauseFacts {
+    fn promote_facts(
+        &self,
+        kind: filament_semantic_value::temporal::StateClauseKind,
+    ) -> ClauseFacts {
         let account = self
             .declarations
             .types
@@ -1900,7 +1903,7 @@ impl Replay {
         admit_observations(
             self.graph.model_selections(),
             self.graph.scope().types(),
-            &self.promote_facts(fsl_forms::StateClauseKind::Postcondition),
+            &self.promote_facts(filament_semantic_value::temporal::StateClauseKind::Postcondition),
             &self.packages,
             ModelNormalizationLimits::default(),
             &Provisions {

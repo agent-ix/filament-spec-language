@@ -28,6 +28,7 @@ mod bare_native_members;
 #[cfg(feature = "test-support")]
 mod business_meanings;
 mod check_mode;
+mod checked_term_privacy;
 #[cfg(feature = "test-support")]
 mod checker_rulings;
 mod child_composite;
@@ -89,6 +90,8 @@ mod model_systems_resolve;
 mod model_unit_identity;
 mod model_unit_inheritance;
 mod model_unit_input;
+#[cfg(feature = "test-support")]
+mod model_view_rows;
 mod moved_item_paths;
 mod named_population;
 mod narrowing_conversions;

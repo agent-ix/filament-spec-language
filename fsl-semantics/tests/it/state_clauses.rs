@@ -15,20 +15,19 @@ use std::collections::BTreeMap;
 
 use filament_checked::node::NodeKind;
 use filament_exact::ValueType;
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_forms::StateClauseKind;
-use fsl_foundation::bound::DomainKey;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{
-    AssemblyCause, AssemblyError, CheckCause, CheckedGraph, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{AssemblyCause, AssemblyError, CheckCause, SemanticCheckRefusal};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::clause_observation::Observation;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::model_operations::{
@@ -433,7 +432,8 @@ fn a_complete_function_does_not_enable_integer_operators_in_a_state_only_clause(
         admit_and_assemble_with_body(&document, body).expect("assembly succeeds");
     assert_eq!(declarations.functions.len(), 1);
     assert_eq!(declarations.state_clauses.len(), 1);
-    declarations.state_clauses[0].selection.identity = "filament.state.finite/v1".to_owned();
+    declarations.state_clauses[0].selection.selection.identity =
+        "filament.state.finite/v1".to_owned();
     let refusals = declarations
         .check(
             CheckMode::Linked,

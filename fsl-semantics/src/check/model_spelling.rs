@@ -23,7 +23,7 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use ix_trace_rs::implements;
 
 use super::lowering::AdmittedModel;
-use crate::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::DomainPackageRef;
 
 /// What one package-owned type name `M::T` names.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

@@ -3761,10 +3761,10 @@ fn the_tso_race_freedom_item_has_source_and_package_route_parity() {
 #[trace("TC-2506", "FR-882-AC-5")]
 #[test]
 fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
+    use filament_semantic_value::memory::MemoryModelName;
     use fsl_eval::model_subject::ProtocolSubject;
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::simulation::protocol::{MemorySelection, ProtocolSystem, ResolvedMemory, Tso};
-    use fsl_foundation::MemoryModelName;
     use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
