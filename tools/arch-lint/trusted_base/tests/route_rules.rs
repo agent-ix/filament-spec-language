@@ -66,6 +66,37 @@ fn actual_aliased_and_transitive_calls_share_one_rule() {
 
 #[trace("FR-1051-AC-20")]
 #[test]
+fn shadowed_bindings_and_uncalled_local_functions_are_not_the_owner() {
+    for body in [
+        "let closed = |n| n>=0; closed(n)",
+        "let alias = |n| n>=0; if let Some(closed) = Some(alias) { closed(n) } else {false}",
+        "match Some(|n|n>=0) { Some(closed)=>closed(n), None=>false }",
+        "for closed in [|n|n>=0] { return closed(n); } false",
+        "fn never_called(n:i32)->bool{closed(n)} n>=0",
+        "fn closed(n:i32)->bool{n>=0} closed(n)",
+    ] {
+        let outcome = run(&format!(
+            "pub fn closed(n:i32)->bool{{n>=0}}
+            pub fn source(n:i32)->bool{{{body}}} pub fn package(n:i32)->bool{{{body}}}"
+        ));
+        assert!(!outcome.passed(), "{body}");
+        assert!(
+            outcome
+                .findings
+                .iter()
+                .any(|line| line.contains("does not call the shared owner")),
+            "{}",
+            outcome.report()
+        );
+    }
+    let parameter = run("pub fn closed(n:i32)->bool{n>=0}
+        pub fn source(closed:fn(i32)->bool,n:i32)->bool{closed(n)}
+        pub fn package(closed:fn(i32)->bool,n:i32)->bool{closed(n)}");
+    assert!(!parameter.passed(), "{}", parameter.report());
+}
+
+#[trace("FR-1051-AC-20")]
+#[test]
 fn a_rule_owner_must_exist_once_on_the_checker_side() {
     for (owner, expected) in [
         ("", "has 0 definitions"),

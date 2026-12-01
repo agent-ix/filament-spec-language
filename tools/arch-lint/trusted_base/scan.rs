@@ -362,6 +362,114 @@ macro_rules! unless_test_only {
 }
 
 impl<'ast> Visit<'ast> for Scanner<'_> {
+    fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
+        if self.collect_calls {
+            if let Some(scope) = self.blocks.last_mut() {
+                scope
+                    .names
+                    .insert(node.ident.to_string(), Resolved::Unknown);
+            }
+        }
+        syn::visit::visit_pat_ident(self, node);
+    }
+
+    fn visit_local(&mut self, node: &'ast syn::Local) {
+        if is_test_only(&node.attrs) {
+            return;
+        }
+        if !self.collect_calls {
+            syn::visit::visit_local(self, node);
+            return;
+        }
+        // A let binding is not in scope in its own initializer or else arm.
+        if let Some(initializer) = &node.init {
+            self.visit_expr(&initializer.expr);
+            if let Some((_, diverge)) = &initializer.diverge {
+                self.visit_expr(diverge);
+            }
+        }
+        self.visit_pat(&node.pat);
+    }
+
+    fn visit_arm(&mut self, node: &'ast syn::Arm) {
+        if is_test_only(&node.attrs) {
+            return;
+        }
+        if self.collect_calls {
+            self.blocks.push(BlockScope::default());
+        }
+        syn::visit::visit_arm(self, node);
+        if self.collect_calls {
+            self.blocks.pop();
+        }
+    }
+
+    fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
+        if self.collect_calls {
+            self.blocks.push(BlockScope::default());
+        }
+        syn::visit::visit_expr_closure(self, node);
+        if self.collect_calls {
+            self.blocks.pop();
+        }
+    }
+
+    fn visit_expr_let(&mut self, node: &'ast syn::ExprLet) {
+        if !self.collect_calls {
+            syn::visit::visit_expr_let(self, node);
+            return;
+        }
+        self.visit_expr(&node.expr);
+        self.visit_pat(&node.pat);
+    }
+
+    fn visit_expr_if(&mut self, node: &'ast syn::ExprIf) {
+        if !self.collect_calls {
+            syn::visit::visit_expr_if(self, node);
+            return;
+        }
+        self.blocks.push(BlockScope::default());
+        self.visit_expr(&node.cond);
+        self.visit_block(&node.then_branch);
+        self.blocks.pop();
+        if let Some((_, branch)) = &node.else_branch {
+            self.visit_expr(branch);
+        }
+    }
+
+    fn visit_expr_while(&mut self, node: &'ast syn::ExprWhile) {
+        if !self.collect_calls {
+            syn::visit::visit_expr_while(self, node);
+            return;
+        }
+        self.blocks.push(BlockScope::default());
+        self.visit_expr(&node.cond);
+        self.visit_block(&node.body);
+        self.blocks.pop();
+    }
+
+    fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
+        if !self.collect_calls {
+            syn::visit::visit_expr_for_loop(self, node);
+            return;
+        }
+        self.visit_expr(&node.expr);
+        self.blocks.push(BlockScope::default());
+        self.visit_pat(&node.pat);
+        self.visit_block(&node.body);
+        self.blocks.pop();
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        if self.collect_calls {
+            self.blocks.push(BlockScope::default());
+        }
+        syn::visit::visit_impl_item_fn(self, node);
+        if self.collect_calls {
+            self.blocks.pop();
+        }
+    }
+
     fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
         if self.collect_calls {
             if let syn::Expr::Path(path) = node.func.as_ref() {
@@ -389,10 +497,8 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         syn::visit::visit_expr_call(self, node);
     }
 
-    unless_test_only!(visit_local, syn::Local);
     unless_test_only!(visit_field, syn::Field);
     unless_test_only!(visit_variant, syn::Variant);
-    unless_test_only!(visit_arm, syn::Arm);
     unless_test_only!(visit_expr_block, syn::ExprBlock);
 
     // Of attribute and visibility paths, FR-1051 reads only the function
@@ -408,10 +514,21 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
         match item {
             syn::Item::Fn(node) => {
+                // An uncalled nested function is not a call by its enclosing
+                // route; local-function dispatch is not resolved by this index.
+                if self.collect_calls && !self.within.is_empty() {
+                    return;
+                }
+                if self.collect_calls {
+                    self.blocks.push(BlockScope::default());
+                }
                 let name = node.sig.ident.to_string();
                 self.named(&name, None, |scanner| {
                     syn::visit::visit_item(scanner, item);
                 });
+                if self.collect_calls {
+                    self.blocks.pop();
+                }
             }
             syn::Item::Struct(syn::ItemStruct { ident, .. })
             | syn::Item::Enum(syn::ItemEnum { ident, .. })
@@ -504,6 +621,13 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     fn visit_block(&mut self, node: &'ast syn::Block) {
         let mut scope = BlockScope::default();
         for statement in &node.stmts {
+            if self.collect_calls {
+                if let syn::Stmt::Item(syn::Item::Fn(function)) = statement {
+                    scope
+                        .names
+                        .insert(function.sig.ident.to_string(), Resolved::Unknown);
+                }
+            }
             let syn::Stmt::Item(syn::Item::Use(declaration)) = statement else {
                 continue;
             };
