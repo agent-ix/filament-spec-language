@@ -4063,7 +4063,11 @@ mod tests {
                 crate::spine::default_accounting(0),
             ),
         ));
-        let mut cases: Vec<(&str, usize, usize)> = Vec::new();
+        let mut cases: Vec<(&str, u128, u128)> = Vec::new();
+        fn replay_size(replay: &ReplayResult) -> u128 {
+            u128::try_from(crate::result::measured_encoded_bytes(replay))
+                .expect("a retained usize byte count fits u128")
+        }
         let mut check = |name, before: &BackendProviderSource, after: &BackendProviderSource| {
             cases.push((
                 name,
@@ -4199,8 +4203,8 @@ mod tests {
         };
         cases.push((
             "input resolved regions Vec",
-            crate::result::measured_encoded_bytes(&input(Vec::new())),
-            crate::result::measured_encoded_bytes(&input(vec![region])),
+            replay_size(&input(Vec::new())),
+            replay_size(&input(vec![region])),
         ));
 
         let disagreeing = |cause: &str, is_witness: bool| {
@@ -4245,8 +4249,8 @@ mod tests {
         ] {
             cases.push((
                 name,
-                crate::result::measured_encoded_bytes(&disagreeing("x", is_witness)),
-                crate::result::measured_encoded_bytes(&disagreeing("xx", is_witness)),
+                replay_size(&disagreeing("x", is_witness)),
+                replay_size(&disagreeing("xx", is_witness)),
             ));
         }
 
@@ -4282,11 +4286,7 @@ mod tests {
                     )
                 }
             };
-            cases.push((
-                name,
-                crate::result::measured_encoded_bytes(&replay("9")),
-                crate::result::measured_encoded_bytes(&replay("99")),
-            ));
+            cases.push((name, replay_size(&replay("9")), replay_size(&replay("99"))));
         }
 
         for (name, before, after) in cases {
