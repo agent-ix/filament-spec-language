@@ -153,3 +153,71 @@ fn extension_missing_typed_node_schema_has_input_locus_and_controls_keep_source_
     assert_eq!(malformed["stage"], "request", "{malformed}");
     assert!(malformed["details"].get("locus").is_none(), "{malformed}");
 }
+
+fn assert_extension_pointer(directory: &std::path::Path, document: Value, expected: &str) {
+    let request_path = write_request(directory, true);
+    std::fs::write(
+        directory.join("retention-definition-missing-member.json"),
+        serde_json::to_vec(&document).unwrap(),
+    )
+    .unwrap();
+    let error = command::compile_outcome(&request_path)
+        .err()
+        .expect("malformed extension definition refuses");
+    let result = refusal(&error);
+    assert_eq!(result["code"], "invalid_package", "{result}");
+    assert_eq!(result["cause"], "missing-member", "{result}");
+    assert_eq!(result["stage"], "assembly", "{result}");
+    assert_eq!(result["details"]["locus"]["pointer"], expected, "{result}");
+}
+
+#[test]
+#[trace("FR-660-AC-3", "TC-1741")]
+fn nested_extension_missing_members_point_to_the_exact_document_member() {
+    let directory = tempfile::tempdir().unwrap();
+    let cases = [
+        (
+            json!({"grammar_schema":{"productions":[]},"typed_node_schema":{"nodes":[]}}),
+            "/grammar_schema/productions/0",
+        ),
+        (
+            json!({"grammar_schema":{"productions":[{"keyword":"retention","clauses":["subject",null]}]},"typed_node_schema":{"nodes":[]}}),
+            "/grammar_schema/productions/0/clauses/1",
+        ),
+        (
+            json!({"grammar_schema":{"productions":[{"keyword":"retention","clauses":[]}]},"typed_node_schema":{"nodes":[{"keyword":"retention","node_kind":"retention","clauses":[{"type":"Text"}]}]}}),
+            "/typed_node_schema/nodes/0/clauses/0/name",
+        ),
+        (
+            json!({"grammar_schema":{"productions":[{"keyword":"retention","clauses":[]}]},"typed_node_schema":{"nodes":[]}}),
+            "/typed_node_schema/nodes/0",
+        ),
+        (
+            json!({"grammar_schema":{"productions":[{"keyword":"retention","clauses":[]}]},"typed_node_schema":{"nodes":[{"keyword":"retention","clauses":[]}]}}),
+            "/typed_node_schema/nodes/0/node_kind",
+        ),
+        (
+            json!({"grammar_schema":{"productions":[{"keyword":"retention","clauses":["subject"]}]},"typed_node_schema":{"nodes":[{"keyword":"retention","node_kind":"retention","clauses":[]}]}}),
+            "/typed_node_schema/nodes/0/clauses/0",
+        ),
+        (
+            json!({"grammar_schema":{"productions":[{"keyword":"retention","clauses":["subject"]}]},"typed_node_schema":{"nodes":[{"keyword":"retention","node_kind":"retention","clauses":[{"name":"subject"}]}]}}),
+            "/typed_node_schema/nodes/0/clauses/0/type",
+        ),
+        (
+            json!({"grammar_schema":{"productions":[{"keyword":"retention","clauses":["subject"]}]},"typed_node_schema":{"nodes":[{"keyword":"retention","node_kind":"retention","clauses":[{"name":"subject","type":"Text"},{"name":"extra","type":"Text"}]}]}}),
+            "/grammar_schema/productions/0/clauses/1",
+        ),
+        (
+            json!({"grammar_schema":{"productions":[{"keyword":"retention","clauses":[]}]},"typed_node_schema":{"nodes":[{"keyword":"retention","node_kind":"retention","clauses":[]},{"keyword":"orphan","node_kind":"orphan","clauses":[]}]}}),
+            "/grammar_schema/productions/1",
+        ),
+        (
+            json!({"grammar_schema":{"productions":[{"keyword":"retention","clauses":[]}]},"typed_node_schema":{"nodes":[{"keyword":"retention","node_kind":"retention","clauses":"not-an-array"}]}}),
+            "/typed_node_schema/nodes/0/clauses",
+        ),
+    ];
+    for (document, pointer) in cases {
+        assert_extension_pointer(directory.path(), document, pointer);
+    }
+}

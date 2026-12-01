@@ -3491,45 +3491,14 @@ fn extension_missing_member_locus(
     request: &wire::CompileRequest,
     request_operand: &str,
 ) -> Option<fsl_replay::OutcomeLocus> {
-    use fsl_semantics::library::extension::{ExtensionRefusal, MissingMember};
+    use fsl_semantics::library::extension::ExtensionRefusal;
 
-    let (definition, pointer) = match refusal {
+    let (definition, input_pointer) = match refusal {
         fsl_replay::spine::CompileRefusal::Extension(ExtensionRefusal::MissingMember {
             definition,
-            member,
-        }) => {
-            let pointer = match member {
-                MissingMember::GrammarSchema => "/grammar_schema".to_owned(),
-                MissingMember::TypedNodeSchema => "/typed_node_schema".to_owned(),
-                MissingMember::Production => "/grammar_schema/productions".to_owned(),
-                MissingMember::ProductionKeyword { index } => {
-                    format!("/grammar_schema/productions/{index}/keyword")
-                }
-                // The refusal retains the clause index and production keyword,
-                // but not the production index. Point to the containing array.
-                MissingMember::ProductionClauseName { .. } => {
-                    "/grammar_schema/productions".to_owned()
-                }
-                // The refusal retains the clause index and keyword, but not
-                // the node index. Point to the containing node array.
-                MissingMember::EntryClauseName { .. } => "/typed_node_schema/nodes".to_owned(),
-                MissingMember::EntryKeyword { index } => {
-                    format!("/typed_node_schema/nodes/{index}/keyword")
-                }
-                MissingMember::NodeEntry { .. } => "/typed_node_schema/nodes".to_owned(),
-                MissingMember::NodeKind { .. }
-                | MissingMember::ClauseEntry { .. }
-                | MissingMember::ClauseType { .. }
-                | MissingMember::UnlistedClause { .. } => "/typed_node_schema/nodes".to_owned(),
-                MissingMember::ProductionForEntry { .. } => {
-                    "/grammar_schema/productions".to_owned()
-                }
-                // Schema-shape errors can originate at any nested member; the
-                // empty RFC 6901 pointer names the malformed input document.
-                MissingMember::SchemaShape(_) => String::new(),
-            };
-            (definition, pointer)
-        }
+            input_pointer,
+            ..
+        }) => (definition, input_pointer),
         _ => return None,
     };
     let source = request.extensions.iter().find(|extension| {
@@ -3538,7 +3507,7 @@ fn extension_missing_member_locus(
     Some(fsl_replay::OutcomeLocus::Input {
         operand: request_operand.to_owned(),
         member: Some(source.file.clone()),
-        pointer: Some(pointer),
+        pointer: Some(input_pointer.clone()),
     })
 }
 
