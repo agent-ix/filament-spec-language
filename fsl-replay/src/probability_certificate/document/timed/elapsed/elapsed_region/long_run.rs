@@ -59,6 +59,7 @@ impl Frame {
         self.begin_plan(caps, 0, budget)
     }
 
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
     fn begin_plan(&self, caps: &[u64], bound: u64, budget: &mut Budget<'_>) -> Result<Self, Error> {
         if self.commit.is_some() {
             return Err(unavailable());
@@ -586,6 +587,7 @@ impl SourceGraph {
     /// Derive finite physical flow-to-lock from the complete source row. A
     /// selected policy, a virtual recurrent wait or a zero-only component is
     /// never consulted to establish a lock.
+    #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
     fn physical_lock_keys(
         &self,
         timed: &TimedSystem<'_, '_>,
@@ -636,6 +638,7 @@ impl SourceGraph {
     /// Check source-complete Bellman bounds and a proper selected routing
     /// toward independently accepting committed components or physical locks.
     /// No selected recurrent behavior defines either target class.
+    #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
     fn check_routing(
         &self,
         timed: &TimedSystem<'_, '_>,
@@ -1345,6 +1348,12 @@ fn enumerate_every_free(
     enumerate_every(timed_system, claim, scale, caps, budget)
 }
 
+#[implements(
+    "FR-921-AC-33",
+    "FR-196-AC-30",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18"
+)]
 fn enumerate_every(
     timed_system: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
@@ -1894,6 +1903,7 @@ fn physical_choices(
 /// Complete original current-draw law before actual clock qualification.
 /// Given windows and lawful-cell trees reuse this source owner, retaining
 /// disabled guard parts and every physical post effect for later checking.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
 fn physical_templates(
     frame: &Frame,
     timed: &TimedSystem<'_, '_>,
@@ -2054,6 +2064,7 @@ fn physical_templates(
 /// Decode the full canonical Schedule through the existing admitted pending
 /// owner, using an empty temporary draw only to project a scheduled identity.
 /// No source Operation node or current random draw is created by this helper.
+#[implements("FR-196-AC-25", "FR-921-AC-33", "FSpec-FR-725-AC-14")]
 fn schedule_of_transition(
     timed: &TimedSystem<'_, '_>,
     scheduled: &filament_semantic_value::model_transition::ModelTransition,

@@ -2660,6 +2660,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// The place at index `place` as an opaque `clock_place` document.
+    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
     fn place_enc(&self, place: usize) -> Option<super::encode::Enc> {
         let place = self.places.get(place)?;
         let field = self.model?.clock(place.clock)?;
@@ -2689,6 +2690,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// # Errors
     /// Unknown original places and the caller's cancellation, storage, work,
     /// integer-representation, byte-limit or allocator refusal remain typed.
+    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
     pub fn clock_place_identity_bytes_with_budget(
         &self,
         place: usize,
@@ -3843,6 +3845,7 @@ fn is_case(value: &filament_exact::Value, case: &str) -> bool {
 /// One step of a clock place's path in the state key's byte form: a
 /// field by name, a union case by name, a slot by its index, taken from
 /// `slots` in path order.
+#[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
 fn place_step_enc<'s>(
     step: &PlaceStep,
     slots: &mut impl Iterator<Item = &'s usize>,

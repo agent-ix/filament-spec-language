@@ -8,6 +8,7 @@ use fsl_replay::{
     ClaimClock, ClockPlace, Corner, ProbabilityDocumentError, ProbabilityKeyAdmission,
     ProbabilityProductKey, RegionClock, RegionKey,
 };
+use ix_trace_rs::implements;
 
 use super::Position;
 
@@ -21,6 +22,7 @@ pub(super) struct NativeKeys<'a> {
 }
 
 impl<'a> NativeKeys<'a> {
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
     pub(super) fn new(
         timed: &TimedSystem<'_, '_>,
         caps: &'a [u64],
@@ -59,6 +61,7 @@ impl<'a> NativeKeys<'a> {
 
     /// Only geometry comes from the producer. Metadata is encoded by its
     /// original native owner under the same caller admission as the key.
+    #[implements("FR-196-AC-28", "FR-204-AC-45", "FR-922-AC-14")]
     pub(super) fn key(
         &self,
         timed: &TimedSystem<'_, '_>,

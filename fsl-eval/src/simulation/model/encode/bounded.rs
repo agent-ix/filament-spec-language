@@ -1077,6 +1077,7 @@ pub(crate) fn node_bytes(
 
 /// Emit the same original clock-place projection through this existing scope;
 /// no retained Enc tree or default String is constructed first.
+#[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
 pub(crate) fn clock_place_bytes(
     object: &filament_exact::ObjectReference,
     field: &DeclarationKey,

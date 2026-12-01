@@ -4,6 +4,7 @@
 use super::{unavailable, Budget, Error, SourceGraph};
 use crate::ProbabilityProductKey;
 use filament_exact::{Integer, Rational};
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(super) struct Continuations {
@@ -19,6 +20,7 @@ pub(super) struct Continuations {
 /// Consume only the complete independently reconstructed source graph. No
 /// value, P bit, authored fairness constraint or transported policy is read.
 /// Missing physical progress is reported separately from proven source locks.
+#[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
 pub(super) fn classify(
     graph: &SourceGraph,
     budget: &mut Budget<'_>,

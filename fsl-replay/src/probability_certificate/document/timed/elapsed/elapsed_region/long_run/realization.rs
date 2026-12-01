@@ -4,6 +4,7 @@
 use super::{approximation, law_cell, unavailable, AcceptingComponent, Budget, Error, SourceGraph};
 use crate::LongRunProbabilityComponent;
 use filament_exact::{Integer, Rational};
+use ix_trace_rs::implements;
 
 pub(super) struct GeometricController {
     pub(super) finite: approximation::FiniteApproximation,
@@ -16,6 +17,7 @@ pub(super) struct GeometricController {
 /// Source graph/law/activation completeness and top routing are separate
 /// prerequisites. This constructs an actual finite controller and error
 /// schedule; it is not a public certificate-check acceptance entry.
+#[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
 pub(super) fn controller(
     graph: &SourceGraph,
     component: &AcceptingComponent,
@@ -81,6 +83,7 @@ impl GeometricController {
     /// Actual carries preserve old absolute origins; every integral reset or
     /// Fresh write uses this chosen event timestamp minus its original value,
     /// so the same error bound holds simultaneously for every future post.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
     pub(super) fn assignment(
         &mut self,
         cell: &law_cell::LawCell,

@@ -808,6 +808,7 @@ pub(super) fn reconstructed_components(
 /// adapter. Timed source graphs retain complete Schedule selectors; legacy
 /// graphs keep their original ScheduledIdentity wrapper and behavior.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-1041-AC-6", "FR-921-AC-33", "FR-924-AC-10")]
 pub(super) fn reconstructed_components_by<I: PartialEq>(
     nodes: &[FairGraphState<I>],
     obligations: &[FairObligation<I>],

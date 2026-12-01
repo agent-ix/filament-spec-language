@@ -661,6 +661,7 @@ impl RegionKey {
         clippy::too_many_arguments,
         reason = "One native key combines its existing geometry, original metadata and caller admission."
     )]
+    #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
     pub fn encode_general_from_canonical_with_budget(
         &self,
         control: &GeneralLongRunControl,

@@ -16,6 +16,7 @@
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, ObjectReference, Rational};
 use fsl_semantics::check::CheckedPredicate;
+use ix_trace_rs::implements;
 
 use super::super::state_predicate::PredicateReading;
 use super::super::walk::stop;
@@ -298,6 +299,7 @@ impl TimedSystem<'_, '_> {
     /// `runtime_invariant`/`established-invariant-broken` for a
     /// clock-reading predicate with no `over` binding, or a constraint on a
     /// clock the bound object does not hold.
+    #[implements("FR-921-AC-33")]
     pub fn claim_readings(
         &self,
         state: &TimedState,
@@ -316,6 +318,7 @@ impl TimedSystem<'_, '_> {
     ///
     /// # Errors
     /// As [`Self::claim_readings`] and the original bound predicate reader.
+    #[implements("FR-875-AC-9", "FR-875-AC-10", "FR-921-AC-33")]
     pub fn claim_readings_bound_with_cancel(
         &self,
         state: &TimedState,

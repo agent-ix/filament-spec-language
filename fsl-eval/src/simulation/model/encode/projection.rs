@@ -661,6 +661,7 @@ pub(super) fn clock_place_step(step: &PlaceStep, slot: Option<usize>) -> Enc {
 
 /// The original clock selector's one field/path projection, consumed by the
 /// retained legacy sink and the caller-admitted canonical sink alike.
+#[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
 pub(super) fn project_clock_place<S: ValueSink>(
     sink: &mut S,
     object: &ObjectReference,
@@ -689,6 +690,7 @@ pub(super) fn project_clock_place<S: ValueSink>(
     })
 }
 
+#[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
 fn project_clock_place_step<S: ValueSink>(
     sink: &mut S,
     step: &PlaceStep,

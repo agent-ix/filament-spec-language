@@ -5,12 +5,14 @@
 use super::{zone_error, Budget, Error, LawCell};
 use crate::certificate::zone::Zone;
 use filament_exact::{Integer, Rational};
+use ix_trace_rs::implements;
 use num_integer::Integer as _;
 
 /// Replace the relative plan origin by a live absolute anchor A. Old source
 /// coordinate M-age becomes M+reset_time, and proposal coordinate M+delay
 /// becomes M+event_time. This keeps the existing nonnegative Zone owner and
 /// makes simultaneous old-origin carries and integral resets nonexpansive.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 fn anchored(cell: &LawCell, budget: &mut Budget<'_>) -> Result<Zone, Error> {
     let old = cell.relation.dim();
     let dim = old.checked_add(1).ok_or(Error::KeySizeOverflow)?;
@@ -49,6 +51,7 @@ fn anchored(cell: &LawCell, budget: &mut Budget<'_>) -> Result<Zone, Error> {
 /// All are absolute scaled timestamps with the common M shift. The caller
 /// retains the error bound over original all-zero history and chooses eta
 /// only after its own finite covered controller's positive elapsed rate.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn assignment(
     cell: &LawCell,
     endpoint: &[Rational],

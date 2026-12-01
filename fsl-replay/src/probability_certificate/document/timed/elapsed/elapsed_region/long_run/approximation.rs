@@ -4,6 +4,7 @@
 use super::{numerical, unavailable, AcceptingComponent, Budget, Error, SourceGraph};
 use crate::{LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent, ProductAction};
 use filament_exact::{Integer, Rational};
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 pub(super) struct FiniteApproximation {
@@ -15,6 +16,12 @@ pub(super) struct FiniteApproximation {
     pub(super) rate: Rational,
 }
 
+#[implements(
+    "FR-921-AC-33",
+    "FR-924-AC-10",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-22"
+)]
 pub(super) fn construct(
     graph: &SourceGraph,
     component: &AcceptingComponent,

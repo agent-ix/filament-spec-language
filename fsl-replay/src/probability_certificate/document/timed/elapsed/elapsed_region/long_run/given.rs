@@ -5,6 +5,7 @@ use super::{physical_choices, physical_templates, unavailable, Budget, Error, Fr
 use crate::{ClockPlace, Schedule};
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::TimedSystem;
+use ix_trace_rs::implements;
 use num_traits::ToPrimitive;
 
 pub(super) struct Racer {
@@ -15,6 +16,7 @@ pub(super) struct Racer {
 /// Exact integer delay on the independently reconstructed full source LCD.
 /// Geometry remains owned by CheckerRegion; no rounded valuation is read as
 /// source enabledness. This is also used for original window conditioning.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn after_integral_delay(
     frame: &Frame,
     timed: &TimedSystem<'_, '_>,
@@ -91,6 +93,7 @@ pub(super) fn after_integral_delay(
 /// no-operation window, retaining every positive support point. Current
 /// argument draws/posts are reconstructed at the delayed actual region;
 /// they are not sampled during this public Given draw.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn conditioned_racers(
     ready: &Frame,
     timed: &TimedSystem<'_, '_>,
@@ -215,6 +218,7 @@ pub(super) fn conditioned_racers(
 /// Enumerate the entire current public vector, with the product of the
 /// original conditioned masses. Empty G is retained for all-free completion;
 /// no probability is introduced across any distinct free assignments.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn public_vectors(
     racers: &[Racer],
     budget: &mut Budget<'_>,
@@ -272,6 +276,7 @@ use crate::{ProbabilityProductKey, ProductAction};
 
 /// One automatic draw row, named by the native owner's first canonical
 /// Given representative. The row is not a fired operation or observation.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn draw_public(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
@@ -347,6 +352,7 @@ pub(super) fn draw_public(
 /// Pure Given plans have exactly one full completion for each public vector.
 /// Mixed-source free completions enter the same Fire/Wait stage only after
 /// their whole strict source-law cells and causal post trees are checked.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn commit_fixed_race(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
@@ -443,6 +449,7 @@ pub(super) fn commit_fixed_race(
 
 /// A fixed current Given plan cannot idle, redraw or initiate another race.
 /// Virtual transitions carry its immutable original Fire reference.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn wait(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
@@ -512,6 +519,7 @@ pub(super) fn wait(
 /// Every original due identity offers its current random draw law. The
 /// scheduler selects an identity before that draw, then a physical post
 /// after it. Remaining due identities always reference the ORIGINAL Fire.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn dispatch(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
@@ -586,6 +594,7 @@ pub(super) fn dispatch(
     Ok(())
 }
 
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn tied(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
@@ -625,6 +634,7 @@ pub(super) fn tied(
     )
 }
 
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
 pub(super) fn is_given(timed: &TimedSystem<'_, '_>, operation: &str) -> bool {
     timed
         .system()
@@ -647,6 +657,7 @@ use super::law_cell::{self, LawCell};
 /// Authenticate the WHOLE current Given plan's original source relation,
 /// including every racer's proposal window, every positive current draw and
 /// all feasible causal posts, before permitting closure at either corner.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 fn fixed_law(
     ready: &Frame,
     fire: &Frame,
@@ -776,6 +787,7 @@ fn fixed_law(
 }
 
 // Append to given.rs. Entire ordered tie tree is reconstructed before closure.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 fn ordered_tree(
     cell: &mut LawCell,
     prefire: &Frame,

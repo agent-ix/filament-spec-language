@@ -6,9 +6,11 @@ use crate::ActivationPhase;
 use filament_exact::{ObjectReference, Value, ValueType};
 use fsl_eval::simulation::model::{ModelSystem, PredicateReading, TimedSystem};
 use fsl_semantics::check::{CheckedProbabilisticClaim, ClaimActivation, ProbForm, Weighting};
+use ix_trace_rs::implements;
 
 /// Resolve through the original ModelSystem instance owner. The original
 /// NoInitial/NoInstance outcome is retained instead of inventing a binding.
+#[implements("FR-125-AC-9", "FR-875-AC-9", "FR-921-AC-33")]
 pub(super) fn references(
     system: &ModelSystem<'_>,
     value_type: &ValueType,
@@ -60,6 +62,7 @@ pub(super) fn references(
 /// position whose guard holds switches permanently to Active and reads P at
 /// that same physical position. Calling this on wait/draw/dispatch is forbidden
 /// by the stage graph: those transitions copy the context unchanged.
+#[implements("FR-875-AC-9", "FR-875-AC-10", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
 pub(super) fn observation(
     frame: &Frame,
     timed: &TimedSystem<'_, '_>,

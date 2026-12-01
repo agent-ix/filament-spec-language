@@ -1121,6 +1121,7 @@ where
 }
 
 /// Construct keys from the original source owners without JSON staging.
+#[implements("FR-196-AC-28", "FR-196-AC-30", "FR-204-AC-45")]
 pub(super) fn every_free_native<'b, 's, 'm, 'a>(
     system: &'s ModelSystem<'m>,
     timed: &'b TimedSystem<'s, 'm>,

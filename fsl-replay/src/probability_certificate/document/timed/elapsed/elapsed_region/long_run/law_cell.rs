@@ -625,6 +625,7 @@ impl LawCell {
         }))
     }
     // Insert in the existing LawCell impl. Source law/strictness is already checked.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
     pub(super) fn closed_corners(
         &self,
         ages: &[Age],
@@ -679,6 +680,7 @@ impl LawCell {
     // Insert in the existing LawCell impl.
     /// Check whole-source-region feasibility by exact DBM projection, rather
     /// than treating one concrete representative as an availability witness.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
     pub(super) fn covers_ready(
         &self,
         region: &CheckerRegion,
@@ -714,6 +716,7 @@ impl LawCell {
     }
 
     // Insert inside LawCell impl; add `mod causal_assignment;` to law_cell.rs.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
     pub(super) fn realize_assignment(
         &self,
         endpoint: &[Rational],
