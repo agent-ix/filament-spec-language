@@ -166,7 +166,9 @@ and `FR-621`'s outcome document is unchanged.
 A selected payload-bearing model variant SHALL use its authenticated joined
 `model_unions` row as its package model-input form, as the tuple-payload case
 of AC-30 requires. A complete joined union row SHALL satisfy the variant
-form gate alongside the existing payload-free model-enumeration shape. A
+form gate alongside the existing payload-free model-enumeration shape. The
+same `model/variant_type` wire form can represent a source union; its
+authenticated `source_unions` row SHALL satisfy this gate as well. A
 missing, foreign or inconsistent row SHALL retain native admission's refusal;
 no unjoined variant or source fallback is admitted by this reading.
 
