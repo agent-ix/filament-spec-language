@@ -141,7 +141,7 @@ pub mod imports;
 pub(crate) mod imports;
 pub(crate) mod ir;
 mod key_order;
-pub use key_order::node_keys_within;
+pub use key_order::{node_keys_within, SourceUseKeyOrder};
 mod layer;
 pub(crate) mod lowering;
 pub(crate) use assemble::variant_type_declarations;

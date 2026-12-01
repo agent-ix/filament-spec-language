@@ -11,7 +11,7 @@ use filament_contract_model::{
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_semantics::check::{SourceUseBudget, SourceUseLocus};
+use fsl_semantics::check::{SourceUseBudget, SourceUseKeyOrder, SourceUseLocus};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -26,7 +26,7 @@ pub(crate) trait UseProducerBudget: SourceUseBudget<Error = EmitRefusal> {
 }
 
 struct SourceEntry {
-    key: NodeKey,
+    key: usize,
     original: usize,
 }
 
@@ -34,6 +34,8 @@ struct SourceEntry {
 pub(super) struct UseGraph<'a> {
     pub nodes: &'a [filament_contract_model::CheckedSemanticNodeV2],
     pub canonical_keys: &'a [NodeKey],
+    pub source_keys: &'a [NodeKey],
+    pub substitutions: &'a [(NodeKey, NodeKey)],
     pub source_map: &'a [CheckedSourceMapEntry],
     pub excluded_regions: &'a [CheckedSourceRegion],
 }
@@ -48,7 +50,6 @@ pub(super) struct UseGraph<'a> {
 )]
 pub(super) fn checked_use_locations(
     graph: &CheckedGraph,
-    producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     graph_rows: UseGraph<'_>,
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
     output: &mut OutputMeter,
@@ -57,6 +58,8 @@ pub(super) fn checked_use_locations(
     let UseGraph {
         nodes,
         canonical_keys,
+        source_keys,
+        substitutions,
         source_map,
         excluded_regions,
     } = graph_rows;
@@ -67,63 +70,37 @@ pub(super) fn checked_use_locations(
     if next_root.is_none() {
         return Ok(rows);
     }
-    // Reuse the writer's complete canonical correspondence. No document-held
-    // operand is reinterpreted as an independent structural ID.
-    if nodes.len() != canonical_keys.len() {
+    // These are the writer's original native keys, not reconstructed wire IDs.
+    // The existing key-order owner charges the direct shapes, text comparisons
+    // and shared-child ranks. Every later writer comparison uses integer classes.
+    if nodes.len() != canonical_keys.len() || source_map.len() != source_keys.len() {
         return Err(EmitRefusal::SourceMapInvariant);
     }
-    let mut canonical = Vec::new();
-    for (index, node) in nodes.iter().enumerate() {
+    let mut canonical = HashMap::new();
+    let mut order = SourceUseKeyOrder::new();
+    let mut canonical_classes = Vec::new();
+    for (index, key) in canonical_keys.iter().enumerate() {
         let locus = SourceUseLocus::CanonicalNode(index);
-        inspect_document_id(&node.node_id, budget, locus)?;
-        reserve_slot(&mut canonical, budget, locus)?;
-        canonical.push(index);
-    }
-    // CheckedNodeId's owner guarantees allocation-free ordering for these
-    // validated flat document IDs. No structural operand comparison occurs.
-    heap_order(&mut canonical, budget, &mut |left, right, budget| {
-        inspect_document_id(
-            &nodes[*left].node_id,
-            budget,
-            SourceUseLocus::CanonicalNode(*left),
-        )?;
-        inspect_document_id(
-            &nodes[*right].node_id,
-            budget,
-            SourceUseLocus::CanonicalNode(*right),
-        )?;
-        Ok(nodes[*left].node_id.cmp(&nodes[*right].node_id))
-    })?;
-    for pair in canonical.windows(2) {
-        inspect_document_id(
-            &nodes[pair[0]].node_id,
-            budget,
-            SourceUseLocus::CanonicalNode(pair[0]),
-        )?;
-        inspect_document_id(
-            &nodes[pair[1]].node_id,
-            budget,
-            SourceUseLocus::CanonicalNode(pair[1]),
-        )?;
-        if nodes[pair[0]].node_id == nodes[pair[1]].node_id {
-            return Err(EmitRefusal::UseLocationInvariant {
-                locus: Some(SourceUseLocus::CanonicalNode(pair[1])),
-            });
+        let class = order.class(key, budget, locus).map_err(super::source_use_refusal)?;
+        reserve_slot(&mut canonical_classes, budget, locus)?;
+        canonical_classes.push(class);
+        if insert_canonical(&mut canonical, class, index, budget, locus)?.is_some() {
+            return Err(EmitRefusal::UseLocationInvariant { locus: Some(locus) });
         }
     }
+    for (old, new) in substitutions.iter().rev() {
+        let locus = SourceUseLocus::Root(0);
+        let new = order.class(new, budget, locus).map_err(super::source_use_refusal)?;
+        let old = order.class(old, budget, locus).map_err(super::source_use_refusal)?;
+        let index = canonical_position(&canonical, new, budget, locus)?;
+        insert_canonical(&mut canonical, old, index, budget, locus)?;
+    }
     let mut source_entries = Vec::new();
-    for (index, entry) in source_map.iter().enumerate() {
+    for index in 0..source_map.len() {
         let locus = SourceUseLocus::SourceMap(index);
         budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-        let key = canonical_key(
-            &canonical,
-            nodes,
-            canonical_keys,
-            &entry.node_id,
-            budget,
-            locus,
-        )?
-        .clone();
+        let class = order.class(&source_keys[index], budget, locus).map_err(super::source_use_refusal)?;
+        let key = canonical_position(&canonical, class, budget, locus)?;
         reserve_slot(&mut source_entries, budget, locus)?;
         source_entries.push(SourceEntry {
             key,
@@ -159,17 +136,10 @@ pub(super) fn checked_use_locations(
     while let Some(root) = next_root {
         let locus = root.locus();
         budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-        let declaration = producer_node_ids
-            .get(root.declaration)
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
-        let root_key = canonical_key(
-            &canonical,
-            nodes,
-            canonical_keys,
-            declaration,
-            budget,
-            locus,
-        )?;
+        let class = order.class(root.declaration, budget, locus).map_err(super::source_use_refusal)?;
+        let root_position = canonical_position(&canonical, class, budget, locus)?;
+        let declaration = &nodes[root_position].node_id;
+        let root_key = canonical_classes[root_position];
         let claim = checked_occurrence(root.occurrence).ok_or(EmitRefusal::SourceMapInvariant)?;
         let mut locations = root.locations(budget).map_err(super::source_use_refusal)?;
         let mut paths = Paths::default();
@@ -194,22 +164,14 @@ pub(super) fn checked_use_locations(
             if excludes_region(excluded_regions, &region, budget, locus)? {
                 continue;
             }
-            let application = producer_node_ids
-                .get(selected.application)
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
+            let class = order.class(selected.application, budget, locus).map_err(super::source_use_refusal)?;
+            let application_key = canonical_position(&canonical, class, budget, locus)?;
+            let application = &nodes[application_key].node_id;
             let occurrence =
                 checked_occurrence(selected.occurrence).ok_or(EmitRefusal::SourceMapInvariant)?;
             if occurrence.role != CheckedOccurrenceRole::Expression {
                 return Err(EmitRefusal::SourceMapInvariant);
             }
-            let application_key = canonical_key(
-                &canonical,
-                nodes,
-                canonical_keys,
-                application,
-                budget,
-                locus,
-            )?;
             let mut low = 0;
             let mut high = source_entries.len();
             let mut source_entry = None;
@@ -224,7 +186,7 @@ pub(super) fn checked_use_locations(
                 let entry = &source_map[indexed.original];
                 match indexed
                     .key
-                    .cmp(application_key)
+                    .cmp(&application_key)
                     .then(entry.role.cmp(&occurrence.role))
                     .then(entry.ordinal.cmp(&occurrence.ordinal))
                 {
@@ -254,7 +216,7 @@ pub(super) fn checked_use_locations(
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             previous = current;
             let term_ordinal =
-                ordinals.next(&source_entry.key, occurrence.ordinal, budget, locus)?;
+                ordinals.next(source_entry.key, occurrence.ordinal, budget, locus)?;
             budget.node_copy(declaration, locus)?;
             budget.node_copy(application, locus)?;
             reserve_slot(&mut rows, budget, locus)?;
@@ -280,6 +242,11 @@ pub(super) fn checked_use_locations(
             visit = visit.saturating_add(1);
         }
         next_root = roots.next_root(budget).map_err(super::source_use_refusal)?;
+    }
+    // Final ranks are obtained after all classes, including original timed
+    // aliases, have been interned; heap comparisons inspect only these integers.
+    for (class, locus) in &mut structural_roots {
+        *class = order.rank(*class, budget, *locus).map_err(super::source_use_refusal)?;
     }
     sort_rows(&mut rows, &mut structural_roots, budget)?;
     Ok(rows)
@@ -320,65 +287,37 @@ fn excludes_region(
         && region.end <= candidate.end)
 }
 
-/// Document-held IDs are flat after the single canonical writer pass. Pay the
-/// borrowed bytes before comparison; structural operands are never descended here.
+/// Retain one native-key correspondence before allocating its map entry.
 #[implements("FR-531-AC-65", "FR-531-AC-68")]
-fn inspect_document_id(
-    id: &CheckedNodeId,
+fn insert_canonical(
+    index: &mut HashMap<usize, usize>,
+    key: usize,
+    position: usize,
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
-) -> Result<(), EmitRefusal> {
-    use filament_contract_model::CheckedNodePathSegment as Segment;
-    budget.charge(
-        NativeJoinChargeKind::Work,
-        1 + id.package.len() as u128,
-        locus,
-    )?;
-    for segment in &id.path {
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-        match segment {
-            Segment::Name(name) => {
-                budget.charge(NativeJoinChargeKind::Work, name.len() as u128, locus)?
-            }
-            Segment::Dependency { package, .. } => {
-                budget.charge(NativeJoinChargeKind::Work, package.len() as u128, locus)?
-            }
-            Segment::Index(_) => {}
-            Segment::Node(_) | Segment::Operand(_) => {
-                return Err(EmitRefusal::UseLocationInvariant { locus: Some(locus) })
-            }
-        }
+) -> Result<Option<usize>, EmitRefusal> {
+    budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+    if index.capacity() == 0 {
+        budget.charge(NativeJoinChargeKind::Storage, 1, locus)?;
     }
-    Ok(())
+    budget.charge(NativeJoinChargeKind::Storage, 1, locus)?;
+    index.try_reserve(1).map_err(|source| {
+        super::source_use_refusal(fsl_semantics::check::SourceUseRefusal::EntryAllocation {
+            additional: 1, source, locus,
+        })
+    })?;
+    Ok(index.insert(key, position))
 }
 
 #[implements("FR-531-AC-65", "FR-531-AC-68")]
-fn canonical_key<'a>(
-    index: &[usize],
-    nodes: &[filament_contract_model::CheckedSemanticNodeV2],
-    keys: &'a [NodeKey],
-    id: &CheckedNodeId,
+fn canonical_position(
+    index: &HashMap<usize, usize>,
+    key: usize,
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
-) -> Result<&'a NodeKey, EmitRefusal> {
-    let mut low = 0;
-    let mut high = index.len();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let original = index[middle];
-        inspect_document_id(id, budget, locus)?;
-        inspect_document_id(
-            &nodes[original].node_id,
-            budget,
-            SourceUseLocus::CanonicalNode(original),
-        )?;
-        match nodes[original].node_id.cmp(id) {
-            std::cmp::Ordering::Less => low = middle + 1,
-            std::cmp::Ordering::Greater => high = middle,
-            std::cmp::Ordering::Equal => return Ok(&keys[original]),
-        }
-    }
-    Err(EmitRefusal::UseLocationInvariant { locus: Some(locus) })
+) -> Result<usize, EmitRefusal> {
+    budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+    index.get(&key).copied().ok_or(EmitRefusal::UseLocationInvariant { locus: Some(locus) })
 }
 
 fn reserve_to<T>(
@@ -483,21 +422,21 @@ pub(crate) fn heap_order<
     Ok(())
 }
 
-type Group<'a> = (&'a NodeKey, u64, u64);
+type Group = (usize, u64, u64);
 
 /// A root's semantic application/occurrence groups. The bucket positions are
 /// storage addresses only; the original admitted key and ordinal decide every
 /// match. Explicit Vec allocations keep physical byte requests observable.
 #[derive(Default)]
-struct GroupCounts<'a> {
-    slots: Vec<Option<Group<'a>>>,
+struct GroupCounts {
+    slots: Vec<Option<Group>>,
     used: usize,
 }
 
-impl<'a> GroupCounts<'a> {
+impl GroupCounts {
     fn position(
-        slots: &[Option<Group<'_>>],
-        key: &NodeKey,
+        slots: &[Option<Group>],
+        key: usize,
         occurrence: u64,
         budget: &mut impl UseProducerBudget,
         locus: SourceUseLocus,
@@ -550,7 +489,7 @@ impl<'a> GroupCounts<'a> {
         for entry in &self.slots {
             budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
             if let Some((key, occurrence, _)) = entry {
-                let at = Self::position(&replacement, key, *occurrence, budget, locus)?;
+                let at = Self::position(&replacement, *key, *occurrence, budget, locus)?;
                 replacement[at] = *entry;
             }
         }
@@ -561,7 +500,7 @@ impl<'a> GroupCounts<'a> {
     #[implements("FR-531-AC-65", "FR-531-AC-68")]
     fn next(
         &mut self,
-        key: &'a NodeKey,
+        key: usize,
         occurrence: u64,
         budget: &mut impl UseProducerBudget,
         locus: SourceUseLocus,
@@ -596,12 +535,12 @@ impl<'a> GroupCounts<'a> {
 #[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn sort_rows(
     rows: &mut [CheckedUseSemanticLocation],
-    roots: &mut [(&NodeKey, SourceUseLocus)],
+    roots: &mut [(usize, SourceUseLocus)],
     budget: &mut impl UseProducerBudget,
 ) -> Result<(), EmitRefusal> {
     fn greater(
         rows: &[CheckedUseSemanticLocation],
-        roots: &[(&NodeKey, SourceUseLocus)],
+        roots: &[(usize, SourceUseLocus)],
         left: usize,
         right: usize,
         budget: &mut impl UseProducerBudget,
@@ -609,7 +548,7 @@ fn sort_rows(
         budget.charge(NativeJoinChargeKind::Work, 1, roots[left].1)?;
         Ok(roots[left]
             .0
-            .cmp(roots[right].0)
+            .cmp(&roots[right].0)
             .then(rows[left].root.occurrence.cmp(&rows[right].root.occurrence))
             .then(rows[left].root.slot.cmp(&rows[right].root.slot))
             .then(rows[left].visit.cmp(&rows[right].visit))
@@ -617,7 +556,7 @@ fn sort_rows(
     }
     fn sift(
         rows: &mut [CheckedUseSemanticLocation],
-        roots: &mut [(&NodeKey, SourceUseLocus)],
+        roots: &mut [(usize, SourceUseLocus)],
         mut parent: usize,
         end: usize,
         budget: &mut impl UseProducerBudget,

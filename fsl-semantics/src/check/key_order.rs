@@ -20,7 +20,100 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-use filament_exact::{NodeKey, PathSegment, PathSegmentView};
+use filament_exact::{NodeKey, PathSegmentView};
+use filament_contract_model::NativeJoinChargeKind;
+use ix_trace_rs::implements;
+
+use super::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
+
+/// The existing structural-key ranking under one caller-owned use allowance.
+/// Classes are invocation-local indices; they are not structural identities.
+pub struct SourceUseKeyOrder {
+    ranking: Ranking,
+}
+
+impl Default for SourceUseKeyOrder {
+    fn default() -> Self { Self::new() }
+}
+
+impl SourceUseKeyOrder {
+    /// Start an empty ranking without allocating storage.
+    pub fn new() -> Self { Self { ranking: Ranking::new() } }
+
+    /// Rank this key's direct shape and each previously unseen shared child.
+    #[implements("FR-531-AC-67", "FR-531-AC-68")]
+    pub fn class<B: SourceUseBudget>(
+        &mut self, key: &NodeKey, budget: &mut B, locus: SourceUseLocus,
+    ) -> Result<usize, SourceUseRefusal<B::Error>> {
+        self.ranking.class_using(key, &mut Payment { budget: Some(budget), locus })
+    }
+
+    /// The current structural-order rank of a class returned by `class`.
+    /// Adding a new class can change ranks, so obtain final ranks after setup.
+    #[implements("FR-531-AC-67", "FR-531-AC-68")]
+    pub fn rank<B: SourceUseBudget>(
+        &self, class: usize, budget: &mut B, locus: SourceUseLocus,
+    ) -> Result<usize, SourceUseRefusal<B::Error>> {
+        if class >= self.ranking.representative.len() {
+            return Err(SourceUseRefusal::Inconsistent(locus));
+        }
+        self.ranking.rank_using(class, &mut Payment { budget: Some(budget), locus })
+    }
+}
+
+struct Unmetered;
+impl SourceUseBudget for Unmetered {
+    type Error = std::convert::Infallible;
+    fn charge(&mut self, _: NativeJoinChargeKind, _: u128, _: SourceUseLocus) -> Result<(), Self::Error> { Ok(()) }
+}
+
+struct Payment<'a, B: SourceUseBudget> {
+    budget: Option<&'a mut B>,
+    locus: SourceUseLocus,
+}
+
+impl<B: SourceUseBudget> Payment<'_, B> {
+    #[implements("FR-531-AC-68")]
+    fn charge(&mut self, kind: NativeJoinChargeKind, amount: u128) -> Result<(), SourceUseRefusal<B::Error>> {
+        if let Some(budget) = &mut self.budget {
+            budget.charge(kind, amount, self.locus).map_err(SourceUseRefusal::Budget)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-531-AC-68")]
+    fn work(&mut self, amount: u128) -> Result<(), SourceUseRefusal<B::Error>> {
+        self.charge(NativeJoinChargeKind::Work, amount)
+    }
+
+    #[implements("FR-531-AC-68")]
+    fn reserve<T>(&mut self, values: &mut Vec<T>) -> Result<(), SourceUseRefusal<B::Error>> {
+        if values.capacity() == 0 { self.charge(NativeJoinChargeKind::Storage, 1)?; }
+        self.charge(NativeJoinChargeKind::Storage, 1)?;
+        if self.budget.is_some() && values.len() == values.capacity() {
+            let required = values.len().checked_add(1).ok_or(SourceUseRefusal::SizeOverflow(self.locus))?;
+            let capacity = values.capacity().checked_mul(2).unwrap_or(required).max(required).max(4);
+            let requested = capacity.checked_mul(std::mem::size_of::<T>()).ok_or(SourceUseRefusal::SizeOverflow(self.locus))?;
+            values.try_reserve_exact(capacity - values.len()).map_err(|_| SourceUseRefusal::Allocation { requested: requested as u128, locus: self.locus })?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-531-AC-68")]
+    fn compare_text(&mut self, left: &str, right: &str) -> Result<Ordering, SourceUseRefusal<B::Error>> {
+        if self.budget.is_none() { return Ok(left.cmp(right)); }
+        // Pay the actual compared byte prefix, including the first differing
+        // byte; equal prefixes do not cause another scan of the full strings.
+        for (left, right) in left.bytes().zip(right.bytes()) {
+            self.work(1)?;
+            let order = left.cmp(&right);
+            if !order.is_eq() { return Ok(order); }
+        }
+        self.work(1)?;
+        Ok(left.len().cmp(&right.len()))
+    }
+}
+
 
 /// `items` ascending by `key` in `NodeKey` order; items with equal keys keep
 /// their relative order.
@@ -152,56 +245,70 @@ impl Ranking {
         self.ids.get(&identity(key)).copied()
     }
 
-    /// The class of `key`, ranking it and every nested key not reached yet.
-    /// The walk is an explicit stack: nesting depth is unbounded.
+    /// The class of `key`, retaining the existing unmetered helper contract.
     fn class(&mut self, key: &NodeKey) -> usize {
-        if let Some(id) = self.built(key) {
-            return self.class_of[id];
-        }
-        let mut stack = vec![Frame::new(key.clone())];
+        self.class_using(key, &mut Payment::<Unmetered> { budget: None, locus: SourceUseLocus::Root(0) })
+            .expect("unmetered key ranking has no admission refusal")
+    }
+
+    #[implements("FR-531-AC-67", "FR-531-AC-68")]
+    fn class_using<B: SourceUseBudget>(
+        &mut self, key: &NodeKey, payment: &mut Payment<'_, B>,
+    ) -> Result<usize, SourceUseRefusal<B::Error>> {
+        payment.work(1)?;
+        if let Some(id) = self.built(key) { return Ok(self.class_of[id]); }
+        let mut stack = Vec::new();
+        let first = Frame::new_using(key.clone(), payment)?;
+        payment.reserve(&mut stack)?;
+        stack.push(first);
         loop {
-            let Some(frame) = stack.last_mut() else {
-                return 0;
-            };
+            payment.work(1)?;
+            let Some(frame) = stack.last_mut() else { return Err(SourceUseRefusal::Inconsistent(payment.locus)); };
             if let Some(child) = frame.children.get(frame.next) {
                 frame.next += 1;
+                payment.work(1)?;
                 match self.built(child) {
-                    Some(id) => frame.built.push(id),
+                    Some(id) => { payment.reserve(&mut frame.built)?; frame.built.push(id); }
                     None => {
-                        let child = child.clone();
-                        stack.push(Frame::new(child));
+                        let child = Frame::new_using(child.clone(), payment)?;
+                        payment.reserve(&mut stack)?;
+                        stack.push(child);
                     }
                 }
                 continue;
             }
-            let Some(frame) = stack.pop() else {
-                return 0;
-            };
-            // Every child was reached before its parent is popped.
+            let Some(frame) = stack.pop() else { return Err(SourceUseRefusal::Inconsistent(payment.locus)); };
             let id = self.shapes.len();
-            self.shapes.push(Shape {
-                key: frame.key.clone(),
-                children: frame.built,
-            });
+            payment.reserve(&mut self.shapes)?;
+            self.shapes.push(Shape { key: frame.key.clone(), children: frame.built });
+            if self.ids.capacity() == 0 { payment.charge(NativeJoinChargeKind::Storage, 1)?; }
+            payment.charge(NativeJoinChargeKind::Storage, 1)?;
+            if payment.budget.is_some() {
+                self.ids.try_reserve(1).map_err(|source| SourceUseRefusal::EntryAllocation { additional: 1, source, locus: payment.locus })?;
+            }
+            payment.work(1)?;
             self.ids.insert(identity(&frame.key), id);
-            let class = self.insert(id);
+            let class = self.insert_using(id, payment)?;
+            payment.reserve(&mut self.class_of)?;
             self.class_of.push(class);
             match stack.last_mut() {
-                Some(parent) => parent.built.push(id),
-                None => return class,
+                Some(parent) => { payment.reserve(&mut parent.built)?; parent.built.push(id); }
+                None => return Ok(class),
             }
         }
     }
 
     /// Place shape `id`, whose children are all placed, in the treap: the
     /// class of an equal key already there, or a new class.
-    fn insert(&mut self, id: usize) -> usize {
+    #[implements("FR-531-AC-67", "FR-531-AC-68")]
+    fn insert_using<B: SourceUseBudget>(&mut self, id: usize, payment: &mut Payment<'_, B>) -> Result<usize, SourceUseRefusal<B::Error>> {
         let mut parent = NIL;
         let mut went_left = false;
         let mut current = self.root;
         while current != NIL {
-            match self.compare(id, self.representative[current]) {
-                Ordering::Equal => return current,
+            payment.work(1)?;
+            match self.compare_using(id, self.representative[current], payment)? {
+                Ordering::Equal => return Ok(current),
                 Ordering::Less => {
                     parent = current;
                     went_left = true;
@@ -215,11 +322,17 @@ impl Ranking {
             }
         }
         let class = self.representative.len();
+        payment.reserve(&mut self.representative)?;
         self.representative.push(id);
+        payment.reserve(&mut self.left)?;
         self.left.push(NIL);
+        payment.reserve(&mut self.right)?;
         self.right.push(NIL);
+        payment.reserve(&mut self.parent)?;
         self.parent.push(parent);
+        payment.reserve(&mut self.size)?;
         self.size.push(1);
+        payment.reserve(&mut self.priority)?;
         self.priority.push(mix(class as u64));
         if parent == NIL {
             self.root = class;
@@ -230,14 +343,16 @@ impl Ranking {
         }
         let mut above = parent;
         while above != NIL {
+            payment.work(1)?;
             self.size[above] += 1;
             above = self.parent[above];
         }
         while self.parent[class] != NIL && self.priority[class] > self.priority[self.parent[class]]
         {
+            payment.work(1)?;
             self.rotate_up(class);
         }
-        class
+        Ok(class)
     }
 
     /// Rotate `node` above its parent, keeping in-order and subtree sizes.
@@ -281,62 +396,69 @@ impl Ranking {
     }
 
     /// The in-order position of class `node`.
-    fn rank(&self, mut node: usize) -> usize {
+    #[implements("FR-531-AC-67", "FR-531-AC-68")]
+    fn rank_using<B: SourceUseBudget>(&self, mut node: usize, payment: &mut Payment<'_, B>) -> Result<usize, SourceUseRefusal<B::Error>> {
+        payment.work(1)?;
         let mut rank = self.subtree(self.left[node]);
         while self.parent[node] != NIL {
+            payment.work(1)?;
             let parent = self.parent[node];
             if self.right[parent] == node {
                 rank += self.subtree(self.left[parent]) + 1;
             }
             node = parent;
         }
-        rank
+        Ok(rank)
     }
 
     /// Shape `id` against shape `other` in `NodeKey` order, both of whose
     /// children are placed: nested keys compare by their classes' ranks.
-    fn compare(&self, id: usize, other: usize) -> Ordering {
+    #[implements("FR-531-AC-67", "FR-531-AC-68")]
+    fn compare_using<B: SourceUseBudget>(&self, id: usize, other: usize, payment: &mut Payment<'_, B>) -> Result<Ordering, SourceUseRefusal<B::Error>> {
         let (left, right) = (&self.shapes[id], &self.shapes[other]);
         let (left_view, right_view) = (left.key.view(), right.key.view());
-        let order = left_view.package().cmp(right_view.package());
+        let order = payment.compare_text(left_view.package(), right_view.package())?;
         if !order.is_eq() {
-            return order;
+            return Ok(order);
         }
         let mut left_children = left.children.iter();
         let mut right_children = right.children.iter();
         let mut left_path = left_view.path();
         let mut right_path = right_view.path();
         loop {
+            payment.work(1)?;
             let order = match (left_path.next(), right_path.next()) {
                 (None, None) => break,
                 (None, Some(_)) => Ordering::Less,
                 (Some(_), None) => Ordering::Greater,
-                (Some(PathSegmentView::Text(a)), Some(PathSegmentView::Text(b))) => a.cmp(b),
+                (Some(PathSegmentView::Text(a)), Some(PathSegmentView::Text(b))) => payment.compare_text(a, b)?,
                 (Some(PathSegmentView::Text(_)), Some(PathSegmentView::Node(_))) => Ordering::Less,
                 (Some(PathSegmentView::Node(_)), Some(PathSegmentView::Text(_))) => {
                     Ordering::Greater
                 }
                 (Some(PathSegmentView::Node(_)), Some(PathSegmentView::Node(_))) => {
                     match (left_children.next(), right_children.next()) {
-                        (Some(&a), Some(&b)) => self.compare_classes(a, b),
+                        (Some(&a), Some(&b)) => self.compare_classes_using(a, b, payment)?,
                         _ => Ordering::Equal,
                     }
                 }
             };
             if !order.is_eq() {
-                return order;
+                return Ok(order);
             }
         }
-        left_view.ordinal().cmp(&right_view.ordinal())
+        payment.work(1)?;
+        Ok(left_view.ordinal().cmp(&right_view.ordinal()))
     }
 
     /// Placed shapes `a` and `b` by their classes' ranks.
-    fn compare_classes(&self, a: usize, b: usize) -> Ordering {
+    #[implements("FR-531-AC-67", "FR-531-AC-68")]
+    fn compare_classes_using<B: SourceUseBudget>(&self, a: usize, b: usize, payment: &mut Payment<'_, B>) -> Result<Ordering, SourceUseRefusal<B::Error>> {
         let (a, b) = (self.class_of[a], self.class_of[b]);
         if a == b {
-            Ordering::Equal
+            Ok(Ordering::Equal)
         } else {
-            self.rank(a).cmp(&self.rank(b))
+            Ok(self.rank_using(a, payment)?.cmp(&self.rank_using(b, payment)?))
         }
     }
 
@@ -363,21 +485,20 @@ impl Ranking {
 }
 
 impl Frame {
-    fn new(key: NodeKey) -> Self {
-        let children = key
-            .path()
-            .into_iter()
-            .filter_map(|segment| match segment {
-                PathSegment::Node(child) => Some(child),
-                PathSegment::Text(_) => None,
-            })
-            .collect();
-        Self {
-            key,
-            children,
-            next: 0,
-            built: Vec::new(),
+    #[implements("FR-531-AC-67", "FR-531-AC-68")]
+    fn new_using<B: SourceUseBudget>(key: NodeKey, payment: &mut Payment<'_, B>) -> Result<Self, SourceUseRefusal<B::Error>> {
+        let mut children = Vec::new();
+        for segment in key.view().path() {
+            payment.work(1)?;
+            match segment {
+                PathSegmentView::Node(child) => {
+                    payment.reserve(&mut children)?;
+                    children.push(child.clone());
+                }
+                PathSegmentView::Text(_) => {}
+            }
         }
+        Ok(Self { key, children, next: 0, built: Vec::new() })
     }
 }
 
@@ -393,7 +514,59 @@ fn mix(value: u64) -> u64 {
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
+    use filament_exact::PathSegment;
     use ix_trace_rs::trace;
+
+    #[trace("FR-531-AC-67", "FR-531-AC-68")]
+    #[test]
+    fn paid_key_ranking_preserves_native_order_and_exact_work_and_storage() {
+        #[derive(Clone)]
+        struct Allowance { limits: [u128; 2], spent: [u128; 2] }
+        impl SourceUseBudget for Allowance {
+            type Error = (NativeJoinChargeKind, u128, u128, SourceUseLocus);
+            fn charge(&mut self, kind: NativeJoinChargeKind, amount: u128, locus: SourceUseLocus) -> Result<(), Self::Error> {
+                let at = match kind { NativeJoinChargeKind::Work => 0, NativeJoinChargeKind::Storage => 1 };
+                let attempted = self.spent[at] + amount;
+                if attempted > self.limits[at] { return Err((kind, self.limits[at], attempted, locus)); }
+                self.spent[at] = attempted;
+                Ok(())
+            }
+        }
+        let shared = chain(200, "shared");
+        let apart = chain(200, "shared");
+        let keys = [
+            NodeKey::new("p", vec![text("first"), PathSegment::Node(shared.clone())], 0).unwrap(),
+            NodeKey::new("p", vec![text("first"), PathSegment::Node(apart)], 0).unwrap(),
+            NodeKey::new("p", vec![text("first"), PathSegment::Node(shared)], 1).unwrap(),
+            NodeKey::new("p", vec![text("last")], 0).unwrap(),
+        ];
+        let run = |budget: &mut Allowance| {
+            let mut ranking = SourceUseKeyOrder::new();
+            let classes = keys.iter().map(|key| ranking.class(key, budget, SourceUseLocus::Root(3))).collect::<Result<Vec<_>, _>>()?;
+            classes.into_iter().map(|class| ranking.rank(class, budget, SourceUseLocus::Root(3))).collect::<Result<Vec<_>, _>>()
+        };
+        let mut measured = Allowance { limits: [u128::MAX; 2], spent: [0; 2] };
+        let ranks = run(&mut measured).expect("paid native ranking");
+        for (left, a) in keys.iter().enumerate() {
+            for (right, b) in keys.iter().enumerate() {
+                assert_eq!(ranks[left].cmp(&ranks[right]), a.cmp(b));
+            }
+        }
+        assert_eq!(ranks[0], ranks[1], "independent equal shared chains coalesce");
+        assert!(measured.spent.iter().all(|spent| *spent > 1));
+        let exact = Allowance { limits: measured.spent, spent: [0; 2] };
+        assert_eq!(run(&mut exact.clone()).expect("exact allowances"), ranks);
+        for at in 0..2 {
+            let mut short = exact.clone();
+            short.limits[at] -= 1;
+            let error = run(&mut short).expect_err("first unpaid rank charge");
+            let SourceUseRefusal::Budget((kind, bound, attempted, locus)) = error else { panic!("native allowance denial: {error:?}") };
+            assert_eq!(kind, if at == 0 { NativeJoinChargeKind::Work } else { NativeJoinChargeKind::Storage });
+            assert_eq!(bound, exact.limits[at] - 1);
+            assert!(attempted > bound);
+            assert_eq!(locus, SourceUseLocus::Root(3));
+        }
+    }
 
     /// A chain of `depth` nested keys, built apart on every call.
     fn chain(depth: usize, package: &str) -> NodeKey {

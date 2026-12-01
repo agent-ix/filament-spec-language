@@ -5699,6 +5699,8 @@ fn checked_term_data(
     source_map: &[CheckedSourceMapEntry],
     source_keys: &SourceDeclarationKeys,
     canonical_keys: &[NodeKey],
+    use_source_keys: &[NodeKey],
+    timed_substitutions: &[(NodeKey, NodeKey)],
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
     meter: &mut OutputMeter,
     use_budget: &mut impl use_locations::UseProducerBudget,
@@ -5731,10 +5733,11 @@ fn checked_term_data(
     )?;
     term_data.use_locations = Some(use_locations::checked_use_locations(
         graph,
-        producer_node_ids,
         use_locations::UseGraph {
             nodes,
             canonical_keys,
+            source_keys: use_source_keys,
+            substitutions: timed_substitutions,
             source_map,
             excluded_regions: excluded_use_regions,
         },
@@ -6124,18 +6127,28 @@ fn source_map(
 }
 
 /// The exact typed source map represented by the just-built v2 entries.
+#[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn inspection_source_map(
     ids: &StructuralIds,
     entries: &[CheckedSourceMapEntry],
+    mut use_source_keys: Option<&mut Vec<NodeKey>>,
+    use_budget: &mut UseEmissionBudget<'_>,
 ) -> Result<PackageSourceMap, EmitRefusal> {
     let mut mapped = Vec::with_capacity(entries.len());
     // One memo for every entry: a nested operand is converted once, so the
     // map is linear in the package, not in the sum of each id's depth.
     let mut keys = ids.key_reader();
-    for entry in entries {
+    for (index, entry) in entries.iter().enumerate() {
         let node = keys
             .key(&entry.node_id)
             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+        if let Some(retained) = use_source_keys.as_deref_mut() {
+            let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
+            use fsl_semantics::check::SourceUseBudget;
+            use_budget.charge(filament_contract_model::NativeJoinChargeKind::Work, 1, locus)?;
+            reserve_metadata_slot(retained, use_budget, locus)?;
+            retained.push(node.clone());
+        }
         let key = OccurrenceKey::new(
             node,
             Origin::new(
@@ -8391,7 +8404,7 @@ pub fn emit_timed_models(
         &mut checked_term_data,
         &mut use_budget,
     )?;
-    let inspection_source_map = inspection_source_map(ids, &source_map)?;
+    let inspection_source_map = inspection_source_map(ids, &source_map, None, &mut use_budget)?;
     write_index_segments(
         IndexSegmentInput {
             ids,
@@ -9818,7 +9831,20 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::Lock));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Inspection));
-    let inspection_source_map = inspection_source_map(ids, &source_map)?;
+    // Retain the exact native correspondence while the IDs are still structural.
+    // Packages without consuming roots need no additional producer index.
+    let has_consuming_roots = graph
+        .use_location_roots()
+        .next_root(&mut use_budget)
+        .map_err(source_use_refusal)?
+        .is_some();
+    let mut use_source_keys = Vec::new();
+    let inspection_source_map = inspection_source_map(
+        ids,
+        &source_map,
+        has_consuming_roots.then_some(&mut use_source_keys),
+        &mut use_budget,
+    )?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::Inspection));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Index));
@@ -9912,6 +9938,8 @@ fn emit_package_nodes(
         &source_map,
         &source_keys,
         &canonical_keys,
+        &use_source_keys,
+        &timed_substitutions,
         &regions,
         &mut meter,
         &mut use_budget,
