@@ -264,6 +264,7 @@ pub(super) enum ProtocolBindingRefusal {
 
 impl ProtocolBindingRefusal {
     /// Keep binding admission outside exploration and name its capacity entry.
+    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     pub(super) fn settled(self, index: RequestIndex, claim: &str) -> ResolvedItem {
         let refusal = match self {
             Self::Member(member) => return invalid_value(index, claim, member),
@@ -299,6 +300,7 @@ impl ProtocolBindingRefusal {
 impl ProtocolSelection {
     /// Parse the protocol subject's capacity entries through their shared
     /// canonical decimal validator, retaining the offending name and text.
+    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     pub(super) fn capacity_bindings(&self) -> Result<Vec<CapacityBinding>, CapacityRefusal> {
         self.capacities
             .iter()
@@ -388,7 +390,7 @@ impl ProtocolSelection {
     ///
     /// # Errors
     /// Retains capacity-entry refusals and established member diagnostics.
-    #[implements("FR-1050-AC-8")]
+    #[implements("FR-1050-AC-8", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     pub(super) fn binding(
         &self,
         package: &CheckedPackage,
@@ -1003,6 +1005,7 @@ pub struct TemporalLimitsSelection {
 impl TemporalLimitsSelection {
     /// Whether a protocol product bound (FR-225, FSpec FR-428) is set,
     /// which only a run over a protocol subject reads.
+    #[implements("FR-1048-AC-5")]
     fn sets_protocol_limits(&self) -> bool {
         self.max_store_buffer.is_some()
             || self.max_messages.is_some()
@@ -1010,6 +1013,7 @@ impl TemporalLimitsSelection {
     }
 
     /// Whether a limit no explicit-state EN-1 run reads is set.
+    #[implements("FR-1048-AC-5")]
     fn sets_other_engine_limits(&self) -> bool {
         [self.max_solver_steps, self.max_solver_time]
             .iter()
@@ -1270,6 +1274,7 @@ impl TryFrom<ItemSelectionWire> for ItemSelection {
 impl ItemSelection {
     /// Whether the item carries a member whose in-process route `analyze`
     /// does not build yet, so the item settles `unsupported` on its own.
+    #[implements("FR-1048-AC-5")]
     fn unrouted(&self) -> bool {
         self.unrouted_routing_options(false, false)
             || self.temporal.as_ref().is_some_and(|temporal| {
@@ -1299,6 +1304,7 @@ impl ItemSelection {
     /// state-graph claim reads (FR-628). Its backend options are negotiated
     /// against the candidates' published values, as for other temporal
     /// claims (FR-243).
+    #[implements("FR-1048-AC-5")]
     fn unrouted_beyond_sampling(&self) -> bool {
         self.unrouted_members(true)
             || self.temporal.as_ref().is_some_and(|temporal| {
@@ -2358,6 +2364,7 @@ fn resolve_one(
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-55")]
 #[implements("FR-940-AC-57")]
+#[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
 fn resolve_one_at_occurrence(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -3286,6 +3293,7 @@ fn invalid_member_cause(
 /// FSL FR-1033 and FR-730: a protocol freedom or loop-proof item whose
 /// `claim` names the scoped control path is decided over that protocol.
 /// `None` when the selection names no eligible control.
+#[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
 fn resolve_protocol_freedom(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -3601,6 +3609,7 @@ fn temporal_item(
 /// The temporal form an item's `selection` sets: its item kind and each
 /// limit it sets over the published default, with no fairness, which the
 /// claim's clause resolves.
+#[implements("FR-1048-AC-5")]
 fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
     let mut item = TemporalItem {
         item_kind: selection

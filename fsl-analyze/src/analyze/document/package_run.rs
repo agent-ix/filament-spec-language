@@ -1756,7 +1756,7 @@ fn protocol_proof_repeat_name(view: &dyn AnalysisView, name: &str) -> Option<Str
 /// protocol subject. `None` distinguishes a model subject; malformed
 /// capacities or role bindings name the member for the request's ordinary
 /// invalid-value disposition.
-#[implements("FR-1050-AC-8")]
+#[implements("FR-1050-AC-8", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
 fn protocol_binding(
     subject: &SubjectSelection,
     input: &PackageModelInput<'_>,
@@ -2169,6 +2169,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// source route's `resolve_one` resolves an authored clause: its claim
     /// occurrence from the clause's name row, the record's kind, extent and
     /// candidates from the package form's claim.
+    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     fn clause(
         &self,
         index: RequestIndex,
@@ -2585,6 +2586,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
 
     /// Resolve conformance or supplied replay/recording over a package protocol.
     #[implements("FR-896-AC-8", "FR-896-AC-9", "FR-896-AC-10", "FR-990-AC-11")]
+    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     fn supplied_protocol(
         &self,
         index: RequestIndex,
@@ -2702,6 +2704,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     }
 
     /// A native projection or realizability item over an admitted protocol declaration.
+    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     fn protocol_analysis(
         &self,
         index: RequestIndex,
@@ -2810,7 +2813,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
 
     /// A protocol's deadlock-freedom item or a parallel's race-freedom item,
     /// anchored at that protocol's declaration occurrence.
-    #[implements("FR-1048-AC-4")]
+    #[implements("FR-1048-AC-4", "FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     fn protocol_freedom(
         &self,
         index: RequestIndex,
