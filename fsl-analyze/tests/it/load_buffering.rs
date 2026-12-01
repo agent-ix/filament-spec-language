@@ -367,13 +367,7 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
     }
 }
 
-fn rmw_unit(body: &str) -> String {
-    let rules = "pre RmwX using v on M::Cell::both { self.id = 0 }\n\
-        pre RmwY using v on M::Cell::both { self.id = 1 }\n\
-        pre RmwZ using v on M::Cell::both { self.id = 2 }\n\
-        post Keep using v on M::Cell::both { self.v = pre(self.v) and self.w = 1 }\n\
-        post Write using v on M::Cell::both { self.v != pre(self.v) and self.w = 1 }\n\
-        post Either using v on M::Cell::both { (self.v = pre(self.v) or self.v - pre(self.v) = 1) and self.w = 1 }\n";
+fn thread_unit(body: &str) -> String {
     let run = format!(
         "parallel Both {{ branch t sequence T {{ {body} }} \
          branch s sequence S {{ {} {} {} }} }} join all [t, s];",
@@ -381,17 +375,7 @@ fn rmw_unit(body: &str) -> String {
         store("BackingSy", "Y"),
         store("BackingSz", "Z"),
     );
-    contracts() + rules + &protocol("SB", &run) + NO_BOTH_ZERO
-}
-
-fn rmw(node: &str, cell: &str, ordering: &str, post: &str) -> String {
-    attempt(
-        node,
-        "w",
-        "Cell::both",
-        ordering,
-        &format!("Rmw{cell}, {post}"),
-    )
+    contracts() + &protocol("SB", &run) + NO_BOTH_ZERO
 }
 
 fn assert_source_and_package_shapes(
@@ -490,128 +474,17 @@ fn assert_source_and_package_shapes(
     );
     let capacities = Capacities::admit_input(&package_input, "SB", &subject.capacities)
         .expect("package capacities");
-    let package_accesses = classify_package_accesses(
-        &model,
-        &program,
-        &over,
-        false,
-        &capacities,
-        &package_subject,
-    )
-    .expect("package enabled classification");
+    let package_accesses = classify_package_accesses(&model, &program, &over, false, &capacities)
+        .expect("package enabled classification");
     assert_eq!(package_accesses.shared(), accesses.shared());
-    let package =
-        package_load_buffering_shapes(&model, &program, Some(&over), &capacities, &package_subject)
-            .expect("package warning pre-check");
+    let package = package_load_buffering_shapes(&model, &program, Some(&over), &capacities)
+        .expect("package warning pre-check");
     assert_eq!(
         package
             .into_iter()
             .collect::<std::collections::BTreeSet<_>>(),
         expected
     );
-}
-
-/// Effective no-write applications use read ordering, with local changes
-/// excluded from the shared-write decision, on both input routes.
-#[trace("FR-226-AC-4", "FSpec-FR-439-AC-12")]
-#[test]
-fn load_buffering_uses_no_write_rmw_loads_and_their_read_barriers() {
-    for ordering in ["relaxed", "release", "", "acquire", "acq_rel", "seq_cst"] {
-        let acquires = matches!(ordering, "acquire" | "acq_rel" | "seq_cst");
-        let body = format!("{} {}", rmw("F", "X", ordering, "Keep"), store("Sy", "Y"));
-        let case = Case::with_three_cells(&rmw_unit(&body));
-        let expected = if acquires {
-            &[][..]
-        } else {
-            &[("F", "Sy")][..]
-        };
-        assert_source_and_package_shapes(&case, Ra, expected);
-
-        let body = format!(
-            "{} {} {}",
-            load("Lx", "X", "relaxed"),
-            rmw("F", "Z", ordering, "Keep"),
-            store("Sy", "Y")
-        );
-        let case = Case::with_three_cells(&rmw_unit(&body));
-        let expected = if acquires {
-            &[][..]
-        } else {
-            &[("Lx", "Sy"), ("F", "Sy")][..]
-        };
-        assert_source_and_package_shapes(&case, Ra, expected);
-    }
-}
-
-/// Actual writing RMWs retain atomic execution; they are neither warning
-/// endpoints nor the warning's acquire-load barrier.
-#[trace("FR-226-AC-4", "FSpec-FR-439-AC-12")]
-#[test]
-fn load_buffering_distinguishes_writing_and_mixed_rmw_successors() {
-    use filament_checked::model::protocol::AccessClass;
-    use fsl_eval::simulation::protocol::InstanceAccess;
-
-    let lx = load("Lx", "X", "relaxed");
-    let sy = store("Sy", "Y");
-    let no_shapes: &[(&str, &str)] = &[];
-    let cases = [
-        (
-            format!("{} {sy}", rmw("W", "X", "relaxed", "Write")),
-            "W",
-            no_shapes,
-        ),
-        (
-            format!("{lx} {}", rmw("W", "Y", "relaxed", "Write")),
-            "W",
-            no_shapes,
-        ),
-        (
-            format!("{lx} {} {sy}", rmw("W", "Z", "acquire", "Write")),
-            "W",
-            &[("Lx", "Sy")],
-        ),
-        (
-            format!("{} {sy}", rmw("R", "X", "relaxed", "Either")),
-            "R",
-            &[("R", "Sy")],
-        ),
-        (
-            format!("{lx} {} {sy}", rmw("R", "Z", "acquire", "Either")),
-            "R",
-            &[("Lx", "Sy")],
-        ),
-        (
-            format!("{} {}", rmw("F", "X", "relaxed", "Keep"), store("Sx", "X")),
-            "F",
-            no_shapes,
-        ),
-    ];
-    for (body, node, expected) in cases {
-        let case = Case::with_three_cells(&rmw_unit(&body));
-        let accesses = case.accesses(&selection(Ra));
-        let attempt = accesses
-            .attempt(&format!("Both/t/T/{node}"))
-            .expect("the RMW fixture attempt");
-        let [instance] = attempt.instances.as_slice() else {
-            panic!("one selected RMW receiver");
-        };
-        assert!(
-            matches!(
-                &instance.access,
-                InstanceAccess::Access {
-                    class: AccessClass::Rmw,
-                    ..
-                }
-            ),
-            "{node} has a read/write footprint before its application effects"
-        );
-        assert_source_and_package_shapes(&case, Ra, expected);
-    }
-    let body = format!("{} {sy}", rmw("F", "X", "relaxed", "Keep"));
-    let case = Case::with_three_cells(&rmw_unit(&body));
-    for model in [Sc, Tso] {
-        assert_source_and_package_shapes(&case, model, &[]);
-    }
 }
 
 /// Nested branch threads start their own pending-load paths, while the
@@ -629,188 +502,13 @@ fn load_buffering_keeps_parent_and_sibling_thread_paths_separate() {
         load("Lx", "X", "relaxed"),
         store("Sy", "Y")
     );
-    let case = Case::with_three_cells(&rmw_unit(&body));
+    let case = Case::with_three_cells(&thread_unit(&body));
     assert_source_and_package_shapes(&case, Ra, &[("Lx", "Sy")]);
     let parent_without_later_store = format!("{} {nested}", load("Lx", "X", "relaxed"));
-    let case = Case::with_three_cells(&rmw_unit(&parent_without_later_store));
+    let case = Case::with_three_cells(&thread_unit(&parent_without_later_store));
     assert_source_and_package_shapes(&case, Ra, &[]);
-    let case = Case::with_three_cells(&rmw_unit(&nested));
+    let case = Case::with_three_cells(&thread_unit(&nested));
     assert_source_and_package_shapes(&case, Ra, &[]);
-}
-
-/// A local post-state change does not make the unchanged shared RMW a
-/// write: the real RA execution records a read and allocates no message.
-#[trace("FR-226-AC-4", "FR-229-AC-3", "FSpec-FR-435-AC-5")]
-#[test]
-fn a_no_write_rmw_load_can_change_a_local_field_without_writing_shared_memory() {
-    use filament_semantic_value::protocol::AccessOrdering;
-    use fsl_eval::simulation::protocol::{Ra as RaMemory, StepKind};
-    use fsl_eval::simulation::TransitionSystem;
-
-    let body = format!("{} {}", rmw("F", "X", "acq_rel", "Keep"), store("Sy", "Y"));
-    let case = Case::with_three_cells(&rmw_unit(&body));
-    let system = case
-        .system(&selection(Ra), RaMemory::default())
-        .expect("RA system");
-    let initial = system.try_initial().expect("initial states").remove(0);
-    let forked = system
-        .successors(&initial)
-        .expect("fork expansion")
-        .successors
-        .into_iter()
-        .find_map(|(step, next)| (step.kind() == StepKind::Fork).then_some(next))
-        .expect("the outer fork");
-    let (step, after) = system
-        .successors(&forked)
-        .expect("application expansion")
-        .successors
-        .into_iter()
-        .find(|(step, _)| {
-            step.node() == Some("Both/t/T/F")
-                && step.memory_choice().and_then(|choice| choice.read_depth) == Some(0)
-        })
-        .expect("the no-write RMW is enabled");
-    assert_eq!(crate::litmus::field(forked.model(), "cells", "x", "v"), 0);
-    assert_eq!(crate::litmus::field(after.model(), "cells", "x", "v"), 0);
-    assert_eq!(crate::litmus::field(forked.model(), "cells", "x", "w"), 0);
-    assert_eq!(crate::litmus::field(after.model(), "cells", "x", "w"), 1);
-    let choice = step.memory_choice().expect("a real memory choice");
-    assert_eq!((choice.read_depth, choice.slot_depth), (Some(0), None));
-    let access = step.access().expect("the effective access");
-    assert!(access.reads);
-    assert!(!access.writes);
-    assert_eq!(access.ordering, Some(AccessOrdering::Acquire));
-    let accesses = case.accesses(&selection(Ra));
-    let cell = accesses.cell(&access.location).expect("the shared x cell");
-    assert_eq!(forked.memory().values(cell).len(), 1);
-    assert_eq!(after.memory().values(cell).len(), 1);
-}
-
-/// A writer's reserved potential backing is not enabled sharing evidence.
-#[trace("FR-226-AC-4", "FR-220-AC-11", "FSpec-FR-439-AC-12")]
-#[test]
-fn load_buffering_does_not_promote_disabled_writer_backing_to_sharing() {
-    use fsl_eval::simulation::model::Cell;
-    use fsl_eval::simulation::protocol::{Ra as RaMemory, StepKind};
-    use fsl_eval::simulation::TransitionSystem;
-
-    let run = format!(
-        "parallel Both {{ branch t sequence T {{ {} {} }} \
-         branch s sequence S {{ {} }} }} join all [t, s];",
-        load("Lx", "X", "relaxed"),
-        store("Sy", "Y"),
-        attempt("Disabled", "w", "Cell::set", "relaxed", "Never, StoreOne"),
-    );
-    let unit = contracts()
-        + "pre Never using v on M::Cell::set { false }\n"
-        + &protocol("SB", &run)
-        + NO_BOTH_ZERO;
-    let case = Case::with_three_cells(&unit);
-    let selected = selection(Ra);
-    assert!(case.accesses(&selected).shared().is_empty());
-    let system = case
-        .system(&selected, RaMemory::default())
-        .expect("potential backing builds");
-    let initial = system.try_initial().expect("initial states").remove(0);
-    let forked = system
-        .successors(&initial)
-        .expect("fork expansion")
-        .successors
-        .into_iter()
-        .find_map(|(step, next)| (step.kind() == StepKind::Fork).then_some(next))
-        .expect("the outer fork");
-    for key in ["x", "y"] {
-        let cell = Cell {
-            population: crate::litmus::key("cells"),
-            key: key.to_owned(),
-            field: crate::litmus::key("Cell/v"),
-            name: "v".to_owned(),
-        };
-        assert_eq!(
-            forked.memory().values(&cell).len(),
-            1,
-            "{key} has reserved potential backing"
-        );
-    }
-    assert_source_and_package_shapes(&case, Ra, &[]);
-}
-
-/// True operation preconditions do not enable an application rejected by
-/// its attempt predicate, on either input route.
-#[trace("FR-220-AC-11", "FR-226-AC-4")]
-#[test]
-fn load_buffering_attempt_constraints_decide_enabled_sharing() {
-    for admitted in [true, false] {
-        let writer = |node, cell| {
-            store(node, cell).replace("{ true }", if admitted { "{ true }" } else { "{ false }" })
-        };
-        let run = format!(
-            "parallel Both {{ branch t sequence T {{ {} {} }} \
-             branch s sequence S {{ {} {} }} }} join all [t, s];",
-            load("Lx", "X", "relaxed"),
-            store("Sy", "Y"),
-            writer("OtherSx", "X"),
-            writer("OtherSy", "Y"),
-        );
-        let source = contracts() + &protocol("SB", &run) + NO_BOTH_ZERO;
-        let case = Case::with_three_cells(&source);
-        let accesses = case.accesses(&selection(Ra));
-        assert_eq!(accesses.shared().is_empty(), !admitted);
-        for node in ["Both/s/S/OtherSx", "Both/s/S/OtherSy"] {
-            assert_eq!(
-                accesses.attempt(node).unwrap().instances.is_empty(),
-                !admitted
-            );
-        }
-        let expected = if admitted {
-            &[("Lx", "Sy")][..]
-        } else {
-            &[][..]
-        };
-        assert_source_and_package_shapes(&case, Ra, expected);
-    }
-}
-
-/// A rejected real no-write acquire application cannot clear a pending
-/// load; the over reference is supplied through its declared population.
-#[trace("FR-220-AC-11", "FR-226-AC-4")]
-#[test]
-fn load_buffering_rejects_acquire_applications_before_their_effects() {
-    use filament_checked::model::protocol::AccessClass;
-    use fsl_eval::simulation::protocol::InstanceAccess;
-
-    for admitted in [true, false] {
-        let predicate = if admitted {
-            "{ k.r2 = 3 }"
-        } else {
-            "{ k.r2 = 0 }"
-        };
-        let read = rmw("F", "Z", "acquire", "Keep").replace("{ true }", predicate);
-        let body = format!("{} {read} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
-        let case = Case::with_three_cells(&rmw_unit(&body));
-        let accesses = case.accesses(&selection(Ra));
-        let instances = &accesses.attempt("Both/t/T/F").unwrap().instances;
-        if admitted {
-            let [instance] = instances.as_slice() else {
-                panic!("one real RMW receiver");
-            };
-            assert!(matches!(
-                &instance.access,
-                InstanceAccess::Access {
-                    class: AccessClass::Rmw,
-                    ..
-                }
-            ));
-        } else {
-            assert!(instances.is_empty());
-        }
-        let expected = if admitted {
-            &[][..]
-        } else {
-            &[("Lx", "Sy")][..]
-        };
-        assert_source_and_package_shapes(&case, Ra, expected);
-    }
 }
 
 /// Subject warnings survive disagreement while the primary evidence is

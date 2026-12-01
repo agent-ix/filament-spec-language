@@ -1417,7 +1417,6 @@ fn over_values(
 /// application has no footprint; and [`ProtocolRefusal::NodeFootprint`] when
 /// the constraint of an `event`, `effect`, `commit`, `send` or `receive`
 /// node of a weak `parallel` reads through a form with no footprint rule.
-#[implements("FR-220-AC-11")]
 pub fn classify_accesses(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
@@ -1458,7 +1457,6 @@ pub fn classify_accesses(
 /// # Errors
 ///
 /// As [`classify_accesses`].
-#[implements("FR-226-AC-4", "FR-220-AC-11")]
 pub fn load_buffering_shapes(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
@@ -1477,19 +1475,7 @@ pub fn load_buffering_shapes(
     }
     let admitted = Capacities::admit(protocol, capacities).map_err(ProtocolRefusal::Capacity)?;
     let program = Program::new(model, protocol, &admitted)?;
-    let mut accesses = WeakAccesses::default();
-    let initial = model.generated_initial().next();
-    for over in over_values(model, protocol, over)?.iter() {
-        accesses.extend(access::classify(
-            model,
-            protocol,
-            &program,
-            &governing,
-            initial.as_ref(),
-            &over,
-            access::ClassificationMode::Warning,
-        )?);
-    }
+    let accesses = classify_accesses(model, protocol, memory, over, capacities)?;
     Ok(
         access::load_buffering_shapes(&program, &governing, &accesses)?
             .into_iter()
@@ -1498,28 +1484,22 @@ pub fn load_buffering_shapes(
 }
 
 /// FR-220, FR-940: classify weak-memory accesses from an admitted package
-/// protocol program, without a source `CheckedProtocol`. The subject supplies
-/// the predicate's admission context and the declared `over` population.
-#[implements("FR-220-AC-11")]
+/// protocol program, without a source `CheckedProtocol`.
 pub fn classify_package_accesses(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
     over: &Value,
     potential: bool,
     capacities: &Capacities,
-    subject: &ProtocolSubject<'_>,
 ) -> Result<WeakAccesses, ProtocolRefusal> {
     let governing = program
         .governing_models()
         .map_err(ProtocolRefusal::Memory)?;
     let runtime = Program::new_package(model, program, capacities)?;
-    access::classify_with(
+    access::classify_package(
         model,
-        access::ClassificationSource::Package {
-            package: program,
-            subject,
-        },
         &runtime,
+        program,
         &governing,
         model.generated_initial().next().as_ref(),
         over,
@@ -1533,15 +1513,12 @@ pub fn classify_package_accesses(
 
 /// FR-226, FR-940: load-buffering shapes of an admitted package protocol
 /// under `ra`, preserving the same access and program-order rules as source.
-/// The subject supplies predicate admission and reference provenance.
 #[implements("FR-882-AC-3")]
-#[implements("FR-226-AC-4", "FR-220-AC-11")]
 pub fn package_load_buffering_shapes(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
     over: Option<&Value>,
     capacities: &Capacities,
-    subject: &ProtocolSubject<'_>,
 ) -> Result<Vec<LoadBufferingShape>, ProtocolRefusal> {
     let governing = program
         .governing_models()
@@ -1565,17 +1542,14 @@ pub fn package_load_buffering_shapes(
     };
     let mut accesses = WeakAccesses::default();
     for over in &overs {
-        accesses.extend(access::classify_with(
+        accesses.extend(access::classify_package(
             model,
-            access::ClassificationSource::Package {
-                package: program,
-                subject,
-            },
             &runtime,
+            program,
             &governing,
             model.generated_initial().next().as_ref(),
             over,
-            access::ClassificationMode::Warning,
+            access::ClassificationMode::Potential,
         )?);
     }
     Ok(
@@ -2161,7 +2135,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 &over,
                 false,
                 &capacities,
-                subject,
             )?);
             weak.extend(classify_package_accesses(
                 &model,
@@ -2169,7 +2142,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 &over,
                 true,
                 &capacities,
-                subject,
             )?);
         }
         let weak_ancestors = access::weak_ancestors(&program, &governing)?;
@@ -3282,14 +3254,22 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// `body` with `frame`, read over `observation`.
-    #[implements("FR-220-AC-11")]
     fn evaluate_in(
         &self,
         body: &fsl_semantics::source::CheckedBody,
         frame: Vec<Option<Value>>,
         observation: &Observation,
     ) -> Result<Verdict, ExpansionStop> {
-        evaluate_source_predicate(&self.model, body, frame, observation)
+        let evaluation = self
+            .evaluator
+            .evaluate_protocol_slot(
+                body,
+                frame,
+                &observation.environment,
+                &mut Meter::new(self.model.meter()),
+            )
+            .map_err(|_| broken())?;
+        Ok(verdict(&evaluation.outcome))
     }
 
     /// Evaluate a protocol expression that yields a value rather than a
@@ -3380,22 +3360,22 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// Evaluate an admitted package predicate, including a choice case guard.
-    #[implements("FR-220-AC-11")]
     pub(super) fn evaluate_package_slot(
         &self,
         slot: &crate::value::ProtocolSlot,
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
     ) -> Result<Verdict, ExpansionStop> {
-        evaluate_package_predicate(
-            &self.model,
-            self.package_program.as_ref().ok_or_else(broken)?,
-            self.package_subject.ok_or_else(broken)?,
-            &self.program,
-            slot,
-            frame,
-            state,
-        )
+        let package = self.package_program.as_ref().ok_or_else(broken)?;
+        let observation = self.package_observation(state)?;
+        let binders = self.package_binder_values(frame, &observation, slot)?;
+        let supply = package
+            .supply_for_slot(slot, binders, Some(&observation))
+            .map_err(|_| broken())?;
+        let result = package
+            .evaluate_slot(slot, &supply, &mut Meter::new(self.model.meter()))
+            .map_err(|_| broken())?;
+        package_slot_verdict(Some(result))
     }
 
     /// Evaluate the package finish constraint over its finish record.
@@ -3433,13 +3413,42 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         >,
         ExpansionStop,
     > {
+        let subject = self.package_subject.ok_or_else(broken)?;
+        let request = &subject.model.simulation;
         let package = self.package_program.as_ref().ok_or_else(broken)?;
-        admitted_package_observation(
-            &self.model,
-            self.package_subject.ok_or_else(broken)?,
-            &package.over_type,
-            state,
-        )
+        // A reference `over` selects the model that declares its object type
+        // (FR-125); a scalar `over` has no declaring model, so the subject's
+        // single model selection supplies the observation (FR-882-AC-3).
+        let selection = match &package.over_type {
+            ValueType::Reference(over) => {
+                let declaring = self
+                    .model
+                    .declaring_package(over.clone())
+                    .ok_or_else(broken)?;
+                request
+                    .input
+                    .model_selections
+                    .iter()
+                    .find(|selection| selection.identity == declaring)
+            }
+            _ => {
+                let mut all = request.input.model_selections.iter();
+                match (all.next(), all.next()) {
+                    (Some(only), None) => Some(only),
+                    _ => None,
+                }
+            }
+        }
+        .ok_or_else(broken)?;
+        self.evaluator
+            .package_protocol_observation(
+                selection,
+                request.packages,
+                request.normalization,
+                state.state(),
+                self.model.observation_of(state)?.identity,
+            )
+            .map_err(|_| broken())
     }
 
     fn package_binder_values(
@@ -3467,7 +3476,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Package live-frame and FIFO payload values without inferring their
     /// reference origins from population membership.
-    #[implements("FR-220-AC-11")]
     fn package_supplied_binders<'b>(
         &self,
         binders: impl IntoIterator<Item = (&'b fsl_package::CheckedNodeId, Option<Value>)>,
@@ -3482,14 +3490,31 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         )>,
         ExpansionStop,
     > {
-        supplied_package_binders(
-            self.evaluator,
-            self.package_program.as_ref().ok_or_else(broken)?,
-            &self.package_subject.ok_or_else(broken)?.over,
-            binders,
-            observation,
-            slot,
-        )
+        let filament_semantic_value::admission::ObservationAdmission::Admitted(_) = observation
+        else {
+            return Err(broken());
+        };
+        let subject = self.package_subject.ok_or_else(broken)?;
+        let package = self.package_program.as_ref().ok_or_else(broken)?;
+        let required: BTreeSet<_> = package
+            .slot_binders(slot)
+            .map_err(|_| broken())?
+            .into_iter()
+            .collect();
+        binders
+            .into_iter()
+            .filter(|(binder, _)| {
+                self.evaluator
+                    .package_node_key(binder)
+                    .is_some_and(|key| required.contains(&key))
+            })
+            .map(|(binder, value)| {
+                Ok((
+                    binder.clone(),
+                    package_binder_value(value, binder, &package.over, &subject.over)?,
+                ))
+            })
+            .collect()
     }
 
     /// FR-211 and ADR-027 PD-1: the class of `state`. A state with no live
@@ -3897,145 +3922,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         .to_vec(canonical, memory.as_deref(), limits)
         .map_err(|error| EncodingRefusal::of(&error, identity))
     }
-}
-
-/// The existing source predicate rule over one supplied observation and frame.
-#[implements("FR-220-AC-11")]
-fn evaluate_source_predicate(
-    model: &ModelSystem<'_>,
-    body: &fsl_semantics::source::CheckedBody,
-    frame: Vec<Option<Value>>,
-    observation: &Observation,
-) -> Result<Verdict, ExpansionStop> {
-    let evaluation = model
-        .evaluator()
-        .evaluate_protocol_slot(
-            body,
-            frame,
-            &observation.environment,
-            &mut Meter::new(model.meter()),
-        )
-        .map_err(|_| broken())?;
-    Ok(verdict(&evaluation.outcome))
-}
-
-/// Admit the model observation using the subject's explicit domain selection.
-#[implements("FR-882-AC-3")]
-fn admitted_package_observation(
-    model: &ModelSystem<'_>,
-    subject: &ProtocolSubject<'_>,
-    over_type: &ValueType,
-    state: &ModelSimState,
-) -> Result<
-    filament_semantic_value::admission::ObservationAdmission<
-        fsl_package::AdmittedProtocolObservation<'static>,
-    >,
-    ExpansionStop,
-> {
-    let request = &subject.model.simulation;
-    let selection = match over_type {
-        ValueType::Reference(over) => {
-            let declaring = model.declaring_package(over.clone()).ok_or_else(broken)?;
-            request
-                .input
-                .model_selections
-                .iter()
-                .find(|selection| selection.identity == declaring)
-        }
-        _ => {
-            let mut all = request.input.model_selections.iter();
-            match (all.next(), all.next()) {
-                (Some(only), None) => Some(only),
-                _ => None,
-            }
-        }
-    }
-    .ok_or_else(broken)?;
-    model
-        .evaluator()
-        .package_protocol_observation(
-            selection,
-            request.packages,
-            request.normalization,
-            state.state(),
-            model.observation_of(state)?.identity,
-        )
-        .map_err(|_| broken())
-}
-
-/// Project the live frame without guessing reference population provenance.
-#[implements("FR-220-AC-11")]
-fn supplied_package_binders<'b>(
-    evaluator: &dyn ModelEvaluator,
-    package: &PackageProtocolProgram<'_>,
-    over: &ModelInstance,
-    binders: impl IntoIterator<Item = (&'b fsl_package::CheckedNodeId, Option<Value>)>,
-    observation: &filament_semantic_value::admission::ObservationAdmission<
-        fsl_package::AdmittedProtocolObservation<'_>,
-    >,
-    slot: &crate::value::ProtocolSlot,
-) -> Result<
-    Vec<(
-        fsl_package::CheckedNodeId,
-        crate::value::ProtocolSuppliedValue,
-    )>,
-    ExpansionStop,
-> {
-    let filament_semantic_value::admission::ObservationAdmission::Admitted(_) = observation else {
-        return Err(broken());
-    };
-    let required: BTreeSet<_> = package
-        .slot_binders(slot)
-        .map_err(|_| broken())?
-        .into_iter()
-        .collect();
-    binders
-        .into_iter()
-        .filter(|(binder, _)| {
-            evaluator
-                .package_node_key(binder)
-                .is_some_and(|key| required.contains(&key))
-        })
-        .map(|(binder, value)| {
-            Ok((
-                binder.clone(),
-                package_binder_value(value, binder, &package.over, over)?,
-            ))
-        })
-        .collect()
-}
-
-/// The package predicate rule shared by runtime and initial classification.
-#[implements("FR-220-AC-11")]
-fn evaluate_package_predicate(
-    model: &ModelSystem<'_>,
-    package: &PackageProtocolProgram<'_>,
-    subject: &ProtocolSubject<'_>,
-    program: &Program<'_>,
-    slot: &crate::value::ProtocolSlot,
-    frame: Vec<Option<Value>>,
-    state: &ModelSimState,
-) -> Result<Verdict, ExpansionStop> {
-    let observation = admitted_package_observation(model, subject, &package.over_type, state)?;
-    let binders = supplied_package_binders(
-        model.evaluator(),
-        package,
-        &subject.over,
-        program
-            .package_binders
-            .iter()
-            .zip(frame)
-            .filter_map(|(binder, value)| binder.as_ref().map(|binder| (binder, value))),
-        &observation,
-        slot,
-    )?;
-    let supply = package
-        .supply_for_slot(slot, binders, Some(&observation))
-        .map_err(|_| broken())?;
-    let result = package
-        .evaluate_slot(slot, &supply, &mut Meter::new(model.meter()))
-        .map_err(|_| broken())?;
-    package_slot_verdict(Some(result))
 }
 
 /// Only the subject's declared over binder has a known population origin.
