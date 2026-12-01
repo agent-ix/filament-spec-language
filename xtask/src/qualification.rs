@@ -1154,6 +1154,8 @@ mod tests {
             .as_array_mut()
             .expect("published vectors")
             .truncate(1);
+        // The synthetic monitor subject has no recorded language runs.
+        corpus["results"] = serde_json::json!([]);
         corpus["coverage"]["primary"][0]["capability_id"] = serde_json::json!("CAP-F");
         corpus["coverage"]["primary"][0]["applicability"]["consumer_types"] =
             serde_json::json!(["monitor"]);
