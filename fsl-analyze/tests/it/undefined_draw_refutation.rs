@@ -5,6 +5,7 @@ use crate::prob_world::{self, World};
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{ModelCheckLimits, TerminalValue};
 use ix_trace_rs::trace;
@@ -15,29 +16,21 @@ use serde_json::json;
 #[trace("TC-641", "FR-196-AC-12", "FR-202-AC-5")]
 #[test]
 fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
-    let mut world = World::new(&prob_world::coin(
-        "enum Color { red, blue }\n\
-         object Lamp { lit: Boolean; population lamps; \
-         operation paint(c: Color, coin: Reference<M::Coin>) modifies self.lit deletes coin; }\n\
-         pre Dark using v on Lamp::paint { not self.lit }\n\
-         post Lit using v on Lamp::paint { self.lit }\n\
-         pre Never using v on M::Coin::drop { false }\n\
-         random Lamp::paint(c) ~ { Color::red: 1, Color::blue: 1 };\n\
-         probabilistic Seen using ev on M over (c: M::Coin) under every scheduler on origin\n\
+    let world = World::new(&prob_world::tossed_coin(
+        "probabilistic Seen using ev on M over (c: M::Coin) under every scheduler on origin\n\
          { probability >= 0.5 [ always[0,1] holds(c.v = 0) ] }\n",
     ));
-    world.add_source_object("lamps", "Lamp", "l", &json!({"lit": {"boolean": false}}));
 
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let initial = system.initial().remove(0);
     let actions = system.actions(&initial).unwrap().unwrap();
-    let paint = actions
+    let toss = actions
         .iter()
-        .find(|action| action.identity.operation.contains("paint"))
-        .expect("the Lamp::paint action is enabled");
+        .find(|action| action.identity.operation.contains("toss"))
+        .expect("the Coin::toss action is enabled");
     assert!(
-        paint.draws.iter().any(|draw| draw.successors.len() >= 2),
-        "one Lamp::paint draw must have at least two post-states"
+        toss.draws.iter().any(|draw| draw.successors.len() >= 2),
+        "one Coin::toss draw must have at least two post-states"
     );
 
     let record = analyze_items(
@@ -47,6 +40,7 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
             world.request("Seen", ModelCheckLimits::default()),
         )],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
 
@@ -60,6 +54,9 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
         .probabilistic_counterexample
         .expect("replayed undefined evidence accompanies refutation");
     let evidence = token.evidence();
+    let undefined = token
+        .undefined()
+        .expect("the reproduction retains the undefined path");
     let [path] = evidence.paths.as_slice() else {
         panic!("undefined replay retains one path")
     };
@@ -70,9 +67,9 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
 
     let replay = world
         .checker()
-        .replay_witness(
-            &evidence.item,
-            evidence,
+        .replay_undefined(
+            &undefined.path.item,
+            undefined,
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
             &Cancel::new(),
         )
@@ -91,8 +88,8 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
         "the post-state taken by the scheduler deletes the referenced coin"
     );
 
-    let mut forged_evidence = evidence.clone();
-    let [forged_path] = forged_evidence.paths.as_mut_slice() else {
+    let mut forged_witness = undefined.clone();
+    let [forged_path] = forged_witness.path.paths.as_mut_slice() else {
         panic!("forged undefined evidence retains one path")
     };
     let [forged_step] = forged_path.steps.as_mut_slice() else {
@@ -115,9 +112,9 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
     forged_step.resolved = Some(forged_key);
 
     assert!(matches!(
-        world.checker().replay_witness(
-            &forged_evidence.item,
-            &forged_evidence,
+        world.checker().replay_undefined(
+            &forged_witness.path.item,
+            &forged_witness,
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
             &Cancel::new(),
         ),

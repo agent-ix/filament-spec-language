@@ -165,7 +165,11 @@ pub(super) fn replay<T>(
     if step.elapsed != rational(0) || crate::Schedule::of(system, action).as_ref() != Ok(schedule) {
         return Err(ProbabilityWitnessError::Refused);
     }
-    if !matches!(action_refusal, ActionRefusal::CheckedResidual) {
+    // A selected post-state key is enough to replay this step even when its
+    // draw has sibling post-states. The single-successor distribution check
+    // below is for graph certificates; this path re-expands the action and
+    // matches the selected candidate against its complete product key.
+    if !matches!(action_refusal, ActionRefusal::CheckedResidual) && step.resolved.is_none() {
         let mut issue = None;
         model_distributions(system, state, workload, cancel, &mut |failure| {
             issue = Some(failure)

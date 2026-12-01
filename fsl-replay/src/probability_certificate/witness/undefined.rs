@@ -451,16 +451,14 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                         let Some(control) = control else {
                             return Err(ProbabilityWitnessError::Refused);
                         };
-                        let accepted = match monitor
-                            .state(control)
-                            .map_err(bounded::monitor_error)?
-                        {
-                            Verdict::Accept => true,
-                            Verdict::Reject => false,
-                            Verdict::Open { .. } => {
-                                return Err(ProbabilityWitnessError::Refused);
-                            }
-                        };
+                        let accepted =
+                            match monitor.state(control).map_err(bounded::monitor_error)? {
+                                Verdict::Accept => true,
+                                Verdict::Reject => false,
+                                Verdict::Open { .. } => {
+                                    return Err(ProbabilityWitnessError::Refused);
+                                }
+                            };
                         monitor
                             .decision_key(accepted)
                             .map_err(bounded::monitor_error)?
