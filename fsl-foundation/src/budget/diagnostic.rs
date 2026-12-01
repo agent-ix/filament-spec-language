@@ -12,6 +12,9 @@ use alloc::vec::Vec;
 use filament_exact::{Cancel, CancelCause, Charge, Meter, ScalarLimits};
 use ix_trace_rs::implements;
 
+mod grant;
+pub use grant::DiagnosticGrant;
+
 /// The admitted usage of one diagnostic owner, separate from verdict usage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DiagnosticUsage {
@@ -107,6 +110,12 @@ impl core::ops::DerefMut for DiagnosticMeter {
 }
 
 impl DiagnosticMeter {
+    /// Forward an already recorded signal to this owner without polling or
+    /// adopting the signal's accounting/cancellation state.
+    pub fn observe_cancellation(&self, signal: &Cancel) {
+        self.owner.observe_cancellation(signal);
+    }
+
     /// The admitted request-wide usage, including this meter's work.
     #[must_use]
     #[implements("FR-226-AC-13")]
@@ -186,6 +195,13 @@ impl DiagnosticBudget {
     #[implements("FR-226-AC-13")]
     pub fn cancel(&self, cause: CancelCause) {
         self.cancel.cancel(cause);
+    }
+
+    /// Observe another cancellation signal without charging or tripping it.
+    pub fn observe_cancellation(&self, signal: &Cancel) {
+        if let Some(cause) = signal.cause() {
+            self.cancel(cause);
+        }
     }
 
     /// The cause observed by a diagnostic charge, if one has stopped on it.

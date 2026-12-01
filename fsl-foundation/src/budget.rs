@@ -19,7 +19,7 @@ use ix_trace_rs::implements;
 
 mod diagnostic;
 pub use diagnostic::{
-    DiagnosticBudget, DiagnosticMeter, DiagnosticUsage, DiagnosticWarningStream,
+    DiagnosticBudget, DiagnosticGrant, DiagnosticMeter, DiagnosticUsage, DiagnosticWarningStream,
     VerdictCancellation,
 };
 

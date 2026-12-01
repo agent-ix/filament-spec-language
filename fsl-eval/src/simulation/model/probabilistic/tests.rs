@@ -120,8 +120,8 @@ fn probability_work_scope_accumulates_real_expansions_on_source_and_package_rout
 fn diagnostic_grants_own_real_native_evaluation_on_both_routes() {
     use crate::simulation::model::ExpansionLimits;
     use crate::simulation::ExpansionLimit;
-    use filament_exact::{Cancel, CancelCause, LimitKind};
-    use fsl_foundation::budget::DiagnosticBudget;
+    use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, LimitKind};
+    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 
     let world = World::new(&probability_link_fixture());
     let exercise = |route: &str, system: super::ModelSystem<'_>| {
@@ -156,6 +156,13 @@ fn diagnostic_grants_own_real_native_evaluation_on_both_routes() {
             Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
         );
         assert_eq!(denied.usage().work_units, 0);
+        let Some(BudgetStop::Accounting(native)) = system.take_diagnostic_stop() else {
+            panic!("the diagnostic preserves the original native work denial");
+        };
+        assert_eq!(native.limit_kind, LimitKind::WorkUnits);
+        assert_eq!(native.limit, 0);
+        assert_eq!(native.consumed, 0);
+        assert!(native.next_charge > Integer::from(0_u64));
 
         limits.work_units = 1_000_000;
         let granted = DiagnosticBudget::new(0, limits, &request);
@@ -179,6 +186,23 @@ fn diagnostic_grants_own_real_native_evaluation_on_both_routes() {
             granted.usage().work_units > first,
             "{route}: invocation does not reset work"
         );
+        let before_shared = granted.usage().work_units;
+        system.share_evaluation_meter(limits);
+        let mut visitor = super::super::walk::CandidateCount::visiting(Some(&request), &system);
+        visitor
+            .charge()
+            .expect("a diagnostic visitor retains the request's work owner");
+        assert_eq!(granted.usage().work_units, before_shared + 1);
+        assert_eq!(
+            identities(
+                system
+                    .actions_with_cancel(&start, &request)
+                    .unwrap()
+                    .unwrap()
+            ),
+            expected,
+            "{route}: an ordinary caller token cannot replace diagnostic ownership"
+        );
         assert_eq!(request.charges(), 0);
         assert_eq!(request.tripped(), None);
         granted.cancel(CancelCause::Deadline);
@@ -186,8 +210,37 @@ fn diagnostic_grants_own_real_native_evaluation_on_both_routes() {
             .actions(&start)
             .expect_err("native candidate work polls diagnostic cancel");
         assert_eq!(granted.cancellation_cause(), Some(CancelCause::Deadline));
+        assert_eq!(
+            system.take_diagnostic_stop(),
+            Some(BudgetStop::Cancelled(CancelCause::Deadline))
+        );
         assert_eq!(request.cause(), None);
         assert_eq!(request.tripped(), None);
+        assert_eq!(request.charges(), 0);
+        request.cancel(CancelCause::Requested);
+        let mut meter = system.evaluation_meter().with_cancel(request.clone());
+        assert!(meter
+            .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::one()))
+            .is_err());
+        assert_eq!(
+            request.tripped(),
+            None,
+            "an expression meter retains diagnostic cancellation"
+        );
+        let mut visitor = super::super::walk::CandidateCount::visiting(Some(&request), &system);
+        visitor
+            .charge()
+            .expect_err("a native visitor uses diagnostic cancellation authority");
+        assert_eq!(
+            system.take_diagnostic_stop(),
+            Some(BudgetStop::Cancelled(CancelCause::Deadline)),
+            "the diagnostic owner's first cancellation remains authoritative"
+        );
+        assert_eq!(
+            request.tripped(),
+            None,
+            "the visitor never polls the verdict token"
+        );
         assert_eq!(request.charges(), 0);
     };
     exercise("source", world.system());
@@ -202,7 +255,9 @@ fn diagnostic_candidate_boundary_counts_actual_native_values_without_resetting_s
     use crate::simulation::model::ExpansionLimits;
     use crate::simulation::ExpansionLimit;
     use filament_exact::{Cancel, ValueType};
-    use fsl_foundation::budget::DiagnosticBudget;
+    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::setting::Setting;
 
     let world = World::new(&probability_link_fixture());
     let exercise = |route: &str, system: super::ModelSystem<'_>, candidates| {
@@ -229,6 +284,14 @@ fn diagnostic_candidate_boundary_counts_actual_native_values_without_resetting_s
                 candidates,
                 "{route}: a denied candidate charges no work"
             );
+            assert_eq!(
+                system.take_diagnostic_stop(),
+                Some(BudgetStop::Limit(LimitExceeded::new(
+                    Setting::ExpansionMaxCandidates,
+                    candidates,
+                    u128::from(candidates) + 1,
+                )))
+            );
         } else {
             assert!(super::same_values(
                 &result.unwrap().unwrap(),
@@ -236,6 +299,7 @@ fn diagnostic_candidate_boundary_counts_actual_native_values_without_resetting_s
             ));
             assert_eq!(expansion.used(), 2);
             assert_eq!(grant.usage().work_units, 2);
+            assert_eq!(system.take_diagnostic_stop(), None);
             assert_eq!(
                 system
                     .values_of(&ValueType::Boolean, &start, &mut expansion)
@@ -243,6 +307,14 @@ fn diagnostic_candidate_boundary_counts_actual_native_values_without_resetting_s
                     .limit,
                 Some(ExpansionLimit::MaxCandidates),
                 "{route}: another dependency does not get a fresh expansion counter"
+            );
+            assert_eq!(
+                system.take_diagnostic_stop(),
+                Some(BudgetStop::Limit(LimitExceeded::new(
+                    Setting::ExpansionMaxCandidates,
+                    candidates,
+                    u128::from(candidates) + 1,
+                )))
             );
             let admitted_before = grant.usage().work_units;
             let mut next_expansion = system.budget();
@@ -258,6 +330,21 @@ fn diagnostic_candidate_boundary_counts_actual_native_values_without_resetting_s
                 grant.usage().work_units,
                 admitted_before + 2,
                 "{route}: a new expansion shares cumulative work"
+            );
+            let mut bulk = system.budget();
+            bulk.charge().unwrap();
+            assert_eq!(
+                bulk.charge_many(5).unwrap_err().limit,
+                Some(ExpansionLimit::MaxCandidates)
+            );
+            assert_eq!(
+                system.take_diagnostic_stop(),
+                Some(BudgetStop::Limit(LimitExceeded::new(
+                    Setting::ExpansionMaxCandidates,
+                    candidates,
+                    6,
+                ))),
+                "{route}: the native bulk charge is not guessed as bound plus one"
             );
         }
     };

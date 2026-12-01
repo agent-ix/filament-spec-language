@@ -711,3 +711,49 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     let extra = std::mem::size_of::<String>() + load.arguments()[0].len();
     refuse(vec![grown_store_arguments], extra);
 }
+
+#[trace("FR-226-AC-13", "FSpec-FR-331-AC-78", "FSpec-FR-331-AC-83")]
+#[test]
+fn native_diagnostic_grants_conform_to_the_delivered_shared_schema() {
+    use filament_exact::ScalarLimits;
+    use fsl_foundation::budget::DiagnosticGrant;
+
+    let schema =
+        crate::provider_schema_support::provider_definition("LoadBufferingDiagnosticGrant");
+    for cap in [0, u64::MAX] {
+        let grant = DiagnosticGrant {
+            retained_bytes: cap,
+            scalar_limits: ScalarLimits {
+                integer_bits: cap,
+                decimal_digits: cap,
+                scale_expansion: cap,
+                text_input_bytes: cap,
+                text_scalars: cap,
+                normalized_scalars: cap,
+                unit_edges: cap,
+                value_occurrences: cap,
+                work_units: cap,
+                result_units: cap,
+            },
+            max_candidates: cap,
+        };
+        let document = serde_json::to_value(grant).unwrap();
+        crate::provider_schema_support::assert_valid(&schema, &document, "native diagnostic grant");
+        assert_eq!(document["retained_bytes"], cap.to_string());
+        assert_eq!(
+            document["expansion_limits"]["max_candidates"],
+            cap.to_string()
+        );
+        let scalars = document["scalar_limits"].as_object().unwrap();
+        assert_eq!(scalars.len(), 10);
+        assert!(scalars.values().all(|value| value == &cap.to_string()));
+        assert_eq!(
+            serde_json::from_value::<DiagnosticGrant>(document.clone()).unwrap(),
+            grant
+        );
+        let mut malformed = document;
+        malformed["scalar_limits"]["work_units"] = serde_json::json!(cap);
+        assert!(!schema.is_valid(&malformed));
+        assert!(serde_json::from_value::<DiagnosticGrant>(malformed).is_err());
+    }
+}

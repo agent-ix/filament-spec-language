@@ -52,6 +52,7 @@ pub(crate) struct CandidateCount {
     cancel: Option<filament_exact::Cancel>,
     request_meter: Option<std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>>,
     work_meter: Option<filament_exact::Meter>,
+    diagnostic_stop: Option<super::DiagnosticStopSlot>,
 }
 
 impl CandidateCount {
@@ -63,6 +64,7 @@ impl CandidateCount {
             cancel: None,
             request_meter: None,
             work_meter: None,
+            diagnostic_stop: None,
         }
     }
 
@@ -75,37 +77,61 @@ impl CandidateCount {
     ) -> Self {
         Self {
             used: 0,
-            max: None,
-            cancel: cancel.cloned(),
+            max: system
+                .diagnostic_budget
+                .as_ref()
+                .map(|_| system.limits.max_candidates),
+            cancel: system.evaluation_cancel(cancel),
             request_meter: Some(system.shared_meter.clone()),
             work_meter: None,
+            diagnostic_stop: system
+                .diagnostic_budget
+                .as_ref()
+                .map(|accounting| accounting.stopped.clone()),
         }
     }
 
     fn account_trials(&mut self, count: u64) -> Result<(), ExpansionStop> {
         if let Some(meter) = &self.request_meter {
-            meter
-                .lock()
-                .expect("evaluation meter lock")
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::CollectionVisit)
-                        .work(filament_exact::Integer::from(count)),
-                )
-                .map_err(|incomplete| {
-                    exhausted(ExpansionLimit::EvaluationMeter(incomplete.limit_kind))
-                })?;
+            let result = meter.lock().expect("evaluation meter lock").charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::CollectionVisit)
+                    .work(filament_exact::Integer::from(count)),
+            );
+            result.map_err(|incomplete| self.accounting_stop(incomplete))?;
         }
         if let Some(meter) = &mut self.work_meter {
-            meter
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate)
-                        .work(filament_exact::Integer::from(count)),
-                )
-                .map_err(|incomplete| {
-                    exhausted(ExpansionLimit::EvaluationMeter(incomplete.limit_kind))
-                })?;
+            let result = meter.charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate)
+                    .work(filament_exact::Integer::from(count)),
+            );
+            result.map_err(|incomplete| self.accounting_stop(incomplete))?;
         }
         Ok(())
+    }
+
+    fn remember_diagnostic_stop(&self, cause: fsl_foundation::budget::BudgetStop) {
+        if let Some(stopped) = &self.diagnostic_stop {
+            let mut first = stopped.lock().expect("diagnostic stop lock");
+            if first.is_none() {
+                *first = Some(cause);
+            }
+        }
+    }
+
+    fn accounting_stop(&self, incomplete: filament_exact::Incomplete) -> ExpansionStop {
+        use fsl_foundation::budget::BudgetStop;
+
+        let limit = ExpansionLimit::EvaluationMeter(incomplete.limit_kind);
+        let cause = match self
+            .cancel
+            .as_ref()
+            .and_then(filament_exact::Cancel::tripped)
+        {
+            Some(source) => BudgetStop::Cancelled(source),
+            None => BudgetStop::Accounting(incomplete),
+        };
+        self.remember_diagnostic_stop(cause);
+        exhausted(limit)
     }
 
     /// Count one candidate or (candidate, result) pair.
@@ -133,10 +159,16 @@ impl CandidateCount {
 
     fn charge_count(&mut self, count: u64) -> Result<(), ExpansionStop> {
         self.poll_cancel()?;
-        if self
-            .max
-            .is_some_and(|max| count > max.saturating_sub(self.used))
-        {
+        if let Some(max) = self.max.filter(|max| count > max.saturating_sub(self.used)) {
+            if self.diagnostic_stop.is_some() {
+                self.remember_diagnostic_stop(fsl_foundation::budget::BudgetStop::Limit(
+                    fsl_foundation::diagnostic::LimitExceeded::new(
+                        fsl_foundation::setting::Setting::ExpansionMaxCandidates,
+                        max,
+                        u128::from(self.used) + u128::from(count),
+                    ),
+                ));
+            }
             return Err(exhausted(ExpansionLimit::MaxCandidates));
         }
         self.account_trials(count)?;
@@ -148,8 +180,9 @@ impl CandidateCount {
     pub(super) fn scoped(max: u64, system: &ModelSystem<'_>) -> Self {
         let mut budget = Self::new(max);
         if let Some(diagnostic) = &system.diagnostic_budget {
-            budget.work_meter = Some(filament_exact::Meter::clone(&diagnostic.meter()));
-            budget.cancel = Some(diagnostic.cancellation_token());
+            budget.work_meter = Some(filament_exact::Meter::clone(&diagnostic.budget.meter()));
+            budget.cancel = Some(diagnostic.budget.cancellation_token());
+            budget.diagnostic_stop = Some(diagnostic.stopped.clone());
             return budget;
         }
         budget.work_meter = system
@@ -166,6 +199,11 @@ impl CandidateCount {
             .as_ref()
             .is_some_and(filament_exact::Cancel::poll)
         {
+            if let Some(source) = self.cancel.as_ref().and_then(filament_exact::Cancel::cause) {
+                self.remember_diagnostic_stop(fsl_foundation::budget::BudgetStop::Cancelled(
+                    source,
+                ));
+            }
             Err(exhausted(ExpansionLimit::EvaluationMeter(
                 filament_exact::LimitKind::WorkUnits,
             )))
@@ -568,7 +606,7 @@ pub(super) fn visit_plan_candidates(
 ) -> Result<super::NativeCandidateVisit, ExpansionStop> {
     let visitor = std::cell::RefCell::new(visitor);
     let mut walk = walk_of(system, state, None)?;
-    walk.cancel = cancel.cloned();
+    walk.cancel = system.evaluation_cancel(cancel);
     walk.candidate_visitor = Some(&visitor);
     let mut budget = CandidateCount::visiting(cancel, system);
     for (declaring, name) in operations {
@@ -826,15 +864,15 @@ fn expand<'s>(
     );
     let mut walk = walk_of(system, state, enforcement)?;
     walk.result_policy = selection.result_policy;
-    walk.cancel = cancel.cloned();
+    walk.cancel = system.evaluation_cancel(cancel);
     walk.key_policy = key_policy;
     walk.post_presence = selection.post_presence;
     walk.clock_selectors = selection.clock_selectors;
     let mut budget = system.budget();
-    budget.cancel = cancel
-        .cloned()
+    budget.cancel = system
+        .evaluation_cancel(cancel)
         .or_else(|| system.probability_cancel.clone());
-    if let (Some(meter), Some(cancel)) = (&mut budget.work_meter, cancel) {
+    if let (Some(meter), Some(cancel)) = (&mut budget.work_meter, &budget.cancel) {
         *meter = meter.clone().with_cancel(cancel.clone());
     }
 
