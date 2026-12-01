@@ -451,8 +451,8 @@ reset-position projection and the independently checked timed long-run
 document of
 [FR-920](FR-920-emit-a-timed-product-probability-certificate.md).
 This staged construction does not narrow the admitted language or scheduler
-domain. When EN-5 cannot establish R and has no construction for the required
-general region process, the item SHALL stop with
+domain. When EN-5 can establish neither R nor its verified observed-reset reduction
+and has no construction for the required general region process, the item SHALL stop with
 `IncompleteCause::RouteUnavailableRegionMdp`, wire
 `{"kind":"route-unavailable","reason":"region-mdp"}`, not a guessed value,
 `Unsupported`, or a fabricated resource limit. The unrestricted exact route
@@ -595,7 +595,7 @@ product key and that edge label.
 | FR-204-AC-42 | Adding a schedulable zero-time no-op or a nonresetting query prevents establishing R; it is not silently omitted. A positive-time full-reset no-op remains a macro operation. An identity enabled only after waiting is scanned and can affect the result. Distinct live collection slots that collide in the existing canonical clock-key identity remain admitted and require the general route, without field aliases or a private slot encoding. | Test |
 | FR-204-AC-43 | A current draw with two feasible posts retains both post choices; a boundary whose complete post law differs from the neighboring open cell remains a separate singleton. A changed collection shape/new clock/carry that leaves a next live age nonzero prevents R, even if every syntactically assigned clock resets. | Test |
 | FR-204-AC-44 | A true-P lock or reachable operation-free flow-to-lock contributes 0; constant true/false terminal idle tails contribute 1/0. A nonterminal root with an optional idle tail prevents R. A stricter unproved classifier never fabricates a locked endpoint or a numerical answer. | Test |
-| FR-204-AC-45 | An admitted free-delay weighted long-run subject outside R stops with route-unavailable/region-mdp while its required general construction is unavailable, without Unsupported or an invented limit. Each existing clock/state/edge/storage/work/rational limit and cancellation stops before a verdict at the actual interrupted phase. | Test |
+| FR-204-AC-45 | An admitted free-delay weighted long-run subject for which neither R nor the verified observed-reset reduction is established stops with route-unavailable/region-mdp while its required general construction is unavailable, without Unsupported or an invented limit. Each existing clock/state/edge/storage/work/rational limit and cancellation stops before a verdict at the actual interrupted phase. | Test |
 | FR-204-AC-46 | The otherwise-valid two-phase model of AC-41 read on origin is eligible for R. Its on-each claim with an always-true guard, or a guard reached with probability below 1, remains admitted and stops with RouteUnavailableRegionMdp while its required general route is unavailable; neither the producer nor checker silently treats it as on-origin or emits Unsupported at source admission. | Test |
 
 ### Observed reset-position reduction
@@ -606,6 +606,13 @@ concerns unobserved ages. All source initial live clocks, including omitted
 ones, SHALL be zero. The predicate remains clock independent, the reading is
 on origin under Every without authored fairness, and every material operation
 retains the bounded positive-delay premise. This does not erase an operation.
+
+The first verified observed-reset implementation establishes the age-read
+closure for required scalar clock declarations. Presence, union, collection
+and inherited aggregate/carry bindings whose exact membership is not proved
+SHALL retain the required general route; a conservative cap set is not a
+replacement canonical mask. This is an implementation proof boundary, not a
+restriction on admitted models or the required unrestricted construction.
 
 The retained clock fields SHALL be exactly the least fixed point specified by
 FSpec FR-725: seed every authored age reading and selectable clock-parameter
