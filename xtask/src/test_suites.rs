@@ -3413,6 +3413,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     }
 
     /// Whether `ps` shows the process as exited-but-unwaited (state `Z`).
+    #[cfg(target_os = "linux")]
     fn is_zombie(pid: u32) -> bool {
         process_state(pid).is_some_and(|state| state.starts_with('Z'))
     }
