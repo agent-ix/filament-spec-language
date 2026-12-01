@@ -206,13 +206,11 @@ fn assumption_slot_indices(
         let slot = slots
             .iter()
             .find(|slot| {
-                slot.role == SemRole::ComponentGuarantee
-                    && slot.guarantee.as_ref() == Some(peer)
+                slot.role == SemRole::ComponentGuarantee && slot.guarantee.as_ref() == Some(peer)
             })
             .ok_or(DeclarationRefusal::NoDeclaration)?;
-        assumptions.push(
-            u64::try_from(slot.index).map_err(|_| DeclarationRefusal::Key(KeyWireError))?,
-        );
+        assumptions
+            .push(u64::try_from(slot.index).map_err(|_| DeclarationRefusal::Key(KeyWireError))?);
     }
     assumptions.sort_unstable();
     Ok(assumptions)
@@ -694,16 +692,20 @@ mod tests {
             })
             .collect::<Vec<_>>();
 
-        assert_eq!(subjects.len(), 2, "both component guarantees are item-backed");
-        assert!(subjects.iter().any(|subject| {
-            subject.get("assumptions") == Some(&json!([0]))
-        }));
-        assert!(subjects.iter().any(|subject| !subject.as_object().unwrap().contains_key("assumptions")));
-        assert!(subjects.iter().all(|subject| {
-            subject
-                .get("assumptions")
-                .is_none_or(Value::is_array)
-        }));
+        assert_eq!(
+            subjects.len(),
+            2,
+            "both component guarantees are item-backed"
+        );
+        assert!(subjects
+            .iter()
+            .any(|subject| { subject.get("assumptions") == Some(&json!([0])) }));
+        assert!(subjects
+            .iter()
+            .any(|subject| !subject.as_object().unwrap().contains_key("assumptions")));
+        assert!(subjects
+            .iter()
+            .all(|subject| { subject.get("assumptions").is_none_or(Value::is_array) }));
     }
 
     #[ix_trace_rs::trace("FSpec-FR-491-AC-9")]

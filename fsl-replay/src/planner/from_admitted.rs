@@ -857,9 +857,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             for &peer in &peers {
                 work.visit()?;
                 work.room(&mut assumption_indices)?;
-                assumption_indices.push(
-                    u64::try_from(peer).map_err(|_| PackageCompositionRefusal::Member)?,
-                );
+                assumption_indices
+                    .push(u64::try_from(peer).map_err(|_| PackageCompositionRefusal::Member)?);
             }
             let clause = &result.clauses[at];
             let form = clause
@@ -1164,7 +1163,10 @@ mod tests {
                 super::super::SlotKey::Local(_) => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(admitted_keys, source_keys, "both producer routes share item identity");
+        assert_eq!(
+            admitted_keys, source_keys,
+            "both producer routes share item identity"
+        );
         for actual in projected.clauses() {
             let expected = source
                 .clauses()

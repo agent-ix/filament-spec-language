@@ -8,8 +8,8 @@ use filament_contract_model::{
 };
 use filament_exact::{NodeKey, NodePathIter};
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
-use quire_canonical::{Encode, Sink, Writer};
 use ix_trace_rs::implements;
+use quire_canonical::{Encode, Sink, Writer};
 
 use super::from_package::ItemKeyInput;
 use super::key::{ClaimKind, FairnessKey, ItemKey, KeyWireError, TemporalItemKind, TemporalKey};
@@ -354,10 +354,7 @@ fn encode(value: &impl Encode, scope: &Scope<'_>) -> Result<String, KeyBuildRefu
     String::from_utf8(output.bytes).map_err(|_| KeyWireError.into())
 }
 
-pub(super) fn subject_text(
-    identity: &str,
-    assumptions: &[u64],
-) -> Result<String, KeyWireError> {
+pub(super) fn subject_text(identity: &str, assumptions: &[u64]) -> Result<String, KeyWireError> {
     let scope = Scope::new(None, locus()).map_err(|_| KeyWireError)?;
     encode(
         &Subject {
