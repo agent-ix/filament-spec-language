@@ -206,6 +206,27 @@ location when present and `None` where the bytes carry none (FR-531 "What the
 bytes do not carry"). Atomic enum-value bodies carry no function-body term
 row under FSpec FR-322, so this rule supplies no invented body origin.
 
+Model runtime preparation on the checked-source and admitted-package routes
+SHALL retain the genuine normalized model owners produced at that runtime's
+original normalization boundary, including their effective views, declaration
+identities, reverse lookup, implicit source-package and clock declaration
+data, original normalization limits and cumulative meters.
+
+Prepared inputs, scoped model systems and their reference catalogs SHALL
+borrow or share those same owners, without repeated normalization,
+replacement authority rows, reset meters or fabricated snapshots.
+
+When a checked-source input supplies no prepared owner, the runtime SHALL
+prepare its owners during its ordinary runtime normalization.
+
+Reference catalogs SHALL authenticate the actual runtime model's selected
+declarations against the checked-source producer or strictly admitted package,
+as appropriate. The checked-source route does not require successful strict
+emission of the entire package to retain model authority. A full canonical
+graph retained only for result identities remains graph authority, never
+admitted execution facts; available sibling items retain their ordinary
+results and an unavailable declaration retains its original typed cause.
+
 - While a `package` is selected, every analysis engine, the default-item
   rule, the claim-name lookup, the subject binding and counterexample replay SHALL read
   the package only through `AnalysisView`, and no engine SHALL take a
@@ -1041,6 +1062,7 @@ step.
 | FR-940-AC-58 | A checked unit declares ordered enums `First { ZED, ALPHA, SHARED }` and `Second { SHARED, ALPHA }`. Source and admitted-package calls return `First::SHARED` and `Second::SHARED` with distinct member identities and ranks 2 and 0, respectively, and both routes decide `First::ZED < First::ALPHA` and `Second::SHARED < Second::ALPHA` true. Each constructor and ordering call returns equal values and semantic charge logs. For the constructor with source work consumption `U > 0`, both routes succeed at `U` and return the same typed incomplete outcome, first-unpaid charge and admitted charge prefix at `U - 1`. The denied checked call retains its actual root `Body { function: "pickFirst", index: 1 }` at the empty path in the Counter fixture; the byte call returns location `None` because its atomic enum-value body has no captured term row. Neither route's location is erased or fabricated to force equality. | Test (TC-2958) |
 | FR-940-AC-59 | A Counter unit declares an ordered enum and an invariant that reads `1 div self.value`, compiled through `native-compile/1` with `check_mode: kernel`. At the initial counter value 0, a package-only EN-1 invariant item is `refuted` with cause `undefined-evaluation`, reason division-by-zero and reproduced replay, while an independent enum-valued Boolean function validity item is `proved`. The request exits 10 after the source file and handoff sources are removed; neither item becomes `unsupported` or an internal failure, and the Kernel artifact is not rechecked under Linked mode. | Test (TC-2958) |
 | FR-940-AC-60 | A checked unit declares the source tuple `Pair(Integer, Boolean)` and pure functions that construct `Pair(x, true)` and read positions 0 and 1. Calls over the checked source and the admitted handoff with `x = 1` return Integer 1 and Boolean true, respectively, with equal semantic charge logs. Both reads use the admitted positional operation and original tuple identity; neither package call refuses the tuple projection. | Test (TC-2958) |
+| FR-940-AC-61 | A genuine model fixture is prepared from checked source without a prebuilt owner and from its strictly admitted package. Each resulting runtime and reference catalog retains the same original normalized model payload, declaration-row and reverse-lookup pointers as its preparation owner, and charging reference work through one retained context advances that owner's cumulative meter as observed by another context without resetting its limits or counters. Scoped model systems reuse the corresponding selected owners; implicit source packages and checked clock declaration data remain available. Both routes preserve the ordinary positive state-graph, HP-1/refinement, probability and task results required by AC-11/17/18/23/24/39. A checked source unit with an available model item and an unrelated temporal declaration missing its clock selection still prepares the model item and its catalog without strict whole-package emission; the item retains its ordinary result, the temporal declaration retains its original typed refusal, and the full canonical identity graph retains its original node order under FR-621-AC-31. No owner is obtained through a dummy snapshot, repeated normalization, copied replacement rows, fresh meter or fabricated admission. | Test |
 
 ## Dependencies
 

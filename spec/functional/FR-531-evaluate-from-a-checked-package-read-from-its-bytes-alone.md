@@ -343,6 +343,38 @@ Every row of the in-process column that names the source is replaced on the
 bare route by the bytes column, and FR-532 and FR-533 state that the in-process
 routes then read the bytes column too, so that one value exists per fact.
 
+### Captured consuming-use locations
+
+FSL SHALL emit FSpec FR-322's `checked_term_data.use_locations` from the
+original checking/lowering traversal. Each association retains the assigned
+expression occurrence, actual consuming edge, selected source region and
+semantic source-relative path before structural sharing can erase them.
+Deferred occurrence insertion resolves the original captured association;
+neither source occurrence rank nor a later graph walk selects it.
+
+The producer SHALL retain the actual declaration and claim occurrence for
+each temporal, state or hyper root and the provider's closed consuming-slot
+vocabulary, including aggregate thresholds. Formula visit coordinates
+count preorder multiplicity before deduplication. Hyper wrapper traversal
+keeps the owning hyper claim, rather than inventing a wrapper occurrence.
+The existing `body_locations` channel remains the sole function-body
+location carrier and keeps its existing walk.
+
+The emitter SHALL sort rows by producing structural declaration key, claim
+occurrence, the provider-owned slot ordering and visit before converting
+identities to document-held references. Conversion preserves the complete
+canonical node vector and indices. Source paths are encoded independently
+of wire visits in the provider's relative form; no expanded full-path table
+or new node identity recipe is introduced.
+
+The package consumer SHALL read an exact root through Contract IR's bounded
+use-location cursor and pair each visit with its captured occurrence,
+region and path. Native work and storage remain within the invocation's
+existing finite admission allowance. Exhaustion preserves the owner's typed
+cause and first unpaid locus, and exposes no partial successful projection.
+Missing or inconsistent rows retain strict admission's refusal; neither a
+coarser declaration locus nor candidate matching supplies missing facts.
+
 ### What the bytes do not carry
 
 The package holds no source text and no source spans beyond its source map (FR-528
@@ -361,7 +393,8 @@ the bytes carry, and the in-process routes spell them the same way:
 - a binder is its `NodeKey`, and its declared name only where the admitted binder
   node carries one;
 - a location is the one the package's own location rows give (`protocol_locations`
-  for a protocol slot, `body_locations` for a function body), and none where the
+  for a protocol slot, `body_locations` for a function body, and the exact
+  consuming root's `use_locations` for claim terms), and none where the
   wire carries none (FR-390: FSL never invents one);
 - a progress binding and a result identity use the package `name()` and the clause
   occurrence, and carry no source authority or source identity label.
@@ -1282,6 +1315,9 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-62 | A `BarePackage` whose root and library views hold unequal unit definitions, or unequal dimension definitions, under one node key refuses `world()` and `world_with_source_objects()` with the internal fault whose invariant is `authenticated-unit-definitions-agree` and yields no unit table; views whose definitions under one key are equal give one world holding that definition once. A crate-internal `fsl-package` test that sets the view unit tables verifies this: no public route builds unequal definitions under one key once the artifact names are checked. | Test (TC-1331) |
 | FR-531-AC-63 | For a package whose dependency closure holds its own name, directly and through a library, the FR-850 directory loader refuses `invalid_package`/`definition-cycle`, with or without an artifact supplied under that name. `read_checked_package`, supplied every package the closure selects, refuses the same code and cause, whatever the content of the package supplied under that name, and refuses a direct selection of the name with no package supplied under it as `missing_import`/`missing-selection`. A replay given a `HandoffSupply` holding every package the closure selects returns `ReplayRefusal::CatalogPackage` with code `invalid_package` and cause `definition-cycle`, at `/lock/dependency_selections/0` for a direct selection of the root's name and `/lock/dependency_selections/0/lock/dependency_selections/0` through one library (FSpec FR-322-AC-551). Each refusal precedes any item evaluation, and no `BarePackage` is built. | Test (TC-1331) |
 | FR-531-AC-64 | For a checked source unit declaring `object ConfigVersion { versionNumber: Integer; operation probe(): Integer; operation size(): Integer; }`, `body sizeA using P on ConfigVersion::size() { 1 }`, `pre rootCall using P on ConfigVersion::probe { self.size() > 0 }` and `pre versioned using P on ConfigVersion::size { self.versionNumber > 0 }`, source-route evaluation of `versioned` and evaluation of the `BarePackage` read from the unit's emitted checked bytes, given the same `ConfigVersion` object with `versionNumber = 1` and the same remaining budget, both return `Completed(true)` with equal charge logs. The strict reader admits the package; the bytes route does not refuse `missing-type-representation` while reading `versionNumber`. | Test (TC-1331) |
+| FR-531-AC-65 | A native checked unit exercising every FSpec FR-322 consuming slot emits one complete, strict-reader-admitted use-location channel. Repeated equal expressions, a repeated occurrence reached through two parents, equal declarations with distinct claim occurrences, both hyper match domains and aggregate thresholds preserve their original captured associations. Rows follow structural declaration/claim/slot/visit order before held-ID conversion; final node indices and structural identities are unchanged. | Test (TC-1331) |
+| FR-531-AC-66 | A consuming use whose admitted source-map entry has multiple regions retains its explicitly selected original region, even when it is not the first listed region or its captured occurrence ordinal descends. Changing only a captured semantic source path changes the relative path rows and typed cursor result without changing graph identity or region. Removing a required row, changing its root/slot to a foreign use or selecting a region outside its source-map entry refuses at the provider's exact row locus before evaluation. | Test (TC-1331) |
+| FR-531-AC-67 | Deep and shared-use producer fixtures emit and read under finite caller limits without retaining every expanded full path. The measured complete native allowance succeeds; one-short work or storage admission preserves its typed first unpaid charge and yields no partial projection. A denied use-location cursor fuses, drops safely and restarts only under a fresh caller allowance. Existing function-body repeated-region/path and strict missing-row controls retain their original results. | Test (TC-1331) |
 
 ## Dependencies
 
