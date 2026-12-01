@@ -1127,6 +1127,9 @@ fn run_timed(
                             ..
                         } => TimedProbabilityForm::BoundedMeasure,
                         _ if window => TimedProbabilityForm::TimeWindowMeasure,
+                        _ if crate::exact_probabilistic::timed_window_form(claim) => {
+                            TimedProbabilityForm::BoundedWindow
+                        }
                         _ => TimedProbabilityForm::Deadline,
                     },
                     chain: None,

@@ -76,13 +76,12 @@ a hand-written stack in each walk.
    target that generates deeply nested FSL sources (nested brackets, sums,
    `else if` chains, nested `let`s and nested `Option` types) and drives
    each through the S1 parser and the S3 checker.
-9. **Iterative drop.** A recursive owned type of the core that holds its
-   children by value or in a `Box` or `Vec` SHALL drop its nested values
-   from an explicit heap stack, through `fsl_foundation::walk::drop_children`,
-   so dropping a value of any depth uses a small fixed native stack. A
-   recursive type that holds children in an `Arc` (for example the checked
-   package) is outside this item until `drop_children` takes a widened item
-   type for it.
+9. **Iterative drop.** A recursive owned type of the core SHALL drop its
+   nested values from an explicit heap stack, so dropping a value of any
+   depth uses a small fixed native stack: through
+   `fsl_foundation::walk::drop_children` when it holds its children by
+   value or in a `Box` or `Vec`, and through
+   `fsl_foundation::walk::drop_owned` when it holds them in an `Arc`.
 
 ## Acceptance Criteria
 
@@ -92,7 +91,7 @@ a hand-written stack in each walk.
 | FR-356-AC-5 | Each public entry point of the qualified core (the S0 to S4 checker, the prove path and the certificate checkers) has a test that runs a 100,000-deep input through it on a thread with a 512 KiB stack, under limits raised to fit, and returns its result. No crate in the core depends on `stacker` or on `fsl-walk-grow`, either in its own `cargo tree` or in the resolved workspace build, and arch-lint's direction check refuses a core crate's edge to `fsl-walk-grow`. | Test (TC-902) |
 | FR-356-AC-6 | `fsl-walk-grow`'s `maybe_grow` called on a 100,000-deep native recursion completes on a thread with a 512 KiB stack, and is a plain call of its closure under `cfg(kani)`. Each call site of `maybe_grow` outside the core has a test driving a 100,000-deep recursion through it on a thread with a 512 KiB stack, and no code outside `maybe_grow` calls `stacker`. | Test (TC-902) |
 | FR-356-AC-7 | The deep-input fuzz target generates sources nested from 1 to 100,000 levels deep and drives each through the S1 parser and the S3 checker. A run of 10,000 inputs ends with every input returning a result or a stated limit outcome, and no panic, abort or stack overflow. | Test (TC-903) |
-| FR-356-AC-8 | `fsl_foundation::walk::drop_children` drops a value whose nesting is 1,000,000 deep, on a thread with a 512 KiB stack, and drops every nested value exactly once. The type form of `fsl-forms` (children in a `Vec`) drops through it at that depth on the same stack. | Test (TC-902) |
+| FR-356-AC-8 | `fsl_foundation::walk::drop_children` and `drop_owned` drop a value whose nesting is 1,000,000 deep, on a thread with a 512 KiB stack, and drop every nested value exactly once; `drop_owned` keeps a link another owner still holds. The type form of `fsl-forms` (children in a `Vec`) drops through `drop_children` at that depth on the same stack. | Test (TC-902) |
 | FR-356-AC-10 | A walk in `fsl-command`, `fsl-string-edge`, `tools/arch-lint` or `xtask` over a JSON value, a checked term, a formula or TL node arena, a refusal chain, a Rust syntax tree built directly, a token stream, a module, alias or re-export graph, or a directory tree runs on `filament-walk` (or, for a linear chain, a loop with no pending list). On a thread with a 512 KiB stack (64 KiB for directory trees), a 100,000-deep input (2,000 levels for directory and module-file trees) returns the expected value TC-3246 states for it. Out of scope: syn's own recursion (its parser, the `syn::visit` default traversal and its derived `Drop`, `Clone` and `Debug`). The shared walks keep the behaviour of the copies they replace: the directory walk lists files in path order, lists a symbolic link without following it and names a path it cannot read; the meta-list split reads exactly the members syn's `parse_terminated` reads and fails where it fails; and a module walk refuses a `#[path]` cycle at the declaration that closes it, naming that file. | Test (TC-3246, TC-3247) |
 
 Until ADR-030 slice 1 deletes the S2 forms and S3 checker depth caps, a

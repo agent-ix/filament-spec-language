@@ -18,6 +18,8 @@ mod driver;
 
 const LARGE_EMIT_FILTER: &str =
     "emit::tests::protocol_locations::a_function_body_100000_deep_projects_on_a_small_stack";
+const LARGE_FAMILIES_FILTER: &str =
+    "emit::tests::deep_bodies::explicit_limit::two_100000_step_families_measure_complete_wire_and_native_work";
 const EMIT_SKIP: [&str; 2] = [
     "100000",
     "every_nested_form_emits_in_the_stratified_grammar_at_2_and_1000_levels",
@@ -506,6 +508,11 @@ const LARGE_INPUTS: &[LargeInput] = &[
     LargeInput {
         package: "fsl-package",
         filter: LARGE_EMIT_FILTER,
+        exact: true,
+    },
+    LargeInput {
+        package: "fsl-package",
+        filter: LARGE_FAMILIES_FILTER,
         exact: true,
     },
     LargeInput {
@@ -5657,6 +5664,12 @@ mod tests {
                 && item.filter.as_deref()
                     == Some("tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict")
                 && item.timed));
+        assert!(recipe.selectors.iter().any(|item| {
+            item.package == "fsl-package"
+                && item.filter.as_deref() == Some(LARGE_FAMILIES_FILTER)
+                && item.exact
+                && item.timed
+        }));
         assert!(recipe
             .selectors
             .iter()

@@ -6,13 +6,14 @@
 //! FSL.
 
 pub use crate::check::footprint;
+pub use crate::check::ir::CheckedBody;
 pub use crate::check::NodeId;
 pub use crate::check::{operation_text, OperationKey};
 pub use crate::check::{Activation, ClockOp, TemporalProfile};
 pub use crate::check::{
     AggregateComparison, AggregateKind, AggregateWindow, ApplicationTerm, AssemblyRefusal,
     BinaryTemporal, BodyTerm, Bound, CaptureOwner, CaptureSite, CheckedActivation,
-    CheckedAggregate, CheckedAggregateConditionsRef, CheckedBody, CheckedCommit, CheckedExpression,
+    CheckedAggregate, CheckedAggregateConditionsRef, CheckedCommit, CheckedExpression,
     CheckedFormula, CheckedHyperClause, CheckedInterval, CheckedJoinPolicy, CheckedLifetime,
     CheckedLoopProof, CheckedModelRelation, CheckedNode, CheckedOperationClause, CheckedOrdering,
     CheckedOutstanding, CheckedPlan, CheckedPredicateBody, CheckedProbabilisticModel,

@@ -93,40 +93,100 @@ fn respell_references(
     spell: &impl Fn(&str) -> Option<String>,
     limits: quire_canonical::Limits,
 ) -> Result<bool, String> {
-    let mut respelled = false;
-    if let Some(object) = value.as_object_mut() {
-        if object.get("type").and_then(Value::as_str) == Some("reference") {
-            if let Some(Value::String(identity)) = object.get_mut("identity") {
-                *identity = spell(identity).ok_or_else(|| format!("{pointer}/identity"))?;
-                respelled = true;
+    /// A container waiting for its children, which the walk has taken out of
+    /// it onto the task stack so no call recurses.
+    enum Shape {
+        Object(Vec<String>),
+        Array(usize),
+    }
+    enum Task {
+        Enter(Value, String),
+        Finish(Shape, bool, String),
+    }
+    let mut tasks = vec![Task::Enter(std::mem::take(value), pointer.to_owned())];
+    let mut results: Vec<(Value, bool)> = Vec::new();
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Enter(mut value, pointer) => {
+                let mut respelled = false;
+                if let Some(object) = value.as_object_mut() {
+                    if object.get("type").and_then(Value::as_str) == Some("reference") {
+                        if let Some(Value::String(identity)) = object.get_mut("identity") {
+                            *identity =
+                                spell(identity).ok_or_else(|| format!("{pointer}/identity"))?;
+                            respelled = true;
+                        }
+                    }
+                }
+                match value {
+                    Value::Object(object) => {
+                        let (names, members): (Vec<String>, Vec<Value>) =
+                            object.into_iter().unzip();
+                        let children: Vec<Task> = names
+                            .iter()
+                            .zip(members)
+                            .map(|(name, member)| Task::Enter(member, format!("{pointer}/{name}")))
+                            .collect();
+                        tasks.push(Task::Finish(Shape::Object(names), respelled, pointer));
+                        tasks.extend(children.into_iter().rev());
+                    }
+                    Value::Array(elements) => {
+                        let count = elements.len();
+                        let children: Vec<Task> = elements
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, element)| {
+                                Task::Enter(element, format!("{pointer}/{index}"))
+                            })
+                            .collect();
+                        tasks.push(Task::Finish(Shape::Array(count), respelled, pointer));
+                        tasks.extend(children.into_iter().rev());
+                    }
+                    scalar @ (Value::Null
+                    | Value::Bool(_)
+                    | Value::Number(_)
+                    | Value::String(_)) => {
+                        results.push((scalar, respelled));
+                    }
+                }
+            }
+            Task::Finish(shape, mut respelled, pointer) => {
+                let count = match &shape {
+                    Shape::Object(names) => names.len(),
+                    Shape::Array(count) => *count,
+                };
+                let at = results.len().saturating_sub(count);
+                let children = results.split_off(at);
+                respelled |= children.iter().any(|(_, respelled)| *respelled);
+                let mut value = match shape {
+                    Shape::Object(names) => Value::Object(
+                        names
+                            .into_iter()
+                            .zip(children.into_iter().map(|(child, _)| child))
+                            .collect(),
+                    ),
+                    Shape::Array(_) => {
+                        Value::Array(children.into_iter().map(|(child, _)| child).collect())
+                    }
+                };
+                if respelled {
+                    let sorted = match value.get("type").and_then(Value::as_str) {
+                        Some("set" | "bag") => Some(("elements", None)),
+                        Some("map") => Some(("entries", Some("key"))),
+                        _ => None,
+                    };
+                    if let Some((member, key)) = sorted {
+                        if let Some(Value::Array(items)) = value.get_mut(member) {
+                            sort_by_bytes(items, key, limits).ok_or_else(|| pointer.clone())?;
+                        }
+                    }
+                }
+                results.push((value, respelled));
             }
         }
     }
-    match value {
-        Value::Object(object) => {
-            for (name, member) in object.iter_mut() {
-                respelled |=
-                    respell_references(member, &format!("{pointer}/{name}"), spell, limits)?;
-            }
-        }
-        Value::Array(elements) => {
-            for (index, element) in elements.iter_mut().enumerate() {
-                respelled |=
-                    respell_references(element, &format!("{pointer}/{index}"), spell, limits)?;
-            }
-        }
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
-    }
-    if respelled {
-        let (member, key) = match value.get("type").and_then(Value::as_str) {
-            Some("set" | "bag") => ("elements", None),
-            Some("map") => ("entries", Some("key")),
-            _ => return Ok(true),
-        };
-        if let Some(Value::Array(items)) = value.get_mut(member) {
-            sort_by_bytes(items, key, limits).ok_or_else(|| pointer.to_owned())?;
-        }
-    }
+    let (rebuilt, respelled) = results.pop().ok_or_else(|| pointer.to_owned())?;
+    *value = rebuilt;
     Ok(respelled)
 }
 
@@ -228,6 +288,27 @@ impl<'a> TransitionIdentity<'a> {
     /// The model transition.
     pub fn into_model(self) -> ModelTransition {
         self.0.into_owned()
+    }
+
+    /// The held operation, receiver and argument payload, including argument
+    /// storage, measured without cloning or serializing the identity.
+    #[implements("FR-069-AC-4", "FR-226-AC-6")]
+    pub(crate) fn retained_payload_bytes(&self) -> u128 {
+        let transition = self.0.as_ref();
+        transition.arguments().iter().fold(
+            u128::try_from(transition.operation().len())
+                .unwrap_or(u128::MAX)
+                .saturating_add(
+                    u128::try_from(transition.receiver().map_or(0, str::len)).unwrap_or(u128::MAX),
+                ),
+            |bytes, argument| {
+                bytes
+                    .saturating_add(
+                        u128::try_from(std::mem::size_of::<String>()).unwrap_or(u128::MAX),
+                    )
+                    .saturating_add(u128::try_from(argument.len()).unwrap_or(u128::MAX))
+            },
+        )
     }
 
     /// The transition `value` holds. The operation is one non-empty string,
@@ -546,5 +627,36 @@ mod tests {
                 "{value}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use super::respell_references;
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    /// FR-356-AC-5: a reference 100,000 levels deep is respelled on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn respell_references_walks_a_deep_value_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut value = json!({"type": "reference", "identity": "abc"});
+                for _ in 0..100_000 {
+                    value = Value::Array(vec![value]);
+                }
+                let spell = |identity: &str| Some(identity.to_uppercase());
+                let limits = quire_canonical::Limits::new(1 << 20);
+                let respelled = respell_references(&mut value, "", &spell, limits)
+                    .expect("the deep value respells");
+                assert!(respelled);
+                fsl_foundation::node_wire::discard_node_json(value);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
     }
 }

@@ -595,10 +595,10 @@ fn global_conformance_checks_every_key_and_honors_bound_over() {
         "q does not satisfy Ready: {every_key}"
     );
     assert_eq!(every_key["counterexample"]["kind"], "deadlock");
-    // FR-896-AC-7: the counterexample's subject names q, it replays, the
+    // FR-896-AC-7: the counterexample's subject names q (hex `71`), it replays, the
     // closure stays open and the `send Placed` constraint blocks the wait.
     assert_eq!(
-        every_key["counterexample"]["subject"]["over"]["identity"], "q",
+        every_key["counterexample"]["subject"]["over"]["identity"], "71",
         "{every_key}"
     );
     assert_eq!(every_key["replay"]["reproduced"], true, "{every_key}");

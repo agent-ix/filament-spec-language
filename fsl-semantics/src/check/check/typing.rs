@@ -1360,6 +1360,8 @@ impl<'a> Typer<'a> {
 
     /// The loop: descend into the next goal, or hand the node just typed to
     /// the frame below; the node no frame waits on is the root's.
+    #[implements("FR-013-AC-3")]
+    #[implements("FSpec-FR-006-AC-5")]
     fn run<'e, 'r>(&mut self, goal: Goal<'e, 'r>) -> Result<Node, SemanticCheckRefusal>
     where
         'a: 'r,
@@ -1368,7 +1370,23 @@ impl<'a> Typer<'a> {
         let mut step = Step::Descend(goal);
         loop {
             step = match step {
-                Step::Descend(goal) => self.descend(goal, &mut frames)?,
+                Step::Descend(goal) => {
+                    let expression = match &goal {
+                        Goal::Expect(expression, ..) | Goal::Infer(expression, ..) => *expression,
+                    };
+                    match self.descend(goal, &mut frames) {
+                        Ok(step) => step,
+                        Err(refusal)
+                            if self.is_skipped_unknown_name(expression, &refusal, &frames) =>
+                        {
+                            return Err(SemanticCheckRefusal::ill_typed(
+                                &refusal.location,
+                                IllTypedCause::TypeMismatch,
+                            ));
+                        }
+                        Err(refusal) => return Err(refusal),
+                    }
+                }
                 Step::Typed(typed) => {
                     self.admit_unit_bounds(&typed)?;
                     match frames.pop() {
@@ -1378,6 +1396,40 @@ impl<'a> Typer<'a> {
                 }
             };
         }
+    }
+
+    /// FSpec FR-006-AC-5: an unresolved bare name in a Boolean operand that
+    /// a literal left operand skips still refuses, as `ill_typed`. Name
+    /// resolution is performed normally; only the diagnostic class follows
+    /// the type-judgment oracle for this unreachable expression.
+    #[implements("FR-013-AC-3")]
+    #[implements("FSpec-FR-006-AC-5")]
+    fn is_skipped_unknown_name(
+        &self,
+        expression: ExprRef<'_>,
+        refusal: &SemanticCheckRefusal,
+        frames: &[Frame<'_, '_>],
+    ) -> bool {
+        if !matches!(expression.node(), ExprNode::Name(_))
+            || !matches!(refusal.cause.as_ref(), CheckCause::MissingName(_))
+        {
+            return false;
+        }
+        frames.iter().any(|frame| {
+            let Frame::Connective(frame) = frame else {
+                return false;
+            };
+            let Pair::Second(left) = &frame.pair else {
+                return false;
+            };
+            let NodeKind::Literal(CheckedLiteral(Value::Boolean(value))) = &left.kind else {
+                return false;
+            };
+            matches!(
+                (frame.connective, value),
+                (Connective::And, false) | (Connective::Or, true) | (Connective::Implies, false)
+            )
+        })
     }
 
     /// FSpec FR-154 "Unit bounds": a constant written into a bounded slot of

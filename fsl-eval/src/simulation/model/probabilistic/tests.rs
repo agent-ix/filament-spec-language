@@ -2223,7 +2223,41 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
     let expected = evaluator_model
         .workload("Steady")
         .expect("the evaluator workload");
-    assert_eq!(steady.operations(), expected.operations());
+    let mut package_operations: Vec<_> = steady
+        .operations()
+        .iter()
+        .map(|(operation, weight)| {
+            (
+                operation.key().clone(),
+                operation.declaring(),
+                operation.name().to_owned(),
+                weight.clone(),
+            )
+        })
+        .collect();
+    let mut source_operations: Vec<_> = expected
+        .operations()
+        .iter()
+        .map(|(operation, weight)| {
+            (
+                operation.key().clone(),
+                operation.declaring(),
+                operation.name().to_owned(),
+                weight.clone(),
+            )
+        })
+        .collect();
+    package_operations.sort_by(|left, right| left.0.cmp(&right.0));
+    source_operations.sort_by(|left, right| left.0.cmp(&right.0));
+    assert_eq!(package_operations, source_operations);
+    assert!(steady
+        .operations()
+        .iter()
+        .all(|(operation, _weight)| operation.model() == "test/service"));
+    assert!(expected
+        .operations()
+        .iter()
+        .all(|(operation, _weight)| operation.model() == "M"));
 }
 
 /// `use_bare` over `world`'s package emitted and read back from the wire
@@ -2415,20 +2449,34 @@ fn both_routes_order_negative_rewards_by_operation_before_name() {
     assert_eq!(wire.1.get("operation"), Some(&model.ident("Account/cash")));
 }
 
-/// A reward whose `expression` names no function does not project: the
-/// package route refuses the node with the typed selection failure, which
-/// `PackageModelInput::of` gives as `PendingPackageForm::Reward`.
+/// A reward whose function key points at a type node does not project: the
+/// package route returns the typed selection failure for the absent function.
 #[test]
 fn a_reward_whose_function_is_missing_does_not_project() {
-    let world = World::with_s3_reward_signs_unchecked(&world::refund());
+    let world = World::with_s3_reward_signs_unchecked(&world::scored());
     with_bare(&world, |bare| {
-        let _input = crate::simulation::model::PackageModelInput::of(
-            bare,
-            world.packages(),
-            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        )
-        .unwrap_or_else(|pending| panic!("the package route builds its input: {pending}"));
-        let mut reward = world.package.graph().probabilistic_model().read_rewards()[0].clone();
+        let package_rewards = bare
+            .probabilistic()
+            .expect("the package reward nodes are readable");
+        let package_reward = package_rewards
+            .rewards
+            .first()
+            .expect("the package retains the reward");
+        let source_reward = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .rewards()
+            .first()
+            .expect("the source graph retains the reward");
+        let mut reward = fsl_semantics::source::ReadReward {
+            declared: 0,
+            name: package_reward.name.clone(),
+            operation: source_reward.operation().clone(),
+            parameters: source_reward.parameters().to_vec(),
+            value_type: package_reward.value_type.clone(),
+            function: package_reward.function.clone(),
+        };
         reward.function = reward.value_type.clone();
         assert!(matches!(
             crate::value::ProjectedReward::of(bare, &reward),

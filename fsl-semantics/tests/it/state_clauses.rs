@@ -1818,7 +1818,7 @@ fn assert_wrong_invocation(
 /// selected one is refused `wrong_snapshot`/`wrong-invocation`, located at
 /// that snapshot, whichever of `pre` and `post` names it, for a
 /// postcondition and for a precondition over the same invocation.
-#[trace("FSpec-FR-012-AC-1", "FSpec-V1-EXPR-020")]
+#[trace("FR-106-AC-3", "FSpec-FR-012-AC-1", "FSpec-V1-EXPR-020")]
 #[test]
 fn a_snapshot_naming_another_invocation_refuses_wrong_invocation() {
     let post = run_bound_frame_clause(
@@ -1843,6 +1843,7 @@ fn a_snapshot_naming_another_invocation_refuses_wrong_invocation() {
 
 /// Snapshots that name the selected invocation, and snapshots that name no
 /// invocation, admit.
+#[trace("FR-106-AC-3")]
 #[test]
 fn snapshots_naming_the_selected_invocation_or_none_admit() {
     for clause in ["AttemptUpdatePost", "AttemptUpdatePre"] {
@@ -3939,7 +3940,7 @@ fn tc465_row15_unknown_population_refuses_wrong_role_mapping() {
 /// Row 16 (check 6.3): a second object keyed `root`.
 #[trace("TC-465", "TC-1308", "FR-106-AC-3", "FR-513-AC-14")]
 #[test]
-fn tc465_row16_duplicate_key_refuses_conflicting_identity() {
+fn tc465_row16_duplicate_key_refuses_duplicate_object() {
     let document = tc465_document();
     let result = run_tc465_current(&document, |value| {
         let objects = value["populations"][0]["objects"]
@@ -3950,7 +3951,7 @@ fn tc465_row16_duplicate_key_refuses_conflicting_identity() {
         objects.push(objects[0].clone());
         value["populations"][0]["objects"] = json!(objects);
     });
-    assert_tc465_refused(result, "invalid_runtime_input", "conflicting-identity");
+    assert_tc465_refused(result, "duplicate_object", "duplicate-identity");
 }
 
 /// FR-106-AC-70 (FR-513-AC-14, TC-1308 row 24): the occurrence identity of an

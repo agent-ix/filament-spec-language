@@ -7371,7 +7371,7 @@ mod tests {
     #[trace("TC-1091", "FR-397-AC-12")]
     #[test]
     fn a_connective_records_a_decision_by_its_origin_not_its_location() {
-        use fsl_semantics::check::CheckedBody;
+        use fsl_semantics::CheckedBody;
         let package = fsl_package::CheckedPackage::link(
             {
                 let mut declarations = PackageDeclarations::new(

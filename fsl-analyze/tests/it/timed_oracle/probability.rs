@@ -383,8 +383,11 @@ fn empty_window(drawn: bool) -> Row {
             one(),
         )
         .exact_expects(single_window),
-        claim("N", Payoff::Holds("FN"), low(), zero(), zero()).exact_expects(Expect::Incomplete),
-        claim("L", Payoff::Holds("FL"), low(), zero(), zero()).exact_expects(Expect::Incomplete),
+        // The nested windows are decided over both free and given delays by
+        // the region route; the single-window claims above remain unbuilt for
+        // given delays.
+        claim("N", Payoff::Holds("FN"), low(), zero(), zero()).exact_expects(Expect::Hand),
+        claim("L", Payoff::Holds("FL"), low(), zero(), zero()).exact_expects(Expect::Hand),
     ];
     if drawn {
         claims = claims
@@ -429,9 +432,8 @@ fn row_3324_empty_windows_drawn_routes() {
     assert_routes(&empty_window(true).only(&["E", "A"]));
 }
 
-#[trace("FSpec-FR-421-AC-8")]
+#[trace("FSpec-FR-421-AC-8", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: en-5 fails on nested windows over a drawn delay"]
 fn row_3324_nested_empty_windows_drawn_routes() {
     assert_routes(&empty_window(true).only(&["N", "L"]));
 }
@@ -554,10 +556,13 @@ fn nested_inside_a_delay() -> Row {
         name: "3324-nested-in-delay",
         world: models::send_at(2, &text),
         space: Space::new(3, Lock::Frozen),
-        claims: vec![
-            claim("Nested", Payoff::Holds("F"), AtMost(half()), zero(), zero())
-                .exact_expects(Expect::Incomplete),
-        ],
+        claims: vec![claim(
+            "Nested",
+            Payoff::Holds("F"),
+            AtMost(half()),
+            zero(),
+            zero(),
+        )],
     }
 }
 
@@ -579,8 +584,8 @@ fn row_3324_nested_inside_a_delay_routes() {
 /// draw, so the walk's equal weighting of the two outcomes does not change
 /// them.
 ///
-/// A nested window is decided over the region MDP (FSL FR-204-AC-26), and may
-/// stop `incomplete` while that is not built; never `unsupported`.
+/// A nested window is decided over the region MDP (FSL FR-204-AC-26) by
+/// FR-196's window monitor.
 fn retx_offsets() -> Row {
     let form = "always[0 ms, 4 ms] always[2 ms, 2 ms] holds(false)";
     let mut space = Space::new(2, Lock::Frozen);
@@ -591,10 +596,7 @@ fn retx_offsets() -> Row {
         name: "3324-retx-offsets",
         world: models::retx(&(extrema_claims(form) + &formula("F", form))),
         space,
-        claims: extrema_rows(&Payoff::Holds("F"))
-            .into_iter()
-            .map(|claim| claim.exact_expects(Expect::Incomplete))
-            .collect(),
+        claims: extrema_rows(&Payoff::Holds("F")),
     }
 }
 

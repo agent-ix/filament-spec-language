@@ -1023,7 +1023,9 @@ pub enum DependencySelectionsCause {
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 /// # let small = QualifiedName::new(vec![Identifier::new("small").unwrap()]).unwrap();
+/// # let parser = fsl_cst::ParserContext::new();
 /// # let site = call_site(
+/// #     &parser,
 /// #     SourceIdentity::new("a", "u"),
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 /// #     [],
@@ -1079,7 +1081,9 @@ pub enum DependencySelectionsCause {
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 /// # let small = QualifiedName::new(vec![Identifier::new("small").unwrap()]).unwrap();
+/// # let parser = fsl_cst::ParserContext::new();
 /// # let site = call_site(
+/// #     &parser,
 /// #     SourceIdentity::new("a", "u"),
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 /// #     [],
@@ -2715,9 +2719,12 @@ fn external_package_bound(refusal: ReplayRefusal) -> ReplayRefusal {
 fn replay_input_limit(
     refusal: &CompileRefusal,
 ) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+    let mut refusal = refusal;
+    while let CompileRefusal::Dependency { refusal: inner, .. } = refusal {
+        refusal = inner.as_ref();
+    }
     match refusal {
         CompileRefusal::Limit(limit) if limit.setting() == Setting::ReplayInputBytes => Some(limit),
-        CompileRefusal::Dependency { refusal, .. } => replay_input_limit(refusal),
         _ => None,
     }
 }
@@ -3559,7 +3566,7 @@ mod external_package_bound_tests {
         let nested = ReplayRefusal::Recompile {
             refusal: Box::new(CompileRefusal::Dependency {
                 path: vec![LibraryName::new("test/z").expect("a library name")],
-                refusal: Box::new(CompileRefusal::Limit(crossing())),
+                refusal: crate::spine::NestedRefusal::new(CompileRefusal::Limit(crossing())),
             }),
             pointer: None,
         };
@@ -3590,5 +3597,38 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_parameter_has_no_witness_form() {
         assert!(witness_type(0, &ValueType::ClockReference).is_err());
+    }
+}
+
+#[cfg(test)]
+mod deep_dependency_tests {
+    use super::replay_input_limit;
+    use crate::spine::CompileRefusal;
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::setting::Setting;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: `replay_input_limit` sees through a 100,000-deep
+    /// dependency chain on a 512 KiB stack, and dropping the chain is
+    /// iterative too (FR-356-AC-8).
+    #[trace("FR-356-AC-5", "FR-356-AC-8")]
+    #[test]
+    fn replay_input_limit_walks_a_deep_dependency_chain_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut refusal =
+                    CompileRefusal::Limit(LimitExceeded::new(Setting::ReplayInputBytes, 1, 2));
+                for _ in 0..100_000 {
+                    refusal = CompileRefusal::Dependency {
+                        path: Vec::new(),
+                        refusal: crate::spine::NestedRefusal::new(refusal),
+                    };
+                }
+                assert!(replay_input_limit(&refusal).is_some());
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
     }
 }

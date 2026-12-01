@@ -15,7 +15,7 @@ mod chain;
 mod clock_predicate;
 mod clock_readers;
 mod falsifier;
-mod models;
+pub(crate) mod models;
 mod probability;
 mod routes;
 mod temporal;

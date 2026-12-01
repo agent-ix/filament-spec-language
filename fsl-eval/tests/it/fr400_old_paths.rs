@@ -30,7 +30,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
     let public_source = temp_path.join("public_path.rs");
     std::fs::write(
         &public_source,
-        "use fsl_semantics::CheckedGraph as PublicGraph;\npub fn public_path(_: Option<PublicGraph>) {}\n",
+        "use fsl_semantics::{CheckedBody as PublicBody, CheckedGraph as PublicGraph};\npub fn public_path(_: Option<(PublicGraph, PublicBody)>) {}\n",
     )
     .expect("public-path source");
     let public_output = Command::new("rustc")
@@ -57,6 +57,8 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
         ("fsl_semantics", "fsl_semantics::check::CheckedBody"),
         ("fsl_semantics", "fsl_semantics::check::CheckedGraph"),
         ("fsl_semantics", "fsl_semantics::model::key::DeclarationKey"),
+        // The FSL-specific bound kind remains in F: its `finite_kind` method
+        // is not part of SV's similarly named plain-value enum.
         (
             "fsl_foundation",
             "fsl_foundation::identity_limits::IdentityLimits",
@@ -67,7 +69,6 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
             "fsl_foundation::source::provenance::OccurrenceKey",
         ),
         ("fsl_foundation", "fsl_foundation::bound::DomainKey"),
-        ("fsl_foundation", "fsl_foundation::bound::DomainKind"),
         ("fsl_foundation", "fsl_foundation::bound::TemporalInterval"),
         ("fsl_foundation", "fsl_foundation::bound::TimedInterval"),
         ("fsl_foundation", "fsl_foundation::memory::MemoryModelName"),
@@ -134,7 +135,9 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
             "moved value path {old_path} still resolves"
         );
         assert!(
-            stderr.contains("unresolved import") || stderr.contains("not found in"),
+            stderr.contains("unresolved import")
+                || stderr.contains("not found in")
+                || stderr.contains("private"),
             "expected unresolved old path {old_path}, got: {stderr}"
         );
     }

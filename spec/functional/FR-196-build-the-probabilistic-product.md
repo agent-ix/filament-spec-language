@@ -538,6 +538,11 @@ checker compute it separately and SHALL produce the same bytes for the same
 prefix. It states what is still owed after the positions read so far, as
 pending obligations with their elapsed clocks; it does not fix how a monitor
 computes it.
+Each side SHALL have its own monitor, normal form, order, encoder and
+reader of this member (FR-921 item 7). They may share at most a data type
+for the residual's shape, with no function, no method and no derived
+equality or ordering; each side sorts and removes duplicates on its own
+JCS bytes.
 
 - **Formula.** The claim's checked formula is put in negation normal form:
   `not` is pushed to the atoms by `not eventually_I p = always_I not p`,
