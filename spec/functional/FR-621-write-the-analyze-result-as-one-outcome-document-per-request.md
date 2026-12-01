@@ -178,6 +178,10 @@ available canonical graph remains an internal invariant failure.
 When holding stops an item after its engine ran, `last_stage` SHALL retain
 the greatest stage the item entered; replacing its unwritable result with a
 disposition SHALL NOT erase that execution stage.
+A cause-less emission refusal retains its existing whole-request refusal
+representation; the writer SHALL NOT invent a catalog cause to fit an item
+disposition. This does not apply to missing temporal clock selections or
+emission limits, which carry their own typed catalog causes.
 
 When a source package's complete canonical node graph has been written but
 its temporal binding rows lack a selected clock configuration, the emitter
