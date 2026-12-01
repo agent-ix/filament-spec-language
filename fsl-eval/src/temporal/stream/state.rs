@@ -61,7 +61,11 @@ fn write_res(writer: &mut Writer<'_, Vec<u8>>, root: &Res) -> Written {
                 }
                 Res::And(parts) | Res::Or(parts) => {
                     writer.begin_object()?;
-                    writer.name(if matches!(res, Res::And(_)) { "And" } else { "Or" })?;
+                    writer.name(if matches!(res, Res::And(_)) {
+                        "And"
+                    } else {
+                        "Or"
+                    })?;
                     writer.begin_array()?;
                     steps.push(Step::EndObject);
                     steps.push(Step::EndArray);
@@ -274,10 +278,7 @@ fn only_member(node: NodeRef<'_>) -> Option<(&str, NodeRef<'_>)> {
 }
 
 /// The members of an object named exactly `names`, in `names` order.
-fn members<'d, const N: usize>(
-    node: NodeRef<'d>,
-    names: [&str; N],
-) -> Option<[NodeRef<'d>; N]> {
+fn members<'d, const N: usize>(node: NodeRef<'d>, names: [&str; N]) -> Option<[NodeRef<'d>; N]> {
     let Node::Object(found) = node.node() else {
         return None;
     };
