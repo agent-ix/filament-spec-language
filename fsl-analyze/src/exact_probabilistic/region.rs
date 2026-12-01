@@ -206,6 +206,7 @@ impl Region {
 
     /// A unit-time corner move within this actual region. The caller separately
     /// establishes source delay admissibility and supplies only live clocks.
+    #[implements("FR-922-AC-13")]
     pub(super) fn unit_corner(&self, corner: &[u64]) -> Option<Vec<u64>> {
         let corners = self.corners();
         if !corners.iter().any(|candidate| candidate == corner) {
@@ -227,6 +228,7 @@ impl Region {
 
     /// The actual immediate successor sharing this closure corner. A common
     /// closed endpoint never substitutes for the successor's region label.
+    #[implements("FR-922-AC-13")]
     pub(super) fn successor_at_corner(&self, corner: &[u64]) -> Option<Self> {
         if !self.corners().iter().any(|candidate| candidate == corner) {
             return None;

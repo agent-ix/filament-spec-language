@@ -132,6 +132,7 @@ impl CheckerRegion {
 
     /// Find a closure vertex one elapsed unit beyond the offered vertex,
     /// preserving saturated coordinates. Source-law admission is separate.
+    #[implements("FR-922-AC-13")]
     pub(super) fn unit_corner(&self, before: &[u64]) -> Option<Vec<u64>> {
         let vertices = self.closure_vertices();
         if !vertices.iter().any(|vertex| vertex == before) {
@@ -154,6 +155,7 @@ impl CheckerRegion {
 
     /// Independently retain the actual immediate time successor only when the
     /// same vertex belongs to both closure simplices.
+    #[implements("FR-922-AC-13")]
     pub(super) fn successor_at_corner(&self, vertex: &[u64]) -> Option<Self> {
         let next = self.successor();
         let shared = [self, &next].iter().all(|region| {
