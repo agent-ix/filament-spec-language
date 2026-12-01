@@ -2051,6 +2051,7 @@ fn the_unproduced_list_shrinks_only_by_a_covering_case() {
         .iter()
         .filter(|(case, _)| case.name != "ordered-set-drop-first")
         .flat_map(|(_, package)| emitted_items(package))
+        .chain(model_unit_produced_forms().iter().cloned())
         .collect();
     let with_case = produced();
     let listing_it = list_with(unprobed(ITEM));
