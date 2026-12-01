@@ -3873,20 +3873,98 @@ fn at_slot(binding: &ElementBinding, slot: u64) -> ElementBinding {
 
 /// Every way to distribute `total` over `parts` counts, in lexicographic
 /// order.
+///
+/// An odometer: each distribution is the next one in lexicographic order,
+/// found from the right, so no native stack is used per part.
 fn distributions(total: u64, parts: usize) -> Vec<Vec<u64>> {
-    let Some(rest) = parts.checked_sub(1) else {
+    let Some(last) = parts.checked_sub(1) else {
         return if total == 0 {
             vec![Vec::new()]
         } else {
             Vec::new()
         };
     };
+    // The least distribution: everything in the last count.
+    let mut current = vec![0_u64; parts];
+    current[last] = total;
     let mut all = Vec::new();
-    for first in 0..=total {
-        for mut tail in distributions(total - first, rest) {
-            tail.insert(0, first);
-            all.push(tail);
+    loop {
+        all.push(current.clone());
+        // The rightmost count before the last that can grow is the first
+        // whose later counts hold something; it takes one from them, and the
+        // rest goes to the last count, the least suffix.
+        let mut later = current[last];
+        let mut grows = None;
+        for at in (0..last).rev() {
+            if later > 0 {
+                grows = Some(at);
+                break;
+            }
+            later += current[at];
+        }
+        let Some(at) = grows else {
+            return all;
+        };
+        current[at] += 1;
+        current[at + 1..last].fill(0);
+        current[last] = later - 1;
+    }
+}
+
+#[cfg(test)]
+mod distribution_tests {
+    use super::distributions;
+    use ix_trace_rs::trace;
+
+    /// The recursive body [`distributions`] replaced.
+    fn recursive(total: u64, parts: usize) -> Vec<Vec<u64>> {
+        let Some(rest) = parts.checked_sub(1) else {
+            return if total == 0 {
+                vec![Vec::new()]
+            } else {
+                Vec::new()
+            };
+        };
+        let mut all = Vec::new();
+        for first in 0..=total {
+            for mut tail in recursive(total - first, rest) {
+                tail.insert(0, first);
+                all.push(tail);
+            }
+        }
+        all
+    }
+
+    /// Every distribution, in lexicographic order, equals the recursive
+    /// body's for every total up to 6 over up to 6 parts.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn distributions_match_the_recursive_body() {
+        for total in 0..=6 {
+            for parts in 0..=6 {
+                assert_eq!(
+                    distributions(total, parts),
+                    recursive(total, parts),
+                    "{total} over {parts}"
+                );
+            }
         }
     }
-    all
+
+    /// Nothing over 100,000 parts is one distribution, all zero, on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn distributions_take_100000_parts_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let none = distributions(0, 100_000);
+                assert_eq!(none.len(), 1);
+                assert!(none[0].len() == 100_000 && none[0].iter().all(|count| *count == 0));
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("no stack overflow on a 512 KiB stack");
+    }
 }

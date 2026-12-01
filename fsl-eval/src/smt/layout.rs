@@ -257,8 +257,8 @@ impl StateLayout {
                 ))
                 .chain(field.optional.then_some((".present", Sort::Bool)))
                 {
-                    if let Term::Const(name) = Self::constant(copy, object, field, suffix) {
-                        script.declare(&name, sort);
+                    if let Term::Const(name) = &Self::constant(copy, object, field, suffix) {
+                        script.declare(name, sort);
                     }
                 }
             }
