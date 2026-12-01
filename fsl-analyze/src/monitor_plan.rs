@@ -23,9 +23,10 @@ use filament_checked::node::NodeKind;
 
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_semantics::check::{
-    CheckedBody, CheckedInterval, CheckedOperator, CheckedTemporalClause, TemporalProfile,
+    CheckedInterval, CheckedOperator, CheckedTemporalClause, TemporalProfile,
 };
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::CheckedBody;
 use fsl_semantics::CheckedGraph;
 
 /// The FR-251 default event rate, `one event / microsecond`, expressed per
