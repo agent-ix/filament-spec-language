@@ -1044,6 +1044,7 @@ fn raise_caps<T: Clone + Ord, A: SourceFunding>(
 
 /// The receiver's collection fields `written` carries elements from, in
 /// pre-order. Both callers use the same explicit heap stack at any depth.
+#[implements("FR-356-AC-11", "FR-196-AC-20")]
 fn fields_read<'w>(written: &'w Written, read: &mut Vec<&'w str>) {
     infallible(fields_read_in(written, read, &mut LegacyFunding));
 }
