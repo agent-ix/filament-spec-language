@@ -56,7 +56,7 @@ Tag the tests `#[trace("TC-468", "FR-109-AC-n")]`.
   no `package_id`; `select`, `missing_declaration`/`missing-name`, twice.
 - Step 3: `admit`, `refusal`, `dangling_reference`, exit 20; `admit`,
   `incomplete`, `incomplete_population`, exit 22; `evaluate`, `incomplete`,
-  `{"kind": "incomplete", "limit": "work_units"}`, exit 22. None has `truth`.
+  `{"kind": "incomplete", "limit": "work_units", "value": "0", "setting": "accounting.work_units"}`, exit 22. None has `truth`.
 - Step 4: `violation`, `truth: false`; `success`, `truth: true`; `admit`,
   `invalid_runtime_input`/`wrong-role-mapping`; `admit`, FR-100's
   unknown-parameter refusal naming `c`; `select`, `ill_typed`/

@@ -231,8 +231,11 @@ pub(super) enum SpineOutcome {
     Undefined {
         reason: &'static str,
     },
+    /// A stop at a limit `setting` raises, with its configured bound.
     Incomplete {
         limit: &'static str,
+        value: String,
+        setting: &'static str,
     },
     #[serde(rename = "incomplete")]
     IncompleteReasons {
