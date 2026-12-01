@@ -1960,14 +1960,14 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             let objects = system
                 .observation_environment(observation)
                 .ok_or_else(|| scope.fail(ReferenceFailure::ForeignObservation))?;
-            let mut populations = objects.population_declarations();
+            let mut populations = system.populations().iter();
             let mut present = false;
             loop {
                 scope.work(1)?;
                 let Some(population) = populations.next() else {
                     break;
                 };
-                let declaration = population.declaration();
+                let declaration = &population.key;
                 if !scope.equal_text(&declaration.package, &selected.population.package)?
                     || !scope.equal_text(&declaration.node, &selected.population.node)?
                 {

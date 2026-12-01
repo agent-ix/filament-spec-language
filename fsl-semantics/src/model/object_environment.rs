@@ -647,13 +647,6 @@ impl ObjectEnvironment {
         self.population_provenance.get(node)
     }
 
-    /// Borrow the original admitted population declarations without searching or copying.
-    /// Consumers charge their own cumulative work before advancing each entry.
-    #[implements("FR-940-AC-62")]
-    pub fn population_declarations(&self) -> impl Iterator<Item = &PopulationProvenance> {
-        self.population_provenance.values()
-    }
-
     /// The admitted field's exact targets and unavailable subtrees, addressed
     /// by its explicitly declared holder population, local key and field.
     pub fn field_reference_origins(
