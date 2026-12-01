@@ -351,12 +351,26 @@ const PROTOCOL_STATE_KEY_CONSUMERS: &[ItFilter] = &[
         rule: ItRule::Fixed("native_correlation"),
     },
 ];
-const MODEL_STATE_KEY_GUARD: &[ItFilter] = &[ItFilter {
-    package: "fsl-analyze",
-    rule: ItRule::Exact(
-        "protocol_bounded_lasso::echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps",
-    ),
-}];
+const MODEL_STATE_KEY_GUARD: &[ItFilter] = &[
+    ItFilter {
+        package: "fsl-analyze",
+        rule: ItRule::Fixed("protocol_bounded_lasso"),
+    },
+    ItFilter {
+        package: "fsl-analyze",
+        rule: ItRule::Fixed("race_freedom"),
+    },
+    ItFilter {
+        package: "fsl-analyze",
+        rule: ItRule::Fixed("native_correlation"),
+    },
+    ItFilter {
+        package: "fsl-analyze",
+        rule: ItRule::Exact(
+            "protocol_bounded_lasso::echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps",
+        ),
+    },
+];
 const FOUNDATION_CONSUMERS: &[ItFilter] = &[
     ItFilter {
         package: "fsl-cst",
@@ -3092,13 +3106,13 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
             .insert(format!("no crate-level rule for {path}"));
         return Ok(());
     };
-    if matches!(path, "src/lib.rs" | "src/main.rs" | "src/mod.rs")
-        || is_crate_root_path(path, package)
-    {
-        add_named_library_modules(workspace_root, recipe, package)?;
+    if path == "fsl-replay/src/lib.rs" {
         if let Some(rule) = matching_rule(path) {
             apply_it_filters(workspace_root, rule.it_filters, Some(path), recipe)?;
         }
+    }
+    if matches!(path, "src/lib.rs" | "src/main.rs" | "src/mod.rs") {
+        add_named_library_modules(workspace_root, recipe, package)?;
         return Ok(());
     }
     if matches!(
@@ -4715,6 +4729,9 @@ mod tests {
                     == Some("canonical_types::tests::replay_origin_reexport_names_exact_owner_path")
                 && selector.exact
         }));
+        assert!(
+            integration_runs(&replay, "fsl-command").contains(&pair("it", "dependency_handoff"))
+        );
 
         let exact = plan(workspace_root(), &["fsl-analyze/src/analyze/exact.rs"]);
         assert!(exact.selectors.iter().any(|selector| {
@@ -4733,6 +4750,17 @@ mod tests {
                     == Some("protocol_bounded_lasso::echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps")
                 && selector.exact
         }));
+        for filter in [
+            "protocol_bounded_lasso",
+            "race_freedom",
+            "native_correlation",
+        ] {
+            assert!(model
+                .selectors
+                .iter()
+                .any(|selector| selector.package == "fsl-analyze"
+                    && selector.filter.as_deref() == Some(filter)));
+        }
     }
 
     /// The `(target, filter)` pairs a recipe runs for `package`'s integration
