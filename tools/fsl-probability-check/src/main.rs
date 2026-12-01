@@ -511,7 +511,7 @@ fn checker_claim_identity(
 }
 
 /// Independently derive the exact claim-bound object expected by the checker.
-#[implements("FR-1042-AC-11")]
+#[implements("FSpec-FR-413-AC-17")]
 fn checker_claim_bound(form: &ProbForm) -> Option<ProbabilisticBound> {
     let (form, bound, level) = match form {
         ProbForm::Reach { bound, .. } | ProbForm::Probability { bound, .. } => {
@@ -527,7 +527,7 @@ fn checker_claim_bound(form: &ProbForm) -> Option<ProbabilisticBound> {
 }
 
 /// Build the checker-side bound spelling from the claim's typed components.
-#[implements("FR-1042-AC-11")]
+#[implements("FSpec-FR-413-AC-17")]
 fn checker_bound_from_parts(
     form: &str,
     bound: &Bound,
@@ -785,7 +785,7 @@ mod tests {
         }
     }
 
-    #[trace("FR-1042-AC-11")]
+    #[trace("FSpec-FR-413-AC-17")]
     #[test]
     fn checker_derives_the_written_quantile_bound_from_its_typed_parts() {
         let threshold = Rational::new(Integer::from(3_i64), Integer::from(4_i64)).unwrap();
