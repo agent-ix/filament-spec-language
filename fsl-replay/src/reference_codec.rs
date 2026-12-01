@@ -2071,7 +2071,7 @@ mod tests {
                 model_limits: limits.model,
             },
             &call,
-            Ok(&compiled.emitted_unit),
+            &compiled.emitted_unit,
             &objects,
             &SuppliedBackends::default(),
             &PrepareLimits::default(),

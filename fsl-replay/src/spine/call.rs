@@ -1155,7 +1155,7 @@ pub(crate) fn run_reading_with_integer_division<T>(
             ))))
         }
     };
-    let outcome = run_compiled(
+    let outcome = run_compiled_with_emission(
         &checked,
         &models,
         CallSources {
@@ -1191,6 +1191,23 @@ pub(crate) struct CallSources<'a> {
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-31")]
 pub(crate) fn run_compiled(
+    checked: &super::CheckedUnit,
+    models: &super::AdmittedModels,
+    sources: CallSources<'_>,
+    call: &Call,
+    emitted: &super::EmittedUnit,
+    objects: &ObjectEnvironment,
+    backends: &SuppliedBackends<'_>,
+    prepare: &PrepareLimits,
+    cancel: &Cancel,
+) -> Result<CallOutcome, Box<RunRefusal>> {
+    run_compiled_with_emission(
+        checked, models, sources, call, Ok(emitted), objects, backends, prepare, cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_compiled_with_emission(
     checked: &super::CheckedUnit,
     models: &super::AdmittedModels,
     sources: CallSources<'_>,
