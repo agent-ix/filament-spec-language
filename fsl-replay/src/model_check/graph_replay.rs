@@ -439,7 +439,7 @@ fn state_graph_truth(
                 .ok_or(ReplayRefusal::ModelGraphMismatch {
                     member: "timed_subject",
                 })?;
-        let over = graph_over(&system, claim, envelope.family_payload())?;
+        let over = graph_over(system, claim, envelope.family_payload())?;
         let (verdict, decision) = check_state_graph_certificate(
             ZoneCertificateRequest {
                 simulation,
@@ -485,7 +485,7 @@ fn state_graph_truth(
                 None
             } else {
                 Some(digital_state_graph_truth(
-                    &system,
+                    system,
                     timed,
                     claim,
                     envelope.family_payload(),

@@ -362,17 +362,6 @@ macro_rules! unless_test_only {
 }
 
 impl<'ast> Visit<'ast> for Scanner<'_> {
-    fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
-        if self.collect_calls {
-            if let Some(scope) = self.blocks.last_mut() {
-                scope
-                    .names
-                    .insert(node.ident.to_string(), Resolved::Unknown);
-            }
-        }
-        syn::visit::visit_pat_ident(self, node);
-    }
-
     fn visit_local(&mut self, node: &'ast syn::Local) {
         if is_test_only(&node.attrs) {
             return;
@@ -748,6 +737,15 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 
     // A bare constant or unit variant in a pattern parses as a binding.
     fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
+        if self.collect_calls {
+            if let Some(scope) = self.blocks.last_mut() {
+                scope
+                    .names
+                    .insert(node.ident.to_string(), Resolved::Unknown);
+            }
+            syn::visit::visit_pat_ident(self, node);
+            return;
+        }
         if node.by_ref.is_none() && node.mutability.is_none() && node.subpat.is_none() {
             if let Some((Resolved::Value(id), Binding::Imported)) =
                 self.first(&node.ident.to_string())
