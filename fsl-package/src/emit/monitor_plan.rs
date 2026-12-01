@@ -424,6 +424,7 @@ fn emit_monitor_plan(
         &mut source_map,
         &mut [],
         &mut [],
+        &std::collections::HashMap::new(),
         &ForeignNodes::default(),
         &mut probe,
     )?;

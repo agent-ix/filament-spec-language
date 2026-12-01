@@ -1329,12 +1329,13 @@ fn dependency_positions_are_deterministic_and_component_context_aware() {
     );
 }
 
-/// A component clause can name a function reached through its owner's
-/// dependency closure. The composing package interns that operand locally
-/// when neither its graph nor its direct dependencies hold the function.
+/// A component clause's structural key can contain a type operand reached
+/// through its owner's transitive dependency closure. The composing graph
+/// interns that operand locally while leaving the imported call dependency-
+/// owned.
 #[trace("FR-530-AC-1", "FSpec-FR-322-AC-137", "FSpec-FR-491-AC-6")]
 #[test]
-fn a_transitive_component_operand_is_interned_in_the_composing_graph() {
+fn a_transitive_component_operand_uses_a_local_index() {
     let base = dependency(
         "test/base",
         "function positive using v(x: Integer): Boolean pure { x > 0 }\n",
@@ -1364,6 +1365,10 @@ fn a_transitive_component_operand_is_interned_in_the_composing_graph() {
     let package = compile_with(&source, &[&middle, &consumer])
         .expect("the composition over the transitive function compiles");
     let emission = emit_checked(&package).expect("the transitive operand is interned");
+    let written = raw_wire(&emission);
+    let nodes = written["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("the emitted nodes");
     let model_bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let models = fsl_semantics::model::intake::package_input([model_bytes.as_slice()])
         .expect("the model package");
@@ -1376,33 +1381,43 @@ fn a_transitive_component_operand_is_interned_in_the_composing_graph() {
         crate::checked_v2::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
     )
-    .expect("the locally interned component operand is admitted");
-    let written = raw_wire(&emission);
-    let nodes = written["semantic_graph"]["nodes"]
-        .as_array()
-        .expect("the emitted nodes");
-    let base_position = nodes
-        .iter()
-        .position(|node| node["node_id"]["package"] == "test/base")
-        .expect("the transitive function is written in the composing graph");
+    .expect("the package with a transitive component operand is admitted");
     let composition = nodes
         .iter()
         .position(|node| node["semantic_form"] == "component_composition")
         .expect("the composition node is written");
-    let row = written["semantic_graph"]["operand_rows"][composition]
+    assert!(!nodes.iter().any(|node| {
+        node["semantic_form"] == "pure_function"
+            && node["declaration"]["qualified_name"] == json!(["positive"])
+    }));
+    let guarantees = written["semantic_graph"]["nodes"][composition]["body"]["guarantees"]
         .as_array()
-        .expect("the composition operand row");
+        .expect("the composition guarantees");
+    let producer_clause = guarantees
+        .iter()
+        .find(|guarantee| guarantee["component"] == "Producer")
+        .expect("the Producer guarantee");
+    assert_eq!(producer_clause["clause"]["package"], "test/middle");
+    let local_operands: Vec<usize> = producer_clause["clause"]["path"]
+        .as_array()
+        .expect("the component clause path")
+        .iter()
+        .filter_map(|segment| segment["operand"].as_u64())
+        .map(|index| usize::try_from(index).expect("node index"))
+        .collect();
+    let component_emission = emit_checked(&middle.package).expect("the component package emits");
+    let component_wire = raw_wire(&component_emission);
+    let component_nodes = component_wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("the component package nodes");
     assert!(
-        row.iter().any(|entry| {
-            entry["node"].as_u64().is_some_and(|index| {
-                nodes
-                    .get(usize::try_from(index).expect("node index"))
-                    .is_some_and(|node| node["node_id"]["package"] == "test/base")
-            })
-        }),
-        "the transitive function operand is a local graph index"
+        !local_operands.is_empty(),
+        "component path: {}",
+        producer_clause["clause"]
     );
-    assert_ne!(base_position, composition);
+    assert!(local_operands
+        .iter()
+        .all(|index| *index < component_nodes.len()));
 }
 
 /// A node's own identity resolves operand slots in its graph and never names
@@ -1456,6 +1471,7 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
         &mut [],
         &mut [],
         &mut [],
+        &std::collections::HashMap::new(),
         &foreign,
         &mut NoopEmitProbe,
     )

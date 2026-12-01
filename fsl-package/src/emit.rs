@@ -9,7 +9,6 @@
 //! The emitter preserves graph order, occurrences, source regions, lock
 //! selections and omission causes. The IR encoder writes the envelope.
 
-use filament_checked::node::NodeKind;
 use ix_trace_rs::implements;
 
 use std::{
@@ -52,11 +51,11 @@ use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
     AbstractionNodeRefusal, AbstractionNodes, Arrival, Binding, BindingValue, BodyTerm,
-    CheckedNode, CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FormulaNode,
-    FormulaNodeId, FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember,
-    GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag,
-    OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy, SemanticNode, SuppliesEntry,
-    TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm, Wcet,
+    CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies,
+    FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry,
+    MemberTerm, NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy,
+    SemanticNode, SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember,
+    TupleTerm, Wcet,
 };
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
@@ -7882,6 +7881,7 @@ pub fn emit_timed_models(
         &mut source_map,
         &mut [],
         &mut [],
+        &HashMap::new(),
         &ForeignNodes::default(),
         &mut probe,
     )?;
@@ -8175,6 +8175,11 @@ struct Candidates<'g> {
 struct InternedNode<'g> {
     node: &'g SemanticNode,
     graph: &'g CheckedGraph,
+    /// Local identity used when this dependency node is interned into the
+    /// composing graph.
+    key: NodeKey,
+    /// Identity under which the checked dependency graph recorded the node.
+    source_key: NodeKey,
     occurrences: Recorded<'g>,
 }
 
@@ -8231,7 +8236,21 @@ fn candidates_of<'g>(
             Candidate::of(ids, foreign, &local, node, occurrences)
         })
         .collect::<Result<_, _>>()?;
+    let interned_aliases: HashMap<&NodeKey, &NodeKey> = interned
+        .iter()
+        .map(|interned| (&interned.source_key, &interned.key))
+        .collect();
     for interned in interned {
+        // The importing graph may already contain the same local identity
+        // (notably built-in scalar nodes). In that case the imported source
+        // key resolves to the existing local node; emitting a second node
+        // with that identity would make the graph ambiguous.
+        if candidates
+            .iter()
+            .any(|candidate| candidate.key == interned.key)
+        {
+            continue;
+        }
         let mut candidate = Candidate::of(
             ids,
             foreign,
@@ -8239,6 +8258,16 @@ fn candidates_of<'g>(
             interned.node,
             interned.occurrences.clone(),
         )?;
+        candidate.names = std::mem::take(&mut candidate.names)
+            .into_iter()
+            .map(|name| {
+                interned_aliases
+                    .get(&name)
+                    .map_or(name.clone(), |alias| (*alias).clone())
+            })
+            .collect();
+        candidate.key = interned.key.clone();
+        candidate.id = node_id(ids, &interned.key);
         candidate.source_graph = Some(interned.graph);
         let at = candidates.partition_point(|existing| existing.key < candidate.key);
         candidates.insert(at, candidate);
@@ -9228,12 +9257,17 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::Inspection));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Index));
+    let interned_aliases: HashMap<NodeKey, NodeKey> = interned
+        .iter()
+        .map(|interned| (interned.source_key.clone(), interned.key.clone()))
+        .collect();
     let (emitted_node_ids, canonical_keys) = write_index_segments(
         ids,
         &mut nodes,
         &mut source_map,
         &mut step_rows,
         &mut schedulability_claim_rows,
+        &interned_aliases,
         &foreign,
         probe,
     )?;
@@ -12468,113 +12502,7 @@ fn add_target_body_operands(
                 .or_insert_with(|| preferred_package.into());
         }
     }
-    if let Some(source_graph) = find_component_temporal_graph(package, preferred_package, key) {
-        add_temporal_clause_calls(source_graph, key, preferred_package, operands);
-    }
     Ok(())
-}
-
-#[implements("FSpec-FR-322-AC-137")]
-fn find_temporal_clause_graph<'g>(
-    package: &'g CheckedPackage,
-    key: &NodeKey,
-) -> Option<&'g CheckedGraph> {
-    let graph = package.graph();
-    if graph
-        .temporal_clauses()
-        .iter()
-        .any(|temporal| temporal.identity() == *key)
-    {
-        return Some(graph);
-    }
-    package
-        .dependencies()
-        .values()
-        .find_map(|dependency| find_temporal_clause_graph(dependency, key))
-}
-
-#[implements("FSpec-FR-322-AC-137")]
-fn find_component_temporal_graph<'g>(
-    package: &'g CheckedPackage,
-    preferred_package: &str,
-    key: &NodeKey,
-) -> Option<&'g CheckedGraph> {
-    if let Some((_, dependency)) = package
-        .dependencies()
-        .iter()
-        .find(|(identity, _)| identity.as_str() == preferred_package)
-    {
-        if let Some(graph) = find_temporal_clause_graph(dependency, key) {
-            return Some(graph);
-        }
-    }
-    find_temporal_clause_graph(package, key)
-}
-
-#[implements("FSpec-FR-322-AC-137")]
-fn add_checked_body_calls(
-    root: CheckedNode<'_>,
-    preferred_package: &str,
-    operands: &mut BTreeMap<NodeKey, Box<str>>,
-) {
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        if let NodeKind::ImportedCall { callee, .. } = node.kind() {
-            operands
-                .entry(callee.clone())
-                .or_insert_with(|| preferred_package.into());
-        }
-        pending.extend(node.children());
-    }
-}
-
-#[implements("FSpec-FR-322-AC-137")]
-fn add_temporal_clause_calls(
-    graph: &CheckedGraph,
-    key: &NodeKey,
-    preferred_package: &str,
-    operands: &mut BTreeMap<NodeKey, Box<str>>,
-) {
-    for temporal in graph
-        .temporal_clauses()
-        .iter()
-        .filter(|temporal| temporal.identity() == *key)
-    {
-        for (index, formula_node) in temporal.clause().formula().nodes().iter().enumerate() {
-            let atom = FormulaNodeId::from_arena_index(index);
-            match formula_node {
-                FormulaNode::Holds { .. } => {
-                    if let Some((condition, _)) = temporal.condition(atom) {
-                        add_checked_body_calls(condition, preferred_package, operands);
-                    }
-                }
-                FormulaNode::Aggregate { .. } => {
-                    if let Some(aggregate) = temporal.aggregate_conditions(atom) {
-                        for (expression, _) in [
-                            aggregate.value,
-                            aggregate.filter,
-                            aggregate.predicate,
-                            Some(aggregate.threshold),
-                        ]
-                        .into_iter()
-                        .flatten()
-                        {
-                            add_checked_body_calls(expression, preferred_package, operands);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Some((guard, _)) = temporal.guard() {
-            add_checked_body_calls(guard, preferred_package, operands);
-        }
-        for index in 0..temporal.clause().captures().len() {
-            if let Some((capture, _)) = temporal.capture(index) {
-                add_checked_body_calls(capture, preferred_package, operands);
-            }
-        }
-    }
 }
 
 #[implements("FSpec-FR-322-AC-137")]
@@ -12653,6 +12581,22 @@ fn find_component_operand<'g>(
         }
     }
     find_in_dependency_closure(package, key)
+}
+
+/// Re-key a dependency operand when the composition writer has to intern it
+/// into the importing graph. Preserve the producer's path and ordinal so the
+/// strict reader can recompute the identity from the copied node's content.
+#[implements("FSpec-FR-322-AC-137")]
+fn component_operand_local_key(
+    package: &str,
+    source_key: &NodeKey,
+) -> Result<NodeKey, EmitRefusal> {
+    fsl_semantics::check::structural_node_key(
+        package,
+        source_key.path().to_vec(),
+        source_key.ordinal(),
+    )
+    .map_err(encoding)
 }
 
 #[implements("FSpec-FR-322-AC-137")]
@@ -12760,6 +12704,8 @@ fn interned_component_operands<'g>(
             Ok(InternedNode {
                 node,
                 graph: source_graph,
+                key: component_operand_local_key(graph.package_name(), &key)?,
+                source_key: key,
                 occurrences: std::mem::take(&mut occurrences),
             })
         })
@@ -12859,6 +12805,7 @@ fn write_index_segments(
     source_map: &mut [CheckedSourceMapEntry],
     step_rows: &mut [filament_contract_model::CheckedRefinementStepRowRegion],
     schedulability_rows: &mut [filament_contract_model::CheckedSchedulabilityClaimRow],
+    interned_aliases: &HashMap<NodeKey, NodeKey>,
     foreign: &ForeignNodes,
     probe: &mut dyn EmitProbe,
 ) -> Result<(HashMap<NodeKey, CheckedNodeId>, Vec<NodeKey>), EmitRefusal> {
@@ -12883,18 +12830,28 @@ fn write_index_segments(
                    preferred_package: Option<&str>,
                    allow_dependency_positions: bool|
      -> Result<CheckedNodeId, EmitRefusal> {
-        let path = id
+        // An interned node reference has become a node of this graph, so its
+        // package and path must both use the local identity. Rewriting only
+        // its operand segments would leave a dependency package paired with
+        // local graph indices, which IR correctly refuses.
+        let source_identity = keys.key(id).map_err(invariant)?;
+        let local_id = interned_aliases
+            .get(&source_identity)
+            .map(|alias| node_id(ids, alias))
+            .unwrap_or_else(|| id.clone());
+        let path = local_id
             .path
             .iter()
             .map(|segment| match segment {
                 Segment::Node(operand) => {
-                    let key = keys.key(operand).map_err(invariant)?;
+                    let source_key = keys.key(operand).map_err(invariant)?;
+                    let key = interned_aliases.get(&source_key).unwrap_or(&source_key);
                     index
-                        .get(&key)
+                        .get(key)
                         .map(|at| Segment::Index(*at))
                         .or_else(|| {
                             allow_dependency_positions
-                                .then(|| foreign.position(&key, preferred_package))
+                                .then(|| foreign.position(&source_key, preferred_package))
                                 .flatten()
                         })
                         .ok_or_else(|| EmitRefusal::OperandNotInGraph {
@@ -12906,7 +12863,7 @@ fn write_index_segments(
             })
             .collect::<Result<_, _>>()?;
         Ok(CheckedNodeId {
-            package: id.package.clone(),
+            package: local_id.package.clone(),
             path,
             ordinal: id.ordinal,
         })
@@ -12929,7 +12886,8 @@ fn write_index_segments(
                     diagnostics.linear_work_units = diagnostics
                         .linear_work_units
                         .saturating_add(1 + id.path.len());
-                    if holds_segment(id, is_operand) {
+                    let id_key = keys.key(id).map_err(invariant)?;
+                    if holds_segment(id, is_operand) || interned_aliases.contains_key(&id_key) {
                         for operand in id.path.iter().filter_map(|segment| match segment {
                             Segment::Node(operand) => Some(operand),
                             _ => None,
@@ -12940,7 +12898,6 @@ fn write_index_segments(
                                 .linear_work_units
                                 .saturating_add(2 + 2 * operand.path.len());
                         }
-                        let id_key = keys.key(id).map_err(invariant)?;
                         let new = wire_of(
                             &mut keys,
                             &holder,
@@ -12991,7 +12948,14 @@ fn write_index_segments(
                         .linear_work_units
                         .saturating_add(1 + id.path.len());
                 }
-                if !holds_segment(id, is_operand) {
+                let id_key = match keys.key(id) {
+                    Ok(key) => key,
+                    Err(_) => {
+                        refusal = Some(EmitRefusal::SourceMapInvariant);
+                        return None;
+                    }
+                };
+                if !holds_segment(id, is_operand) && !interned_aliases.contains_key(&id_key) {
                     return None;
                 }
                 #[cfg(feature = "test-support")]
@@ -13005,13 +12969,6 @@ fn write_index_segments(
                         .linear_work_units
                         .saturating_add(2 + 2 * operand.path.len());
                 }
-                let id_key = match keys.key(id) {
-                    Ok(key) => key,
-                    Err(_) => {
-                        refusal = Some(EmitRefusal::SourceMapInvariant);
-                        return None;
-                    }
-                };
                 match wire_of(
                     &mut keys,
                     &holder,
