@@ -179,6 +179,18 @@ fn bounded_undefined_observation_replays_on_source_and_package_routes() {
             witness.product_state,
             "{route}: first undefined read does not advance the monitor"
         );
+        let mut stopped = limits;
+        stopped.model.max_automaton_states = 0;
+        assert!(
+            matches!(
+                subject.replay_undefined(&item, &witness, &stopped, &Cancel::new()),
+                Err(fsl_replay::ProbabilityWitnessError::Limit {
+                    limit: fsl_replay::ModelCheckLimit::ExactProbMaxAutomatonStates,
+                    value: 0,
+                })
+            ),
+            "{route}: the monitor's reserved initial state needs admission"
+        );
         let mut changed = witness.clone();
         changed.evaluation.site.position = 0;
         assert!(

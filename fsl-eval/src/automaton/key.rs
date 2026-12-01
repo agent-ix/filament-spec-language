@@ -239,8 +239,7 @@ impl StateContext {
     /// [`KeyRefusal::Encoding`] when the complete context exceeds `max_bytes`.
     #[implements("FR-338-AC-4")]
     pub fn canonical_bytes(&self, max_bytes: u64) -> Result<Vec<u8>, KeyRefusal> {
-        canonical_key_value(&self.enc(), max_bytes)
-            .map(|key| key.0)
+        quire_canonical::to_vec(&self.enc(), Limits::new(max_bytes))
             .map_err(|_| KeyRefusal::Encoding)
     }
 

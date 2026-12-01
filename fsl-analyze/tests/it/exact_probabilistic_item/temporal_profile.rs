@@ -81,6 +81,9 @@ fn bounded_nested_eventually_always_uses_the_literal_horizon_110() {
         .exact_certificate_document()
         .expect("the nested proof has a document");
     let mut routes = Vec::new();
+    let mut document_limits = crate::long_run_support::limits();
+    // The horizon-110 certificate repeats full nested-state keys in its rows.
+    document_limits.bytes = 2_000_000;
     world.on_both_routes(|route, subject, claims| {
         routes.push(route.to_owned());
         let claim = claims
@@ -88,13 +91,7 @@ fn bounded_nested_eventually_always_uses_the_literal_horizon_110() {
             .find(|claim| claim.name == "Nested")
             .expect("both routes retain the qualified nested formula");
         let item = claim_identity(claim).unwrap();
-        let checked = subject.check_document(
-            claims,
-            &item,
-            bytes,
-            crate::long_run_support::limits(),
-            &Cancel::new(),
-        );
+        let checked = subject.check_document(claims, &item, bytes, document_limits, &Cancel::new());
         let Ok(ExactProbabilityCertificateCheck::Accepted(accepted)) = checked else {
             panic!("{route}: {checked:?}");
         };

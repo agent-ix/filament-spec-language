@@ -70,7 +70,7 @@ pub(super) struct BoundedMonitor {
 
 /// Read only the admitted checked syntax. The nested profile is deliberately
 /// the single FR-186-AC-3 shape, not a general temporal interpreter.
-#[implements("FR-1051-AC-25", "FR-201-AC-75")]
+#[implements("FR-1051-AC-25", "FR-201-AC-11")]
 fn shape(formula: &CheckedFormula) -> Option<(Shape, FormulaNodeId)> {
     let root = formula.root();
     match formula.nodes().get(root.index())? {
@@ -112,12 +112,12 @@ fn shape(formula: &CheckedFormula) -> Option<(Shape, FormulaNodeId)> {
 }
 
 impl BoundedMonitor {
-    #[implements("FR-1051-AC-25", "FR-201-AC-75")]
+    #[implements("FR-1051-AC-25", "FR-201-AC-11")]
     pub(super) fn supports(formula: &CheckedFormula, profile: TemporalProfile) -> bool {
         profile == TemporalProfile::EventPositionFalseExtension && shape(formula).is_some()
     }
 
-    #[implements("FR-1051-AC-25", "FR-338-AC-4")]
+    #[implements("FR-1051-AC-25", "FR-338-AC-4", "FR-201-AC-11", "FR-202-AC-16")]
     pub(super) fn new(
         formula: &CheckedFormula,
         context: &StateContext,
@@ -135,6 +135,9 @@ impl BoundedMonitor {
         let property_context = matches!(shape, Shape::EventuallyAlways)
             .then(|| nested_context(atom))
             .transpose()?;
+        if max_states == 0 {
+            return Err(MonitorError::StateLimit { limit: 0 });
+        }
         Ok(Self {
             shape,
             atom,
@@ -157,7 +160,7 @@ impl BoundedMonitor {
         }
     }
 
-    #[implements("FR-1051-AC-25", "FR-201-AC-13", "FR-201-AC-75")]
+    #[implements("FR-1051-AC-25", "FR-201-AC-13")]
     pub(super) fn start(&mut self, holds: bool) -> Result<Handle, MonitorError> {
         let next = match self.shape {
             Shape::Eventually(horizon) | Shape::Always(horizon) => {

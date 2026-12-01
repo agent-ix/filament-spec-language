@@ -74,7 +74,7 @@ fn nested_expected(counters: &[&str]) -> Vec<u8> {
     expected(&format!(r#"["qualified-formula-state/v1",{members}]"#))
 }
 
-#[trace("FR-201-AC-13", "FR-201-AC-75", "FR-338-AC-4")]
+#[trace("FR-201-AC-13", "FR-338-AC-4")]
 #[test]
 fn flat_truth_table_and_full_key_vectors() {
     for (operator, always) in [("eventually", false), ("always", true)] {
@@ -233,7 +233,7 @@ fn nested_members_rank_and_closed_endpoint_vectors() {
     );
 }
 
-#[trace("FR-338-AC-4", "FR-201-AC-11")]
+#[trace("FR-338-AC-4", "FR-201-AC-11", "FR-202-AC-16")]
 #[test]
 fn allocation_order_is_not_identity_and_limits_are_typed() {
     let body = "eventually[0,2] holds(true)";
@@ -248,13 +248,15 @@ fn allocation_order_is_not_identity_and_limits_are_typed() {
         first.state(Handle(usize::MAX)),
         Err(MonitorError::UnknownState)
     );
-    for cap in [0, 1] {
-        let mut capped = BoundedMonitor::new(&formula(body), &context(), cap).unwrap();
-        assert_eq!(
-            capped.start(false),
-            Err(MonitorError::StateLimit { limit: cap })
-        );
-    }
+    assert!(matches!(
+        BoundedMonitor::new(&formula(body), &context(), 0),
+        Err(MonitorError::StateLimit { limit: 0 })
+    ));
+    let mut capped = BoundedMonitor::new(&formula(body), &context(), 1).unwrap();
+    assert_eq!(
+        capped.start(false),
+        Err(MonitorError::StateLimit { limit: 1 })
+    );
     let mut capped = BoundedMonitor::new(&formula(body), &context(), 2).unwrap();
     let state = capped.start(false).unwrap();
     assert_eq!(capped.start(false).unwrap(), state);
@@ -264,7 +266,7 @@ fn allocation_order_is_not_identity_and_limits_are_typed() {
     );
 }
 
-#[trace("FR-201-AC-75", "FR-338-AC-4")]
+#[trace("FR-201-AC-11", "FR-338-AC-4")]
 #[test]
 fn admission_is_derived_from_checked_syntax_and_context() {
     for body in [

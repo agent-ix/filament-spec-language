@@ -44,7 +44,15 @@ impl BarePackage<'_> {
             fact,
             node: root.clone(),
         };
-        let (uses, leaves) = formula_graph_with_predicates(self.package(), root)
+        // The probabilistic read names a structural key; the formula view
+        // walks the document-held IDs of the admitted graph.
+        let root_key = self
+            .node_key(root)
+            .ok_or_else(|| pending("probabilistic-bounded-formula"))?;
+        let root_node = self
+            .node_by_key(&root_key)?
+            .ok_or_else(|| pending("probabilistic-bounded-formula"))?;
+        let (uses, leaves) = formula_graph_with_predicates(self.package(), &root_node.node_id)
             .map_err(|_| pending("probabilistic-bounded-formula"))?;
         let [leaf] = leaves.as_slice() else {
             return Err(pending("probabilistic-bounded-formula"));
