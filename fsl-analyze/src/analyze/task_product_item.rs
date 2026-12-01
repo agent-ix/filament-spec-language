@@ -49,6 +49,17 @@ pub struct TaskProof {
     native_certificate: Option<Box<fsl_replay::ZoneCertificate<OccurrenceKey>>>,
 }
 
+#[cfg(test)]
+impl TaskProof {
+    pub(super) fn without_certificate(verdict: ProofVerdict) -> Self {
+        Self {
+            verdict,
+            certificate: None,
+            native_certificate: None,
+        }
+    }
+}
+
 /// How a task-product proof attempt ended.
 #[derive(Debug)]
 pub enum ProofVerdict {
