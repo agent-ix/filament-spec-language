@@ -76,6 +76,7 @@ impl CallRequirements {
         }
     }
 
+    #[implements("FR-621-AC-31")]
     pub(crate) fn with_temporal_selections(
         mut self,
         selections: Arc<[fsl_package::TemporalClockSelection]>,
@@ -85,6 +86,7 @@ impl CallRequirements {
     }
 
     /// The genuine clock selections retained by this call's compilation.
+    #[implements("FR-621-AC-31")]
     pub fn temporal_selections(&self) -> &[fsl_package::TemporalClockSelection] {
         &self.temporal_selections
     }

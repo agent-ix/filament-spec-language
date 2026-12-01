@@ -2501,6 +2501,7 @@ pub fn run_program_batch(
     run_program_batch_with_compile(compilation, selections, compile_program_context)
 }
 
+#[implements("FR-621-AC-31")]
 fn run_program_batch_with_compile(
     compilation: ProgramCompilationRequest,
     selections: Vec<ProgramBatchSelection>,
@@ -2643,6 +2644,7 @@ fn run_compiled_value_invariants(
 }
 
 #[ix_trace_rs::implements("NFR-141-AC-10")]
+#[implements("FR-621-AC-31")]
 fn compile_program_parts(
     unit: Unit<'_>,
     package_name: String,

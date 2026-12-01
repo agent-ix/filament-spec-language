@@ -35,6 +35,7 @@ pub(super) struct Settle<'a> {
 /// names no item of the call, before any item is negotiated; the analyze
 /// settlement's refusal or fault otherwise.
 #[implements("FR-1052-AC-10")]
+#[implements("FR-621-AC-31")]
 pub(super) fn settle_call(
     checked: &fsl_replay::spine::CheckedUnit,
     members: &fsl_replay::CallRequirements,
@@ -135,6 +136,7 @@ fn index_segments(claim: &serde_json::Value) -> Vec<(usize, &serde_json::Value)>
 /// analyze route does; a malformed or out-of-range index segment refuses
 /// `invalid-request` at that segment's `node` member; two entries naming one
 /// claim in either form refuse at the later entry.
+#[implements("FR-621-AC-31", "FR-960-AC-5")]
 fn resolve_held_claims<'a>(
     checked: &fsl_replay::spine::CheckedUnit,
     packages: &fsl_semantics::model::intake::PackageInput,

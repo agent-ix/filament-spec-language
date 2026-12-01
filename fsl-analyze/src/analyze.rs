@@ -1442,6 +1442,7 @@ impl DocumentGraphs {
     ///
     /// # Errors
     /// Preserves strict admission, allocation and unavailable-graph refusals.
+    #[implements("FR-621-AC-31", "FR-960-AC-5")]
     pub fn of_package_with_temporal_selections(
         package: &CheckedPackage,
         packages: &fsl_semantics::model::intake::PackageInput,
