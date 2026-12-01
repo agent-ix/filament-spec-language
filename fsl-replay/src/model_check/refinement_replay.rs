@@ -913,17 +913,15 @@ pub fn replay_timed_refinement_trace(
     payload: &TemporalCounterexample,
     exploration: &Limits,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    let timed = refinement
-        .concrete_timed_model(systems.concrete.input())
-        .map(|model| {
-            TimedSystem::in_package(
-                &systems.concrete,
-                model.model(),
-                model.model_node().package(),
-            )
-        })
-        .unwrap_or_else(|| TimedSystem::new(&systems.concrete, refinement.concrete_model()))
+    let model = refinement
+        .required_concrete_timed_model(systems.concrete.input())
         .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
+    let timed = TimedSystem::in_package(
+        &systems.concrete,
+        model.model(),
+        model.model_node().package(),
+    )
+    .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
     replay_refinement_trace_with_time_source(refinement, systems, payload, exploration, &timed)
 }
 

@@ -4659,7 +4659,7 @@ fn an_enum_valued_package_rebuilds_the_s3_records() {
 /// The same alias can select two packages whose enum members have different
 /// ranks. Rebuilding S3's random-parameter records must type each literal in
 /// the package selected by the declaration's source unit.
-#[trace("FR-480-AC-20", "FR-740-AC-1")]
+#[trace("FR-740-AC-1")]
 #[test]
 fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
     use fsl_semantics::check::{PackageProbabilistic, PackageRandomParameter, PackageSupport};
