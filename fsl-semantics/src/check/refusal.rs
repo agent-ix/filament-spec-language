@@ -2791,6 +2791,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
     /// `StageFailure::Limit` arm. Matched exhaustively rather than with a
     /// `_` catch-all, so a new setting forces a decision here. Every other
     /// setting names a limit of a stage other than checking, and refuses.
+    #[implements("FR-255-AC-50")]
     fn try_from(setting: Setting) -> Result<Self, Setting> {
         match setting {
             Setting::S3Nodes => Ok(Self::Nodes),

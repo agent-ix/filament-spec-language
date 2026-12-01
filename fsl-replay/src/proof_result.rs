@@ -199,6 +199,7 @@ pub enum ProofBasis {
 impl ProofBasis {
     /// Construct the exact basis from the checker's accepted native values and
     /// original covered binding/instance rows. Rejected checks yield no basis.
+    #[implements("FR-203-AC-8", "FR-125-AC-9")]
     pub fn from_exact_probability(
         check: &crate::ExactProbabilityCertificateCheck,
         extremum: Option<Extremum>,
@@ -274,6 +275,7 @@ impl ProofBasis {
     }
 
     /// Construct a complete interval from accepted opposite-side documents.
+    #[implements("FR-1042-AC-11", "FR-125-AC-9")]
     pub fn from_probability_bounds(
         claim: &crate::ExactProbabilityCertificateCheck,
         counterpart: &crate::ExactProbabilityCertificateCheck,
@@ -325,6 +327,7 @@ impl ProofBasis {
 
     /// Construct a partial interval from an accepted lower document and the
     /// objective's original least upper bound.
+    #[implements("FR-1042-AC-11", "FR-125-AC-9")]
     pub fn from_partial_probability_bounds(
         claim: &crate::ExactProbabilityCertificateCheck,
         upper: ExactBound,
@@ -1930,6 +1933,7 @@ impl TerminalRecord {
 
     /// Retain the complete basis spelling prepared against its actual runtime.
     #[must_use]
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
     pub fn with_backend_basis(mut self, basis: crate::ReferenceOutput) -> Self {
         self.backend_basis = Some(basis);
         self

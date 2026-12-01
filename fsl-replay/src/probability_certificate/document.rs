@@ -515,6 +515,7 @@ impl ProbabilityDocumentError {
     /// runtime ends. Native callers without backend policy keep the original
     /// error. Every other error passes through unchanged.
     #[must_use]
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
     pub fn retain_reference_output(
         self,
         system: &ModelSystem<'_>,

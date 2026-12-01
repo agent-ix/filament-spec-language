@@ -251,6 +251,7 @@ pub(super) fn refinement(
     refinement_for_systems(&systems.concrete, &systems.abstract_system, payload, mapped, Some(claim), cancel)
 }
 
+#[implements("FR-940-AC-61", "FR-277-AC-14")]
 pub(super) fn refinement_for_systems(
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,

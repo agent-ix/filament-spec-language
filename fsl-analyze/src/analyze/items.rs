@@ -199,6 +199,7 @@ pub(super) fn settle_model_item(item: ModelItem<'_>, cancel: &Cancel) -> EngineR
     settle_model_item_inner(item, cancel, None)
 }
 
+#[implements("FR-940-AC-61")]
 fn settle_model_item_inner(
     item: ModelItem<'_>,
     cancel: &Cancel,
@@ -520,6 +521,7 @@ fn run_zone_item<'a, S: Clone + Eq + 'a>(
 
 /// The EN-6 run of `item` and its settlement (FR-235): the zone search,
 /// FR-245's certificate check and the replay of a counterexample.
+#[implements("FR-940-AC-61")]
 pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
     item: TimedItem<'_, S>,
     cancel: &Cancel,
@@ -1085,6 +1087,7 @@ pub type RefinementReplayFn<'a> =
 /// `check_zone_certificate` accepts its certificate (FR-144,
 /// FR-430-AC-8); the item is then its liveness half's, when `F_A` is
 /// non-empty.
+#[implements("FR-940-AC-61")]
 pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
     index: RequestIndex,
     item: TimedRefinementItem<'a, S>,

@@ -47,6 +47,7 @@
 //! whose concrete subject declares `time dense` routes here (FR-430): S3
 //! marks it dense and negotiation keeps EN-6 alone.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_checked::model::task::ClockOp;
@@ -291,6 +292,7 @@ pub(crate) struct TimedRefinementRun<'a, S> {
 }
 
 /// Keep original runtime authority through the immediate output adapter.
+#[implements("FR-940-AC-61")]
 pub(crate) fn check_timed_refinement_retaining_systems<'a, S>(
     request: TimedRefinementRequest<'a, S>,
     cancel: &Cancel,
@@ -298,6 +300,7 @@ pub(crate) fn check_timed_refinement_retaining_systems<'a, S>(
     check_refinement_with_time_source(request, cancel, false)
 }
 
+#[implements("FR-940-AC-61")]
 fn check_refinement_with_time_source<'a, S>(
     request: TimedRefinementRequest<'a, S>,
     cancel: &Cancel,

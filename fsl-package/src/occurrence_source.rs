@@ -202,6 +202,7 @@ pub(crate) fn validate_use_root<'p>(
 
 /// IR's current setup error lacks consumed-work metadata. Keep this exact
 /// boundary unavailable until its owner supplies the paid prefix.
+#[implements("FR-531-AC-69")]
 fn use_setup_failure(
     original: filament_contract_model::CheckedUseLocationReadError,
 ) -> UseSourceRefusal {

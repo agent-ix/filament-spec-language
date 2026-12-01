@@ -770,6 +770,7 @@ impl ModelCheckRun<'_> {
 }
 
 /// The analysis adapter keeps the chosen native runtime through spelling.
+#[implements("FR-940-AC-61")]
 pub(crate) fn check_model_retaining_system<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -782,6 +783,7 @@ pub(crate) fn check_model_retaining_system<'a>(
     )
 }
 
+#[implements("FR-940-AC-61")]
 fn check_model_with_probe<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -848,6 +850,7 @@ fn check_model_with_probe<'a>(
 /// the later refutation already found, and a cancelled one stops the item
 /// ([`combine_with_earlier`]).
 #[implements("FR-161-AC-5")]
+#[implements("FR-940-AC-61")]
 fn first_refuted_instance<'a>(
     mut limits: ModelCheckLimits,
     mut search: impl FnMut(
@@ -921,6 +924,7 @@ fn combine_with_earlier(
         ModelCheckRun::without_system(kept)).map(|run| run.outcome)
 }
 
+#[implements("FR-161-AC-5", "FR-126-AC-27", "FR-126-AC-28", "FR-125-AC-16", "FR-940-AC-61")]
 fn combine_runs_with_earlier<'a>(
     earlier: ModelCheckRun<'a>,
     kept: ModelCheckRun<'a>,
@@ -1027,6 +1031,7 @@ fn restat(
 /// One search of a safety item over the first `cap` instances (all when
 /// `None`), within `limits`; `listed` receives the instances it ran over.
 #[implements("FR-126-AC-9")]
+#[implements("FR-940-AC-61")]
 fn check_safety<'a>(
     request: &ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -1915,6 +1920,7 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
 /// (before `BoundReached`), a horizon cut `BoundReached`, and a completed
 /// search `HoldsReduced` (ADR-021 RV-1, RV-4, RV-5).
 #[implements("FR-126-AC-26")]
+#[implements("FR-940-AC-61")]
 fn check_reduced<'a>(
     request: &ModelCheckRequest<'a>,
     cancel: &Cancel,

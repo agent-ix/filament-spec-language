@@ -309,6 +309,7 @@ fn coverage_value(coverage: &Coverage) -> Value {
 }
 
 /// FR-634: run `item` over the binding and write its item document.
+#[implements("FR-940-AC-61")]
 pub(crate) fn simulate(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     binding: &SubjectBinding<'_>,
@@ -340,6 +341,7 @@ pub(crate) fn simulate(
     }
 }
 
+#[implements("FR-940-AC-61", "FR-277-AC-14")]
 fn write_simulation(
     system: &ModelSystem<'_>,
     settings: &SimulationSelection,
@@ -420,6 +422,7 @@ impl Emission<'_> {
     }
 }
 
+#[implements("FR-940-AC-61")]
 fn enumerate(
     system: &ModelSystem<'_>,
     settings: &SimulationSelection,
@@ -599,6 +602,7 @@ fn clause_cause(outcome: &ClauseOutcome) -> Value {
     }
 }
 
+#[implements("FR-940-AC-61")]
 fn sample(
     system: &ModelSystem<'_>,
     settings: &SimulationSelection,

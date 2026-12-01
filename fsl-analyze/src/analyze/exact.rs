@@ -3516,6 +3516,7 @@ fn acyclic_subject(
 /// Prepare a complete genuine basis while its original runtime and invocation
 /// policy are still available. Native accepted-token construction stays shared
 /// with final settlement; only the transport's typed reference slots change.
+#[implements("FR-940-AC-61", "FR-277-AC-14")]
 fn proof_output(
     mut report: EngineReport,
     system: &ModelSystem<'_>,

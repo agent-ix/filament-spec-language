@@ -38,6 +38,7 @@ impl<'a> UseEmissionBudget<'a> {
         (consumed.work, consumed.storage)
     }
 
+    #[implements("FR-531-AC-68")]
     pub(super) fn copy_term_data(
         &mut self,
         data: &filament_contract_model::CheckedTermDataV2,

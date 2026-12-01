@@ -84,6 +84,7 @@ pub struct TaskProductReport {
 
 /// Build EN-6's task-product item when `claim` names a release-backed
 /// schedulability claim. `None` means the checked task set has no releases.
+#[implements("FR-940-AC-61")]
 pub(super) fn item<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,

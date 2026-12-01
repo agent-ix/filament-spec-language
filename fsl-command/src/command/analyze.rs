@@ -34,6 +34,7 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
     }
 }
 
+#[implements("FR-940-AC-61")]
 fn reference_output_cause(error: Box<fsl_replay::ReferenceOutputError>) -> RunCause {
     let catalog = error.catalog_code();
     RunCause::AnalyzePackage {
