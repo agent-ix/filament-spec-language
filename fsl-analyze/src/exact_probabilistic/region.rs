@@ -245,6 +245,7 @@ impl Region {
     /// integer resets, on the target's live coordinate family. `origins` uses
     /// indices in this region; a newly live slot needs an explicit reset.
     /// The caller authenticates the map and admits its storage/work first.
+    #[implements("FR-922-AC-14")]
     pub(super) fn post_at_corner(
         &self,
         corner: &[u64],
