@@ -122,6 +122,57 @@ fn strict_two_phase_ratio_has_exact_infimum_and_closed_maximum() {
     }
 }
 
+#[trace("FR-196-AC-27", "FR-921-AC-31")]
+#[test]
+fn an_unreachable_fresh_constructor_still_contributes_to_the_static_lcd() {
+    let base = two_phase(
+        &["x"],
+        &[],
+        "",
+        &claim("Upper", "on origin", "<= rational(3, 4)"),
+    );
+    let header = timed_world::unit_text(timed_world::PACKAGE, PROFILES, "");
+    let body = std::str::from_utf8(&base.unit)
+        .unwrap()
+        .strip_prefix(&header)
+        .unwrap();
+    let mut package: Value = serde_json::from_slice(&timed_world::timers_document(
+        1,
+        &[
+            ("up", &["phase", "x"]),
+            ("down", &["phase", "x"]),
+            ("seed", &["ts"]),
+        ],
+    ))
+    .unwrap();
+    package["types"][1]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(timed_world::wire_field("x", "ix://filament/native/Clock"));
+    let world = timed_world::world_holding(
+        &serde_json::to_vec(&package).unwrap(),
+        PROFILES,
+        &format!(
+            "{body}\nunit us : Time = rational(1, 1000000) * s;\n\
+             pre Seed using v on M::Call::seed {{ false }}\n\
+             post Seeded using v on M::Call::seed {{ \
+             self.ts = sequence[M::Timer {{ x: 4500 us, n: 0 }}] }}\n"
+        ),
+        &json!({"ts":{"sequence":[]}}),
+    );
+    let record = settle(&world, "Upper");
+    assert_eq!(proved_value(&record), ratio(3, 4));
+    let mut proof = document(&record);
+    assert_eq!(proof["objective"]["timed"]["scale"], "2");
+    assert_eq!(
+        proof["objective"]["timed"]["projection"],
+        "reset-position/v1"
+    );
+    assert!(accepted(&world, "Upper", &proof));
+    proof["objective"]["timed"]["scale"] = json!("1");
+    assert!(!accepted(&world, "Upper", &proof));
+}
+
 /// The selected package supplies both timing and delay declarations, even
 /// when a second unit binds the same alias to different clocks and rates.
 #[trace("FR-480-AC-22", "FR-480-AC-23", "FR-204-AC-41", "FR-921-AC-25")]
