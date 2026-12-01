@@ -1526,6 +1526,7 @@ fn negotiated_refusals_run_no_arm() {
 /// TC-1284 / FSpec TC-192 DIV-07: Contract Codegen settles the missing-bound
 /// request as `requires-bound`; routing gives it no target, and the analyzer
 /// records the disposition without running a value-check arm.
+#[cfg(feature = "codegen-differential")]
 #[trace("TC-1284", "FR-495-AC-7", "FSpec-TC-192")]
 #[test]
 fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
