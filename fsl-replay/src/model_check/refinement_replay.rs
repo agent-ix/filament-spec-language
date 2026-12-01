@@ -914,7 +914,7 @@ pub fn replay_timed_refinement_trace(
     exploration: &Limits,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let timed = refinement
-        .concrete_timed_model(&systems.concrete.input())
+        .concrete_timed_model(systems.concrete.input())
         .map(|model| {
             TimedSystem::in_package(
                 &systems.concrete,
@@ -1052,7 +1052,7 @@ fn replay_abstract_timed_failure(
     positions: &[Position],
     concrete_timed: &TimedSystem<'_, '_>,
 ) -> Result<Option<(RefinementFailure, Vec<ModelState>)>, ReplayRefusal> {
-    let Some(timed_model) = refinement.abstract_timed_model(&systems.abstract_system.input())
+    let Some(timed_model) = refinement.abstract_timed_model(systems.abstract_system.input())
     else {
         return Ok(None);
     };
@@ -2211,7 +2211,7 @@ fn timed_loop_segments(
     loop_trail: &[RefinementPosition],
     loop_taken: &[Taken],
 ) -> Result<TimedLoop, ReplayRefusal> {
-    let Some(timed_model) = refinement.abstract_timed_model(&systems.abstract_system.input())
+    let Some(timed_model) = refinement.abstract_timed_model(systems.abstract_system.input())
     else {
         return Ok(TimedLoop::Untimed);
     };

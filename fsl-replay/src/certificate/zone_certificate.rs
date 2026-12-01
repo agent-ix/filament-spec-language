@@ -1226,7 +1226,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq>(
     let auxiliary_timed = match refined.as_ref() {
         Some(refined) => refined
             .refinement
-            .abstract_timed_model(&refined.abstract_system.input())
+            .abstract_timed_model(refined.abstract_system.input())
             .map(|model| {
                 TimedSystem::in_package(
                     refined.abstract_system,
