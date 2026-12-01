@@ -13,7 +13,7 @@ relationships:
 Verify that each protocol form whose source behavior another requirement owns
 is selected, executed and replayed from an admitted package with the source
 route's records, and that no such form settles `unsupported` on the package
-route. Scope: FR-1048-AC-1 to FR-1048-AC-7.
+route. Scope: FR-1048-AC-1 to FR-1048-AC-8.
 
 ## Test Procedure
 
