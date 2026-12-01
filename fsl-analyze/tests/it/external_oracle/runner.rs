@@ -372,9 +372,9 @@ pub(crate) fn tck_reach(pin: &TcheckerPin, program: &Path) -> Result<Invocation,
     })
 }
 
-/// A Storm container run through `docker` with `arguments` after the pinned
-/// image: no pull, no network, the owner of `models` as its user, `models`
-/// mounted read-only at `/model` under the name `container`.
+/// A Storm container run through `docker` with the `storm` executable and
+/// `arguments` after the pinned image: no pull, no network, the owner of
+/// `models` as its user, `models` mounted read-only at `/model` as `container`.
 #[implements("FR-1051-AC-30")]
 pub(crate) fn storm(
     pin: &StormPin,
@@ -393,6 +393,7 @@ pub(crate) fn storm(
         .arg(format!("--memory={STORM_MEMORY}"))
         .arg(format!("--volume={}:/model:ro", models.display()))
         .arg(&pin.image)
+        .arg("storm")
         .args(arguments);
     let mut stop = Command::new(docker);
     stop.args(["kill", container]);
@@ -577,8 +578,12 @@ fn storm_runs_the_pinned_image_closed_off_from_the_host() {
         .iter()
         .any(|argument| argument.starts_with("--user=")));
     assert_eq!(
-        &arguments[arguments.len() - 2..],
-        [pins.storm.image.clone(), "argument".to_owned()]
+        &arguments[arguments.len() - 3..],
+        [
+            pins.storm.image.clone(),
+            "storm".to_owned(),
+            "argument".to_owned()
+        ]
     );
     assert!(pins.storm.image.contains("@sha256:"));
     assert_eq!(pins.storm.version, "2.0.0");
