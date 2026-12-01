@@ -149,23 +149,42 @@ pub(super) fn run(
                 subject,
             )
         }
-        OnEachOutcome::Undefined { evidence } => finish_undefined(
-            &checker, &system, claim, &evidence, &limits, cancel, subject, &work,
-        ),
+        OnEachOutcome::Undefined { evidence } => finish_undefined(UndefinedWitnessContext {
+            checker: &checker,
+            system: &system,
+            claim,
+            witness: &evidence,
+            limits: &limits,
+            cancel,
+            subject,
+            work: &work,
+        }),
     }
 }
 
+struct UndefinedWitnessContext<'context, 'subject> {
+    checker: &'context ProbabilityCheckSubject<'subject>,
+    system: &'context ModelSystem<'subject>,
+    claim: &'context fsl_semantics::check::CheckedProbabilisticClaim,
+    witness: &'context ProbabilityUndefinedWitness,
+    limits: &'context crate::exact_probabilistic::ExactProbLimits,
+    cancel: &'context Cancel,
+    subject: SubjectLimits<'subject>,
+    work: &'context filament_exact::WorkScope,
+}
+
 #[implements("FR-875-AC-9", "FR-875-AC-10")]
-fn finish_undefined(
-    checker: &ProbabilityCheckSubject<'_>,
-    system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    witness: &ProbabilityUndefinedWitness,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
-    subject: SubjectLimits<'_>,
-    work: &filament_exact::WorkScope,
-) -> EngineReport {
+fn finish_undefined(context: UndefinedWitnessContext<'_, '_>) -> EngineReport {
+    let UndefinedWitnessContext {
+        checker,
+        system,
+        claim,
+        witness,
+        limits,
+        cancel,
+        subject,
+        work,
+    } = context;
     let replayed = checker.replay_undefined_with_work_scope(
         &witness.path.item,
         witness,
