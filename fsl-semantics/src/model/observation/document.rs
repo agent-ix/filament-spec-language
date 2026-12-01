@@ -4074,6 +4074,7 @@ fn population_qualified_identity_refusal(
 }
 
 #[implements("FR-663-AC-5")]
+#[implements("FR-106-AC-3")]
 pub(super) fn admit_population_values<'t>(
     views: &[ModelView],
     types: &'t TypeEnvironment,
@@ -4202,7 +4203,7 @@ pub(super) fn admit_population_values<'t>(
             let is_duplicate = !seen.insert(object.key.clone());
             if is_duplicate {
                 return Err(refuse(
-                    admission_record(Code::InvalidRuntimeInput, "conflicting-identity")
+                    admission_record(Code::DuplicateObject, "duplicate-identity")
                         .with("object", object.key.clone())
                         .with("population", entry.population.clone())
                         .with("field", "key")

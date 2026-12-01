@@ -1,0 +1,6 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+dimension Time;
+unit s : Time = rational(1, 1);
+unit ms : Time = rational(1, 1000) * s;
+function keep using v(a: Quantity<ms>[0 ms, 10 ms]): Quantity<ms>[0 ms, 10 ms] pure { a }

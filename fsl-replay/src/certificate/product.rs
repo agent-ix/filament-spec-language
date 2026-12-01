@@ -427,6 +427,7 @@ fn rejected(rule: CertificateRule, key: ProductStateKey) -> TemporalCertificateC
 /// # Errors
 ///
 /// A subject that does not admit.
+#[implements("FR-173-AC-6")]
 fn alias_systems<'a>(
     request: &HyperOriginals<'_, 'a>,
 ) -> Result<Vec<ModelSystem<'a>>, ProductClosureRefusal> {
@@ -437,12 +438,20 @@ fn alias_systems<'a>(
         .iter()
         .zip(clause.aliases())
         .map(|(subject, alias)| {
-            ModelSystem::for_hyper_alias(
-                subject.simulation.clone(),
-                evaluator_clause,
-                alias.as_str(),
-            )
-            .map_err(|_| ProductClosureRefusal::Input("model-subject"))
+            let system = match clause.package_subject_models() {
+                Some(models) => ModelSystem::for_hyper_alias_with_package_models(
+                    subject.simulation.clone(),
+                    evaluator_clause,
+                    alias.as_str(),
+                    models,
+                ),
+                None => ModelSystem::for_hyper_alias(
+                    subject.simulation.clone(),
+                    evaluator_clause,
+                    alias.as_str(),
+                ),
+            };
+            system.map_err(|_| ProductClosureRefusal::Input("model-subject"))
         })
         .collect()
 }

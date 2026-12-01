@@ -175,7 +175,7 @@ trait Materialization {
     fn work(&mut self, amount: u128) -> Result<(), Self::Error>;
     fn storage(&mut self, amount: u128) -> Result<(), Self::Error>;
     fn room<T>(&mut self, list: &mut Vec<T>, additional: usize) -> Result<(), Self::Error>;
-    fn text(&mut self, text: &str) -> Result<Box<str>, Self::Error>;
+    fn text(&mut self, text: &str) -> Result<Arc<str>, Self::Error>;
     fn cache_room(
         &mut self,
         cache: &mut HashMap<NodeKey, Arc<CheckedNodeId>>,
@@ -191,7 +191,7 @@ trait Materialization {
             };
             self.storage(1)?;
             if let filament_exact::PathSegmentView::Text(text) = segment {
-                self.storage(1 + text.len() as u128)?;
+                self.storage(2 + text.len() as u128)?;
                 self.work(text.len() as u128)?;
             }
         }
@@ -216,8 +216,8 @@ impl Materialization for Unmetered {
         list.reserve(additional);
         Ok(())
     }
-    fn text(&mut self, text: &str) -> Result<Box<str>, Infallible> {
-        Ok(text.into())
+    fn text(&mut self, text: &str) -> Result<Arc<str>, Infallible> {
+        Ok(Arc::from(text))
     }
     fn cache_room(
         &mut self,
@@ -258,13 +258,13 @@ impl Materialization for Metered<'_> {
         }
         Ok(())
     }
-    fn text(&mut self, text: &str) -> Result<Box<str>, Self::Error> {
-        self.storage(1 + text.len() as u128)?;
+    fn text(&mut self, text: &str) -> Result<Arc<str>, Self::Error> {
+        self.storage(2 + text.len() as u128)?;
         self.work(text.len() as u128)?;
         let mut owned = String::new();
         owned.try_reserve_exact(text.len())?;
         owned.push_str(text);
-        Ok(owned.into_boxed_str())
+        Ok(Arc::from(owned.into_boxed_str()))
     }
     fn cache_room(
         &mut self,

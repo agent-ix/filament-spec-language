@@ -7,6 +7,8 @@ relationships:
     type: verifies
   - target: ix://agent-ix/filament-spec-language/FR-1042-AC-24
     type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-1042-AC-34
+    type: verifies
 ---
 # TC-3212: Build value-bounds capabilities in conformance order
 
@@ -14,6 +16,7 @@ relationships:
 
 Verify the remaining value-bounds capabilities from checker roles through
 bounded measure and quantile products. Scope: FR-1042-AC-16 to FR-1042-AC-24.
+It also checks the state-predicate and bounded-fair bases in FR-1042-AC-34.
 The conformance order is checker role and policy semantics; partial and subset
 lower documents; expected-reward, unbounded reachability and fair bases; then
 finite-horizon measure and quantile bases.
@@ -56,6 +59,14 @@ finite-horizon measure and quantile bases.
     16, and check both documents in separate `fsl-probability-check`
     processes, the `upper` as the claim side and the `lower` as the
     counterpart.
+12. For FR-1042-AC-34, build an acyclic `state-predicate/v1` proof with value
+    `1/4` and a `bounded-fair-eventual/v1` proof with value `24/25`. Wrap each
+    exact objective as `lower` and `upper`, check each document in a separate
+    `fsl-probability-check` process, and mutate one lower value per base.
+    Confirm the state-predicate lower keeps its rank, the upper omits ranking,
+    and the bounded-fair lower keeps its remaining-horizon ranks while the
+    upper omits ranking and policy. Confirm bounded fairness stays inside the
+    complete base objective.
 
 Tag the AC-17 assertions `#[trace("TC-3212", "FR-1042-AC-17")]`; tag each
 other assertion `#[trace("TC-3212", "FR-1042-AC-n")]` for its criterion.
@@ -85,3 +96,6 @@ other assertion `#[trace("TC-3212", "FR-1042-AC-n")]` for its criterion.
 - Step 11 settles `proved`, `ValueBounds` enclosing `-17/30` with the upper
   end below 0; the claim-side `upper` and the counterpart `lower` are each
   accepted by the separate checker.
+- Step 12 accepts both sides for each base in the separate checker. Each
+  changed lower value is rejected; the profile-specific ranking shape is
+  preserved, and bounded fairness remains in the base objective.

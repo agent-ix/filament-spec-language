@@ -1151,6 +1151,17 @@ impl Context<'_, '_, '_> {
                     self.storage,
                     &mut captured,
                     &mut queue,
+                    &|state| {
+                        digital_key(
+                            self.system,
+                            self.timed,
+                            self.binding.as_ref(),
+                            state,
+                            &self.caps,
+                            self.scale,
+                            self.window,
+                        )
+                    },
                 )?;
                 if choices.len() != names.len() {
                     return Err(Error::Malformed);
@@ -1242,6 +1253,17 @@ impl Context<'_, '_, '_> {
                         self.storage,
                         &mut captured,
                         &mut queue,
+                        &|state| {
+                            digital_key(
+                                self.system,
+                                self.timed,
+                                self.binding.as_ref(),
+                                state,
+                                &self.caps,
+                                self.scale,
+                                self.window,
+                            )
+                        },
                     )?;
                     if !choice.is_empty() {
                         kernels.push((names, choice));

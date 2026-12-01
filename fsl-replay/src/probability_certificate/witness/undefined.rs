@@ -47,7 +47,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         ) {
             return Err(ProbabilityWitnessError::Refused);
         }
-        return crate::replay_on_each_undefined_witness_with_work_scope(
+        return super::super::document::replay_on_each_undefined_witness_with_work_scope(
             system,
             claims,
             item,

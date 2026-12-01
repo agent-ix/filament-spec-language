@@ -222,18 +222,29 @@ fn assert_work_limit(record: &fsl_analyze::analyze::AnalyzeRecord, bound: u64) {
 }
 
 // Hand-counted fixed work totals from the deterministic Coin charge paths:
-// AC-29 P=14,364/Cprod=5,129. Certificate production charges one work unit
+// AC-29 P=14,364/Cprod=5,131. Certificate production charges one work unit
 // per byte of each model key it encodes, plus one (fsl-replay key.rs
 // `budget.work(model_bytes.len() + 1)`), and the Coin model's key text carries
 // the read form of its field read. FSpec FR-322-AC-546 spells that read form
 // `bare`, which is 4 bytes where the earlier spelling `false` was 5, so the
-// hand count is 5,130 - 1 = 5,129; AC-30 Ccheck=4; AC-31 Wprod=7; AC-32 Wreplay=8;
-// AC-33 P=35,976/R=52/materialization=2/replay=7. Checkpoints verify these
+// key count is 5,130 - 1 = 5,129. FR-203 "Certificate-production charges"
+// adds one unit for each state and each document row the bounded document
+// takes up: `always[0,0]` decides the initial state, so the product has one
+// state and the certificate one row, 5,129 + 1 + 1 = 5,131; AC-30 Ccheck=4;
+// AC-31 Wprod=7; AC-32 Wreplay=8;
+// AC-33 P=25,193/R=52/materialization=2/replay=7. P was 35,976 while FR-187
+// weighted steps also encoded each successor's budgeted key to order a draw
+// of one successor; since QSL-3826 (#4353) only the product builder keys a
+// successor, once. The proof-only build expands the initial Coin state once
+// (its b = 0 successor deletes the coin, and the undefined read of `c.v`
+// stops the build), and that expansion had keyed both successors: the coin
+// deleted (3,604 units) and the coin kept (7,179), so P = 35,976 - 3,604 -
+// 7,179 = 25,193. Checkpoints verify these
 // totals; the tests use these constants, never totals measured from a run.
 #[cfg(feature = "test-support")]
 const COIN_PRODUCT_WORK: u64 = 14_364;
 #[cfg(feature = "test-support")]
-const COIN_CERTIFICATE_PRODUCTION_WORK: u64 = 5_129;
+const COIN_CERTIFICATE_PRODUCTION_WORK: u64 = 5_131;
 #[cfg(feature = "test-support")]
 const COIN_CERTIFICATE_CHECK_WORK: u64 = 4;
 #[cfg(feature = "test-support")]
@@ -241,7 +252,7 @@ const COIN_WITNESS_PRODUCTION_WORK: u64 = 7;
 #[cfg(feature = "test-support")]
 const COIN_WITNESS_REPLAY_WORK: u64 = 8;
 #[cfg(feature = "test-support")]
-const COIN_PROOF_ONLY_WORK: u64 = 35_976;
+const COIN_PROOF_ONLY_WORK: u64 = 25_193;
 #[cfg(feature = "test-support")]
 const COIN_UNDEFINED_REEXPLORATION_WORK: u64 = 52;
 #[cfg(feature = "test-support")]

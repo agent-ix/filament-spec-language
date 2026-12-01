@@ -124,6 +124,13 @@ pub struct RegionKey {
     pub corner: Option<Corner>,
 }
 
+/// Whether `monitor` is FR-196's `["window",residual]` member.
+fn window_monitor(monitor: Option<&Value>) -> bool {
+    monitor
+        .and_then(Value::as_array)
+        .is_some_and(|parts| parts.len() == 2 && parts[0].as_str() == Some("window"))
+}
+
 fn place_is_valid(place: ClockPlace, cap: u64) -> bool {
     match place {
         ClockPlace::Integer(integer) => cap >= 1 && integer < cap,
@@ -134,7 +141,9 @@ fn place_is_valid(place: ClockPlace, cap: u64) -> bool {
 
 impl RegionKey {
     /// Check the key's structure: places within caps, classes `1..=K` with no
-    /// gap over every open place, identities are 3-element arrays and are
+    /// gap over every open place (under a window monitor, over the open places
+    /// and the obligation clocks together, which its reader checks),
+    /// identities are 3-element arrays and are
     /// distinct, at most one claim clock, and a corner of the right shape.
     ///
     /// Structural only. Whether a corner is a vertex of the closure of the
@@ -178,10 +187,16 @@ impl RegionKey {
         }
         classes.sort_unstable();
         classes.dedup();
-        let contiguous = classes
-            .iter()
-            .zip(1_u32..)
-            .all(|(class, expected)| *class == expected);
+        // A window monitor's obligation clocks rank among the model clocks
+        // (FR-196 "Timed window monitor key") and may hold the classes the
+        // model clocks skip. Their places are inside the monitor member, which
+        // this module does not read: each side's own window reader checks the
+        // joint set is `1..=K`.
+        let contiguous = window_monitor(self.monitor.as_ref())
+            || classes
+                .iter()
+                .zip(1_u32..)
+                .all(|(class, expected)| *class == expected);
         if !contiguous {
             return Err(invalid);
         }
@@ -431,6 +446,32 @@ mod tests {
         let (a, b) = (two(1, 2).encode().unwrap(), two(2, 1).encode().unwrap());
         assert_ne!(a, b);
         assert_ne!(a, two(1, 1).encode().unwrap());
+    }
+
+    /// FR-196 "Timed window monitor key" and FR-920 "Keys": an obligation clock
+    /// ranks among the model clocks, so a valid window key can leave the
+    /// model clocks' classes with a gap the obligation fills. Here an
+    /// obligation at elapsed 0.1 holds class 1 and the model clock at 0.5
+    /// class 2; the same model place under a monitor that is not a window
+    /// monitor is still refused.
+    #[trace("FR-196-AC-19")]
+    #[test]
+    fn a_window_key_whose_obligation_holds_a_class_below_the_model_clock_validates() {
+        let mut key = with_clock(
+            ClockPlace::Open {
+                integer: 0,
+                class: 2,
+            },
+            3,
+        );
+        key.monitor = Some(json!(["window", ["eventually", "0", "0", "1"]]));
+        assert_eq!(key.validate(), Ok(()));
+        assert!(text(&key).contains(r#"["window",["eventually","0","0","1"]]"#));
+        key.monitor = Some(json!(["deadline", "eventually", "pending"]));
+        assert_eq!(
+            key.validate(),
+            Err(ExactProbabilityGraphError::InvalidDigitalKey)
+        );
     }
 
     #[trace("FR-920-AC-2")]

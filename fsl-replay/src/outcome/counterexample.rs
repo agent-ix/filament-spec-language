@@ -977,14 +977,22 @@ impl Spelling for TaskProductTransition {
 }
 
 impl Spelling for ProtocolTransition {
+    #[implements("FR-741-AC-7")]
     fn transition(&self) -> Result<Json, CounterexampleWireError> {
-        transition_json(self).ok_or(CounterexampleWireError::Unspelled("protocol transition"))
+        let unspelled = || CounterexampleWireError::Unspelled("protocol transition");
+        let mut written = transition_json(self).ok_or_else(unspelled)?;
+        write_reference_identities(&mut written, "").map_err(|_| unspelled())?;
+        Ok(written)
     }
 
+    #[implements("FR-741-AC-7")]
     fn send_record(&self) -> Result<Option<Json>, CounterexampleWireError> {
         ProtocolTransition::send_record(self)
             .map(|record| {
-                send_record_json(record).ok_or(CounterexampleWireError::Unspelled("send record"))
+                let unspelled = || CounterexampleWireError::Unspelled("send record");
+                let mut written = send_record_json(record).ok_or_else(unspelled)?;
+                write_reference_identities(&mut written, "").map_err(|_| unspelled())?;
+                Ok(written)
             })
             .transpose()
     }
@@ -1009,19 +1017,24 @@ fn step<T: Spelling>(step: &ModelStep<T>) -> Result<Json, CounterexampleWireErro
 }
 
 /// `reference` as FSpec FR-181 typed canonical form, the `TypedValue`
-/// reference of graph evidence: its identity is the lowercase hexadecimal of
-/// the key's UTF-8 bytes.
-#[implements("FR-628-AC-4")]
+/// reference every result writes (graph evidence, a counterexample or exact
+/// entry binding, a protocol subject): its identity is the lowercase
+/// hexadecimal of the key's UTF-8 bytes.
+#[implements("FR-628-AC-4", "FR-741-AC-7")]
 pub(super) fn typed_reference(
     reference_value: &ObjectReference,
 ) -> Result<Json, CounterexampleWireError> {
-    let mut written = reference(reference_value)?;
+    let mut written = engine_reference(reference_value)?;
     write_reference_identities(&mut written, "")
         .map_err(|_| CounterexampleWireError::Unspelled("object reference"))?;
     Ok(written)
 }
 
-pub(super) fn reference(reference: &ObjectReference) -> Result<Json, CounterexampleWireError> {
+/// `reference` in the engine's own spelling, its identity the key text. A
+/// transition identity holds its receiver in this spelling and its writer
+/// respells it; every other written reference goes through
+/// [`typed_reference`].
+fn engine_reference(reference: &ObjectReference) -> Result<Json, CounterexampleWireError> {
     fsl_eval::simulation::model::value_json(&Value::Reference(reference.clone()))
         .ok_or(CounterexampleWireError::Unspelled("object reference"))
 }
@@ -2090,6 +2103,7 @@ pub struct ProtocolWire {
 /// # Errors
 ///
 /// [`CounterexampleWireError`] for a member FR-433 does not spell here.
+#[implements("FR-741-AC-7")]
 pub fn protocol_temporal_wire(
     counterexample: &TemporalCounterexample<ProtocolTransition>,
     subject: &ProtocolWire,
@@ -2104,7 +2118,7 @@ pub fn protocol_temporal_wire(
     written["subject"] = json!({
         "type": "protocol-subject",
         "protocol": subject.protocol,
-        "over": reference(&subject.over)?,
+        "over": typed_reference(&subject.over)?,
         "roles": roles,
     });
     // FSpec FR-433, FR-785: present exactly when the clause has a symbolic
@@ -2235,7 +2249,7 @@ fn scheduled_transition(
 ) -> Result<TransitionIdentity<'static>, CounterexampleWireError> {
     let unspelled = || CounterexampleWireError::Unspelled("probabilistic scheduled identity");
     let text = |value: &Json| serde_json::to_string(value).map_err(|_| unspelled());
-    let receiver = text(&reference(&identity.receiver)?)?;
+    let receiver = text(&engine_reference(&identity.receiver)?)?;
     let arguments = identity
         .arguments
         .iter()
@@ -3028,13 +3042,50 @@ mod tests {
                 crate::fixture_effective(2),
                 filament_exact::ObjectId::new(identity).unwrap(),
             );
-            let raw = reference(&bound).unwrap();
+            let raw = engine_reference(&bound).unwrap();
             let written = binding_wire(Some(&bound)).unwrap();
             assert_eq!(written["identity"], expected);
             assert_eq!(written["object_type"], raw["object_type"]);
             assert_eq!(written["universe"], raw["universe"]);
         }
         assert_eq!(binding_wire(None).unwrap(), Json::Null);
+    }
+
+    /// FR-741-AC-7: the receiver of a scheduled identity is written as the
+    /// FR-181 reference with the lowercase hexadecimal identity, not the key
+    /// text.
+    #[trace("TC-2066", "FR-741-AC-7")]
+    #[test]
+    fn a_scheduled_receiver_is_written_as_the_hex_reference() {
+        let scheduled = fsl_eval::simulation::model::ScheduledIdentity {
+            operation: r#""tick""#.to_owned(),
+            receiver: filament_exact::ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new("n").expect("a key"),
+            ),
+            arguments: vec![Value::Reference(filament_exact::ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new("o").expect("a key"),
+            ))],
+        };
+        let wire = serde_json::to_value(
+            scheduled_transition(&scheduled, &fsl_eval::simulation::model::value_json)
+                .expect("the argument encodes"),
+        )
+        .expect("JSON");
+        assert_eq!(wire["receiver"]["type"], "reference", "{wire}");
+        assert_eq!(wire["receiver"]["identity"], "6e", "{wire}");
+        let typed = typed_reference(&ObjectReference::new(
+            crate::fixture_universe(1),
+            crate::fixture_effective(2),
+            filament_exact::ObjectId::new("n").expect("a key"),
+        ))
+        .expect("spelled");
+        assert_eq!(wire["receiver"], typed, "{wire}");
+        // The argument is respelled once: `o` is 0x6f, not the hex of "6f".
+        assert_eq!(wire["arguments"][0]["identity"], "6f", "{wire}");
     }
 
     fn counterexample(steps: usize, kind: CounterexampleKind) -> TemporalCounterexample {

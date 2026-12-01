@@ -3974,7 +3974,9 @@ fn partial(result: Result<ProbBuild, ProductRefusal>) -> (ProbProduct, ProbProdu
 /// FR-196 "The partial product": no edge of the prefix leaves it, and the
 /// completion keeps the prefix's states and edges, adds one rejecting state
 /// and sends each omitted edge to it with no row renormalized, each row
-/// staying together in source order.
+/// staying together in source order. The added state of an exact-only form
+/// (no monitor) is absorbing by one probability-1 terminal stutter to itself;
+/// that of a monitored form has no edge.
 fn assert_completion(product: &ProbProduct, lower: &ProbProduct) {
     let (states, edges) = (product.states.len(), product.edges.len());
     assert!(product
@@ -3988,12 +3990,28 @@ fn assert_completion(product: &ProbProduct, lower: &ProbProduct) {
         .iter()
         .any(|(state, verdict)| state.index() == states && *verdict == MonitorVerdict::Reject));
     assert!(lower.edges.len() > edges, "an edge was omitted");
-    let (omitted, kept): (Vec<_>, Vec<_>) = lower
+    let (sink, prefix): (Vec<_>, Vec<_>) = lower
         .edges
         .iter()
+        .partition(|edge| edge.from.index() == states);
+    if lower.states[states].monitor.is_none() {
+        let [stutter] = sink[..] else {
+            panic!("the exact-only added state has one stutter: {sink:?}");
+        };
+        assert!(matches!(stutter.choice, ProductAction::TerminalStutter));
+        assert_eq!(
+            (stutter.to.index(), stutter.probability.clone()),
+            (states, ratio(1, 1))
+        );
+        assert!(stutter.rewards.is_empty(), "the stutter carries no reward");
+    } else {
+        assert!(sink.is_empty(), "the monitored added state has no edge");
+    }
+    let (omitted, kept): (Vec<&ProbEdge>, Vec<&ProbEdge>) = prefix
+        .into_iter()
         .partition(|edge| edge.to.index() == states);
     assert_eq!(format!("{kept:?}"), format!("{:?}", product.edges));
-    assert!(omitted.iter().all(|edge| edge.from.index() < states));
+    assert!(!omitted.is_empty(), "an edge was omitted");
     assert!(
         lower
             .edges
@@ -4518,8 +4536,11 @@ fn exact_unbounded_keys_keep_none_and_a_state_budget_keeps_only_complete_keys() 
     ));
     assert_eq!(prefix.states, std::slice::from_ref(initial));
     // The completion has every edge of the initial state, those to a denied
-    // successor redirected.
-    assert_eq!(lower.edges.len(), product.outgoing(start(&product)).len());
+    // successor redirected, and the added state's own stutter.
+    assert_eq!(
+        lower.edges.len(),
+        product.outgoing(start(&product)).len() + 1
+    );
     assert_completion(&prefix, &lower);
 }
 

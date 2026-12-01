@@ -538,6 +538,11 @@ checker compute it separately and SHALL produce the same bytes for the same
 prefix. It states what is still owed after the positions read so far, as
 pending obligations with their elapsed clocks; it does not fix how a monitor
 computes it.
+Each side SHALL have its own monitor, normal form, order, encoder and
+reader of this member (FR-921 item 7). They may share at most a data type
+for the residual's shape, with no function, no method and no derived
+equality or ordering; each side sorts and removes duplicates on its own
+JCS bytes.
 
 - **Formula.** The claim's checked formula is put in negation normal form:
   `not` is pushed to the atoms by `not eventually_I p = always_I not p`,
@@ -1193,7 +1198,11 @@ no state, key or edge in it. The other edges of its source keep their own
 probabilities, so a row of the prefix may sum to less than 1. `lower_product`
 is a completion of `product` for the solver alone, in which every omitted
 edge, with its choice, action, draw, probability and rewards, leads to one
-added absorbing state decided `Reject`; no row is renormalized. The added
+added absorbing state decided `Reject`; no row is renormalized. Over an
+exact-only form, whose keys carry no monitor, the added state is absorbing as
+a terminal state is (FSpec FR-406 "Behaviours and their measure"): its one
+edge is a terminal stutter to itself with probability 1 and zero reward. Over
+a monitored form its decided control absorbs it and it has no edge. The added
 state is no product state: its key enters no certificate document, path or
 result.
 

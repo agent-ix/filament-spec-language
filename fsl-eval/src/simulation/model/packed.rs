@@ -457,7 +457,7 @@ struct BitWriter {
 
 impl BitWriter {
     fn write_bit(&mut self, value: bool) {
-        if self.bit_len % 8 == 0 {
+        if self.bit_len.is_multiple_of(8) {
             self.bytes.push(0);
         }
         if value {

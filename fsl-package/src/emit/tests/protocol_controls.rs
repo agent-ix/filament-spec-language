@@ -752,12 +752,11 @@ fn correlation_group<'a>(
         panic!("Source published complete correlation provenance");
     };
     let occurrence = admitted
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|node| node.node_id == *control)
+        .graph()
+        .nodes()
+        .find(|node| node.node_id().as_ref() == control)
         .expect("the admitted control")
-        .occurrences
+        .occurrences()
         .iter()
         .find(|occurrence| occurrence.role == CheckedOccurrenceRole::Declaration)
         .expect("the recorded declaration occurrence");

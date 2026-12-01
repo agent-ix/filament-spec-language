@@ -10,6 +10,9 @@
 use alloc::vec::Vec;
 use ix_trace_rs::implements;
 
+mod fold;
+pub use fold::{fold, Entered, Flow, Fold, Kids};
+
 /// Drop every value nested under `root` from an explicit heap stack.
 ///
 /// Call it from `Drop::drop` of a recursive type. `take_children` moves the

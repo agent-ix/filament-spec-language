@@ -546,7 +546,7 @@ pub struct TemporalValuation {
     /// let command adapters render a package-independent canonical label.
     pub checked_conditions: Vec<(
         fsl_semantics::check::FormulaNodeId,
-        fsl_semantics::check::CheckedBody,
+        fsl_semantics::CheckedBody,
     )>,
     /// Alias-free declaration spellings referenced by the checked conditions.
     /// Structural package keys never provide surface labels by themselves.
