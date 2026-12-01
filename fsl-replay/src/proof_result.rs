@@ -4064,10 +4064,10 @@ mod tests {
             ),
         ));
         let mut cases: Vec<(&str, u128, u128)> = Vec::new();
-        let replay_size = |replay| {
+        fn replay_size(replay: &ReplayResult) -> u128 {
             u128::try_from(crate::result::measured_encoded_bytes(replay))
                 .expect("a retained usize byte count fits u128")
-        };
+        }
         let mut check = |name, before: &BackendProviderSource, after: &BackendProviderSource| {
             cases.push((
                 name,
