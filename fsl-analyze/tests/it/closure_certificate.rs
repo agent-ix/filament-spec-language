@@ -2346,7 +2346,13 @@ fn hyper_product_zero_universal_keys_preserve_their_witness_sets() {
             })
             .expect("the product reaches the expected witness set");
         assert!(explored.states[index].components.is_empty());
-        let key = ProductStateKey(StateKey::from_canonical_bytes(member.key.clone()));
+        let key = ProductStateKey(StateKey::from_canonical_bytes(
+            member
+                .key
+                .as_ref()
+                .expect("exact graph retains keys")
+                .clone(),
+        ));
         let bytes = serde_json::to_vec(&key).expect("serialize actual product key");
         let read: serde_json::Value = serde_json::from_slice(&bytes).expect("read key document");
         assert_eq!(read["states"], serde_json::json!([]));
@@ -2389,7 +2395,15 @@ fn hyper_product_leaky_closure_rejects_the_secure_partition() {
         .graph
         .states()
         .iter()
-        .map(|member| ProductStateKey(StateKey::from_canonical_bytes(member.key.clone())))
+        .map(|member| {
+            ProductStateKey(StateKey::from_canonical_bytes(
+                member
+                    .key
+                    .as_ref()
+                    .expect("exact graph retains keys")
+                    .clone(),
+            ))
+        })
         .collect();
     product_members_mut(&mut proof).sort();
     assert!(product_members(&proof).len() > secure.explore().graph.states().len());

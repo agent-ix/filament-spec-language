@@ -176,10 +176,11 @@ pub struct RetainedEdge<T> {
 pub struct RetainedState<S, F, R> {
     /// Live payload while the node waits for expansion.
     pub state: Option<S>,
-    /// Full RFC 8785 bytes used for coalescing, not merely a digest.
-    pub key: Vec<u8>,
-    /// The key used for coalescing; a truncated HMAC in fingerprint mode.
-    pub identity: Vec<u8>,
+    /// Full RFC 8785 bytes in exact mode; absent when the run retains only a
+    /// fixed-width fingerprint identity.
+    pub key: Option<Vec<u8>>,
+    /// The truncated HMAC identity in fingerprint mode; absent in exact mode.
+    pub identity: Option<Vec<u8>>,
     /// Shortest breadth-first depth.
     pub depth: usize,
     /// Findings, only when every successor was processed.
@@ -208,6 +209,12 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     /// States in canonical breadth-first discovery order.
     pub fn states(&self) -> &[RetainedState<S, F, R>] {
         &self.states
+    }
+    /// The bytes used for coalescing: a full key in exact mode or a
+    /// fixed-width fingerprint in fingerprint mode.
+    pub fn identity(&self, id: ProductStateId) -> Option<&[u8]> {
+        let state = self.states.get(id.0)?;
+        state.identity.as_deref().or_else(|| state.key.as_deref())
     }
     /// Edges in exploration order, including repeated edges.
     pub fn edges(&self) -> &[RetainedEdge<T>] {
@@ -280,8 +287,8 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
         &mut self,
         state: S,
         reconstruction: R,
-        key: Vec<u8>,
-        identity: Vec<u8>,
+        key: Option<Vec<u8>>,
+        identity: Option<Vec<u8>>,
         depth: usize,
         parent: Option<usize>,
     ) -> ProductStateId {
@@ -316,7 +323,13 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     fn frontier(&self, head: ProductStateId, queue: &VecDeque<ProductStateId>) -> Vec<StateKey> {
         std::iter::once(head)
             .chain(queue.iter().copied())
-            .map(|id| StateKey::from_canonical_bytes(self.states[id.0].key.clone()))
+            .map(|id| {
+                StateKey::from_canonical_bytes(
+                    self.identity(id)
+                        .expect("each retained state has an identity")
+                        .to_vec(),
+                )
+            })
             .collect()
     }
 }
@@ -673,15 +686,14 @@ where
             });
         }
         let reconstruction = system.reconstruction(&state)?;
-        let id = graph.insert(
-            state,
-            reconstruction,
-            key.clone(),
-            identity.clone(),
-            0,
-            None,
-        );
-        known.insert(&identity, id.0, |at| &graph.states[at].identity);
+        let stored_key = fingerprint_options.is_none().then(|| key.clone());
+        let stored_identity = fingerprint_options.map(|_| identity.clone());
+        let id = graph.insert(state, reconstruction, stored_key, stored_identity, 0, None);
+        known.insert(&identity, id.0, |at| {
+            graph
+                .identity(ProductStateId(at))
+                .expect("every retained state has coalescing bytes")
+        });
         graph.initial.push(id);
     }
     if too_many_initial {
@@ -796,7 +808,11 @@ where
                 .map(|(_, _, state_identity, transition, ..)| {
                     (
                         transition,
-                        !known.contains_key(state_identity, |at| &graph.states[at].identity),
+                        !known.contains_key(state_identity, |at| {
+                            graph
+                                .identity(ProductStateId(at))
+                                .expect("every retained state has coalescing bytes")
+                        }),
                     )
                 })
                 .collect();
@@ -824,42 +840,51 @@ where
                 };
             }
             transitions += 1;
-            let target =
-                if let Some(id) = known.get(&state_identity, |at| &graph.states[at].identity) {
-                    ProductStateId(id)
-                } else {
-                    if graph.states.len() >= limits.max_states {
-                        let mut frontier = graph.frontier(source, &queue);
-                        frontier.push(StateKey::from_canonical_bytes(key));
-                        break 'run Outcome::Bounded {
-                            stats: graph.stats(transitions),
-                            frontier,
-                            limit: Limit::States(limits.max_states),
-                        };
-                    }
-                    if let Err(cause) = admit(&state, key.len()) {
-                        break 'run Outcome::Stopped {
-                            stats: graph.stats(transitions),
-                            frontier: graph.frontier(source, &queue),
-                            cause,
-                        };
-                    }
-                    // A new state always requires an edge from an existing depth,
-                    // so depth is bounded by the number of allocated state records.
-                    let parent = graph.edges.len();
-                    let reconstruction = system.reconstruction(&state)?;
-                    let id = graph.insert(
-                        state,
-                        reconstruction,
-                        key.clone(),
-                        state_identity.clone(),
-                        depth.saturating_add(1),
-                        Some(parent),
-                    );
-                    known.insert(&state_identity, id.0, |at| &graph.states[at].identity);
-                    queue.push_back(id);
-                    id
-                };
+            let target = if let Some(id) = known.get(&state_identity, |at| {
+                graph
+                    .identity(ProductStateId(at))
+                    .expect("every retained state has coalescing bytes")
+            }) {
+                ProductStateId(id)
+            } else {
+                if graph.states.len() >= limits.max_states {
+                    let mut frontier = graph.frontier(source, &queue);
+                    frontier.push(StateKey::from_canonical_bytes(key));
+                    break 'run Outcome::Bounded {
+                        stats: graph.stats(transitions),
+                        frontier,
+                        limit: Limit::States(limits.max_states),
+                    };
+                }
+                if let Err(cause) = admit(&state, key.len()) {
+                    break 'run Outcome::Stopped {
+                        stats: graph.stats(transitions),
+                        frontier: graph.frontier(source, &queue),
+                        cause,
+                    };
+                }
+                // A new state always requires an edge from an existing depth,
+                // so depth is bounded by the number of allocated state records.
+                let parent = graph.edges.len();
+                let reconstruction = system.reconstruction(&state)?;
+                let stored_key = fingerprint_options.is_none().then(|| key.clone());
+                let stored_identity = fingerprint_options.map(|_| state_identity.clone());
+                let id = graph.insert(
+                    state,
+                    reconstruction,
+                    stored_key,
+                    stored_identity,
+                    depth.saturating_add(1),
+                    Some(parent),
+                );
+                known.insert(&state_identity, id.0, |at| {
+                    graph
+                        .identity(ProductStateId(at))
+                        .expect("every retained state has coalescing bytes")
+                });
+                queue.push_back(id);
+                id
+            };
             let transition_id =
                 intern_transition(&mut graph, &mut transition_ids, &transition, &order)?;
             graph.outgoing[source.0].push(graph.edges.len());
@@ -1017,7 +1042,14 @@ mod worker_capacity_tests {
         )
         .expect("retained graph");
 
-        assert_eq!(exploration.graph.states()[0].identity.len(), 8);
+        assert_eq!(
+            exploration.graph.states()[0]
+                .identity
+                .as_deref()
+                .map(<[u8]>::len),
+            Some(8)
+        );
+        assert!(exploration.graph.states()[0].key.is_none());
         assert_eq!(exploration.fingerprint_key_inputs, 1);
         assert!(matches!(exploration.outcome, Outcome::Exhaustive(_)));
     }

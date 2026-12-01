@@ -556,7 +556,15 @@ pub fn check_model_relation_input(
                     .map(|(index, edge)| {
                         graphs[execution_subjects[index]]
                             .state(edge.target)
-                            .map(|state| StateKey::from_canonical_bytes(state.key.clone()))
+                            .map(|state| {
+                                StateKey::from_canonical_bytes(
+                                    state
+                                        .key
+                                        .as_ref()
+                                        .expect("relation retains exact keys")
+                                        .clone(),
+                                )
+                            })
                             .ok_or_else(|| {
                                 InternalFault::new("S6a", "relation-undefined-state-exists")
                             })
@@ -667,7 +675,13 @@ fn trace_to_edge(
                         .map(|target| {
                             HyperStep::Model(ModelStep {
                                 transition: transition.transition.clone(),
-                                post_state: StateKey::from_canonical_bytes(target.key.clone()),
+                                post_state: StateKey::from_canonical_bytes(
+                                    target
+                                        .key
+                                        .as_ref()
+                                        .expect("relation retains exact keys")
+                                        .clone(),
+                                ),
                                 delay: None,
                             })
                         })
@@ -716,7 +730,15 @@ fn certificate(
         let mut states: Vec<_> = graph
             .states()
             .iter()
-            .map(|state| StateKey::from_canonical_bytes(state.key.clone()))
+            .map(|state| {
+                StateKey::from_canonical_bytes(
+                    state
+                        .key
+                        .as_ref()
+                        .expect("relation retains exact keys")
+                        .clone(),
+                )
+            })
             .collect();
         states.sort();
         let mut executions = Vec::new();
@@ -748,7 +770,15 @@ fn certificate(
                     let state_key = |id| {
                         graph
                             .state(id)
-                            .map(|state| StateKey::from_canonical_bytes(state.key.clone()))
+                            .map(|state| {
+                                StateKey::from_canonical_bytes(
+                                    state
+                                        .key
+                                        .as_ref()
+                                        .expect("relation retains exact keys")
+                                        .clone(),
+                                )
+                            })
                             .ok_or_else(|| {
                                 ModelRelationRefusal::Fault(InternalFault::new(
                                     "EN-1",

@@ -1060,7 +1060,7 @@ struct CompletionJson {
 #[derive(Serialize)]
 struct SimulationStateJson {
     index: usize,
-    key_hex: String,
+    key_hex: Option<String>,
     depth: usize,
     expanded: bool,
     findings: usize,
@@ -1410,7 +1410,7 @@ where
             .enumerate()
             .map(|(index, state)| SimulationStateJson {
                 index,
-                key_hex: hex_bytes(state.key),
+                key_hex: state.key.map(hex_bytes),
                 depth: state.depth,
                 expanded: state.expanded,
                 findings: state.findings.len(),
