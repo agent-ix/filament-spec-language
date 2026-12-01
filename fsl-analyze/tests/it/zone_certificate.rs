@@ -29,6 +29,8 @@ use crate::zone_search::{
     check, claim, deadlock, lock, proved, quiet, rpc, Certificate, Outcome, INFINITE, SUBJECT,
 };
 
+mod forged_obligation;
+
 /// `NoLateReply` over `Rpc` with `T = 4 ms`, proved, with its certificate.
 fn no_late_reply() -> (crate::timed_world::World, Certificate) {
     let world = rpc(4);

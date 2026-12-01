@@ -66,7 +66,7 @@ fn a_verified_certificate_settles_every_record_certified() {
         ] {
             let settled = settle_step_simulations(
                 StepSimulationItem {
-                    request,
+                    request: &crate::refinement_proofs::smt_request(request),
                     backend: backend.clone(),
                     records: holding(),
                     certificate,
@@ -91,7 +91,7 @@ fn a_verified_certificate_settles_every_record_certified() {
         tested[3].result = Some(TerminalValue::Tested);
         let refused = settle_step_simulations(
             StepSimulationItem {
-                request,
+                request: &crate::refinement_proofs::smt_request(request),
                 backend: backend.clone(),
                 records: tested,
                 certificate: None,
@@ -148,7 +148,7 @@ fn settle(
 ) -> Result<fsl_analyze::step_simulation::StepSimulationRecords, StepSimulationRefusal> {
     settle_step_simulations(
         StepSimulationItem {
-            request,
+            request: &crate::refinement_proofs::smt_request(request),
             backend: BackendId::new("smt"),
             records,
             certificate,

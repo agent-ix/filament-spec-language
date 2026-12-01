@@ -67,7 +67,7 @@ pub use request::{
 use filament_exact::{Cancel, ObjectReference, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
+use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_foundation::budget::Budget;
 use fsl_foundation::diagnostic::exit_category_of;
@@ -87,9 +87,7 @@ use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registration
 use fsl_route::{NegotiationCause, NegotiationOutcome};
 use fsl_semantics::check::{Capability, DeclarationFamily};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::observation::{
-    AdmissionFailure, DocumentProvision, DocumentRef, ObservationLimits,
-};
+use fsl_semantics::model::observation::{AdmissionFailure, ObservationLimits};
 use ix_trace_rs::implements;
 
 pub use crate::contract_check::contract_item;
@@ -674,36 +672,49 @@ impl<'a> RunInput<'a> {
     }
 }
 
-/// FR-120's caller-supplied subject members other than the checked package.
-///
-/// The provider and analyze operations combine this value with the package
-/// and [`AnalyzeLimits`] to admit one model system before running any item.
-#[derive(Clone)]
-pub struct SubjectBinding<'a> {
-    /// FR-056's domain package input.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
-    /// The snapshot documents selected by `initial`.
-    pub snapshots: &'a DocumentProvision,
-    /// Initial states selected from `snapshots`, in request order.
-    pub initial: Vec<DocumentRef>,
-    /// The finite key sets for the subject's populations.
-    pub universes: Vec<PopulationUniverse>,
+/// FR-120's caller-supplied subject members other than the checked package,
+/// one type with the checker's (QSL-3501): the provider and analyze
+/// operations combine it with the package and [`AnalyzeLimits`] to admit one
+/// model system before running any item.
+pub use fsl_replay::SubjectBinding;
+
+/// The run-side builders of a checked subject: one mapping from a run's
+/// simulation request to the checker's plain-data subject (QSL-3501).
+pub use fsl_replay::{checked_subject, subject_binding, subject_run_limits};
+
+/// The binding of each of `subjects`, in order: what a product closure
+/// request carries per alias (FR-1051 "No producer objects").
+pub fn subject_bindings<'a>(
+    subjects: &[fsl_eval::model_subject::ModelSubject<'a>],
+) -> Vec<SubjectBinding<'a>> {
+    subjects
+        .iter()
+        .map(|subject| subject_binding(&subject.simulation))
+        .collect()
 }
 
-impl SubjectBinding<'_> {
-    /// Formal replay premises exclude descriptive effect-decision receipts.
-    /// The original provision remains available for item-local receipt binding.
-    fn replay_documents(&self) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
-        let mut documents: Vec<_> = self.packages.values().cloned().collect();
-        for bytes in self.snapshots.values() {
-            if !document::effect_decision::is_receipt(bytes)
-                .map_err(document::effect_decision::ReceiptError::into_replay_error)?
-            {
-                documents.push(bytes.clone());
-            }
+/// [`checked_subject`] of a producer's model `subject`, with its proof bounds.
+#[cfg(any(test, feature = "test-support"))]
+pub fn checked_model_subject<'a>(
+    subject: &fsl_eval::model_subject::ModelSubject<'a>,
+) -> Option<fsl_replay::CheckedSubject<'a>> {
+    checked_subject(&subject.simulation, subject.proof_bounds.clone())
+}
+
+/// Formal replay premises exclude descriptive effect-decision receipts.
+/// The original provision remains available for item-local receipt binding.
+fn replay_documents(
+    binding: &SubjectBinding<'_>,
+) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
+    let mut documents: Vec<_> = binding.packages.values().cloned().collect();
+    for bytes in binding.snapshots.values() {
+        if !document::effect_decision::is_receipt(bytes)
+            .map_err(document::effect_decision::ReceiptError::into_replay_error)?
+        {
+            documents.push(bytes.clone());
         }
-        Ok(documents)
     }
+    Ok(documents)
 }
 
 /// The analysis-item engine settings a caller can pass to `analyze`, and to

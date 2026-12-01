@@ -115,7 +115,11 @@ fn a_twice_protocol_refinement_holds_uncertified() {
         &outcome.safety,
         &ModelCheckLimits::default(),
         &SimulationCertificateRequest {
-            concrete: world.concrete_request(UNLIMITED),
+            concrete: fsl_analyze::analyze::checked_subject(
+                &world.concrete_request(UNLIMITED),
+                Vec::new(),
+            )
+            .expect("the concrete input names its package"),
             refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
             abstract_initial: vec![world.abstract_initial()].into(),
         },
@@ -1122,7 +1126,11 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     );
 
     let certificate_request = SimulationCertificateRequest {
-        concrete: world.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
@@ -1643,7 +1651,11 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         ProtocolAssumptionReplaySettlement::Inconclusive(_)
     ));
     let certificate_request = SimulationCertificateRequest {
-        concrete: world.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
@@ -3160,7 +3172,11 @@ fn the_certificate_checker_refuses_a_refinement_over_a_protocol() {
     let world = World::new(&protocol_refinement());
     let refused = check_simulation_certificate(
         &SimulationCertificateRequest {
-            concrete: world.concrete_request(UNLIMITED),
+            concrete: fsl_analyze::analyze::checked_subject(
+                &world.concrete_request(UNLIMITED),
+                Vec::new(),
+            )
+            .expect("the concrete input names its package"),
             refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
             abstract_initial: vec![world.abstract_initial()].into(),
         },

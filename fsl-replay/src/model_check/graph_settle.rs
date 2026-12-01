@@ -185,12 +185,17 @@ pub fn settle_state_graph(
             }
         }
     }
+    // The checker reads its own model input from the package the run's
+    // input names (FR-1051 "No producer objects"); the run's input itself
+    // is not passed.
+    let Some(checked) =
+        super::settle::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+    else {
+        return record_of(Row::failed(), instance, method, None, None);
+    };
     let check = Certified {
         request: StateGraphCertificateRequest {
-            subject: ModelSubject {
-                simulation: subject.simulation.clone(),
-                proof_bounds: subject.proof_bounds.clone(),
-            },
+            subject: checked,
             claim,
             over: instance.over.clone(),
         },

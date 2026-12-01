@@ -1863,7 +1863,7 @@ fn replay_instance(
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision,
-        documents: read.binding.replay_documents()?,
+        documents: super::replay_documents(read.binding)?,
     };
     let timed = (digital || certificate.is_some())
         .then(|| {

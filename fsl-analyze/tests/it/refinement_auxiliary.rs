@@ -73,7 +73,11 @@ fn replay(
 
 fn settle(world: &World<'_>, outcome: &SafetyOutcome) -> ModelCheckRecord {
     let certified = SimulationCertificateRequest {
-        concrete: world.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
@@ -400,7 +404,11 @@ fn a_certificate_position_carries_its_history() {
         panic!("the refinement holds");
     };
     let request = SimulationCertificateRequest {
-        concrete: world.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };

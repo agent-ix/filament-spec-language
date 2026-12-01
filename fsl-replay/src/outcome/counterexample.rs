@@ -32,8 +32,7 @@ use crate::shared_wire::graph_evidence::{
 };
 use crate::shared_wire::{
     protocol_send_record_wire, protocol_transition_wire, write_reference_identities,
-    ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect,
-    WireDefectKind,
+    ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect, WireDefectKind,
 };
 use crate::spine::{ModelStepRead, ModelTransitionRead, StepTag};
 

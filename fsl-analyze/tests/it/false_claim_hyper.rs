@@ -124,7 +124,8 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
     let request = ProductClosureRequest {
         package: &world.package,
         clause: ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     let checked = check_product_closure(&request, &forged, &ModelCheckLimits::default(), &cancel)

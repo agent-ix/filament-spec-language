@@ -143,8 +143,12 @@ fn run(
         }
         Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
     };
+    // The checker reads the concrete subject's model input from its package.
+    let Some(checked) = super::checked_subject(concrete, form.proof_bounds.clone()) else {
+        return EngineReport::Refused(super::Refusal::Failed(super::items::BROKEN));
+    };
     let certified = SimulationCertificateRequest {
-        concrete: concrete.clone(),
+        concrete: checked,
         refinement: fsl_replay::RefinementRead::name(refinement).to_owned(),
         abstract_initial: abstract_initial.clone(),
     };
