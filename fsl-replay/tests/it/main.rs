@@ -37,6 +37,7 @@ mod hyper_finite_replay;
 mod hyper_identity;
 mod hyper_per_trace_clock;
 mod hyper_query;
+mod item_evidence_read;
 mod hyper_smt_settle;
 mod imported_function_replay;
 mod imported_function_site;

@@ -768,14 +768,17 @@ impl ReplayEnvelope<'_, '_> {
         let package = super::clause_item::read_package(emission.package().bytes(), &self.limits)
             .map_err(Box::new)?;
         let obligation = fsl_package::ObligationIdentity::new(node.clone(), None, 0);
-        let item = fsl_route::deadlock::ItemObligation {
-            subject: SubjectIdentity::of(&ModelSubject {
-                simulation: self.simulation.clone(),
-                proof_bounds: self.form.proof_bounds.clone(),
-            }),
-            kind: fsl_route::deadlock::ObligationKind::Authored(occurrence.clone()),
-            reductions: fsl_route::reductions::ObligationReductions::default(),
-        };
+        let identity = SubjectIdentity::of(&ModelSubject {
+            simulation: self.simulation.clone(),
+            proof_bounds: self.form.proof_bounds.clone(),
+        });
+        // The one definition of a hyper item's obligation.
+        let item = fsl_route::deadlock::ModelTemporalItem {
+            occurrence: &occurrence,
+            subject: &identity,
+            package: self.package.graph(),
+        }
+        .obligation();
         let document =
             quire_canonical::to_vec(self.document, quire_canonical::Limits::new(u64::MAX))
                 .map_err(|_| fault("hyper-evidence-bytes"))?;

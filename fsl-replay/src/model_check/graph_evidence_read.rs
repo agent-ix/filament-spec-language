@@ -528,3 +528,81 @@ fn location_of(
         }
     }
 }
+
+/// How an item settled, for the rules on its `evidence` member.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemOutcome {
+    /// A `proved` item.
+    Proved,
+    /// A `refuted` item.
+    Refuted,
+    /// An `inconclusive` item.
+    Inconclusive,
+}
+
+/// What an item's `evidence` member is read against, all derived by the
+/// replay side: whether the claim is a single-existential `hyper` clause, the
+/// item's outcome and its instances in FR-361 order.
+pub struct ItemEvidenceSubject<'s> {
+    /// The claim is a single-existential `hyper` clause.
+    pub single_existential: bool,
+    /// How the item settled.
+    pub outcome: ItemOutcome,
+    /// The item's instances in FR-361 order, one binding per parameter.
+    pub instances: &'s [Vec<ModelInstance>],
+}
+
+/// The evidence values the item's `evidence` member (RFC 8785 bytes) holds,
+/// each element read by `read_one`, the one reader of a single value.
+///
+/// A `proved` single-existential item holds a non-empty array of `witness`
+/// arms, one per instance in instance order; every other item holds a single
+/// value and no array.
+///
+/// # Errors
+///
+/// [`ReplayRefusal::ModelGraphEvidence`] naming the offending member.
+#[implements("FSpec-FR-393-AC-7")]
+pub fn read_item_evidence<S>(
+    evidence: &[u8],
+    item: &ItemEvidenceSubject<'_>,
+    read_one: &dyn Fn(&[u8]) -> Result<GraphEvidence<S>, ReplayRefusal>,
+) -> Result<Vec<GraphEvidence<S>>, ReplayRefusal> {
+    let limit = u64::try_from(evidence.len()).map_err(|_| invalid("/evidence"))?;
+    let limits = quire_canonical::Limits::new(limit);
+    let read = quire_canonical::read(evidence, limit).map_err(|_| invalid("/evidence"))?;
+    let canonical =
+        quire_canonical::to_vec(&read.root(), limits).map_err(|_| invalid("/evidence"))?;
+    if canonical != evidence {
+        return Err(invalid("/evidence"));
+    }
+    let array = item.single_existential && item.outcome == ItemOutcome::Proved;
+    let quire_canonical::Node::Array(elements) = read.root().node() else {
+        if array {
+            return Err(invalid("/evidence"));
+        }
+        return Ok(vec![read_one(evidence)?]);
+    };
+    if !array || elements.len() == 0 || elements.len() != item.instances.len() {
+        return Err(invalid("/evidence"));
+    }
+    let mut values = Vec::with_capacity(elements.len());
+    for (index, (element, expected)) in elements.zip(item.instances).enumerate() {
+        let pointer = format!("/evidence/{index}");
+        let bytes = quire_canonical::to_vec(&element, limits).map_err(|_| invalid(&pointer))?;
+        let value = read_one(&bytes).map_err(|refusal| match refusal {
+            ReplayRefusal::ModelGraphEvidence { pointer: member } => {
+                invalid(format!("{pointer}{member}"))
+            }
+            other => other,
+        })?;
+        if !matches!(value, GraphEvidence::Witness { .. }) {
+            return Err(invalid(format!("{pointer}/arm")));
+        }
+        if value.over() != expected.as_slice() {
+            return Err(invalid(format!("{pointer}/instance")));
+        }
+        values.push(value);
+    }
+    Ok(values)
+}

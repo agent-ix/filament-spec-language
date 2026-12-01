@@ -186,3 +186,62 @@ fn a_single_existential_envelope_is_checked_for_its_kind_and_subject() {
         "evidence"
     );
 }
+
+/// FSpec FR-393 "Validation" (AC-3, AC-5, AC-6, AC-8), the members the first
+/// table leaves out: each is refused as a reader refusal before any replay.
+#[trace("FSpec-FR-393-AC-3", "FSpec-FR-393-AC-6", "FSpec-FR-393-AC-8")]
+#[test]
+fn the_remaining_validation_rules_refuse_before_replay() {
+    let (world, document) = written();
+    type Edit = fn(&mut Value);
+    let cases: [(&str, Edit, &str); 7] = [
+        ("unknown arm", |d| d["arm"] = json!("zz"), "/arm"),
+        (
+            "missing instance",
+            |d| {
+                d.as_object_mut().expect("object").remove("instance");
+            },
+            "",
+        ),
+        ("unknown member", |d| d["extra"] = json!("1"), ""),
+        (
+            "undefined member on a witness",
+            |d| {
+                d["undefined"] = json!({"cause": "x", "where": {}});
+            },
+            "/undefined",
+        ),
+        (
+            "stem on a witness holding paths",
+            |d| d["stem"] = json!({"initial": "0", "steps": []}),
+            "/stem",
+        ),
+        (
+            "non-canonical initial index",
+            |d| d["paths"][0]["path"]["initial"] = json!("00"),
+            "/paths/0/path/initial",
+        ),
+        (
+            "a delay on a step of an untimed subject",
+            |d| {
+                let paths = d["paths"].as_array_mut().expect("paths");
+                let step = paths
+                    .iter_mut()
+                    .find_map(|path| path["path"]["steps"].get_mut(0))
+                    .expect("a path with a step");
+                step["delay"] = json!({"numerator": "1", "denominator": "1"});
+            },
+            "/delay",
+        ),
+    ];
+    for (name, edit, pointer) in cases {
+        let mut broken = document.clone();
+        edit(&mut broken);
+        match read(&world, canonical(&broken)) {
+            Err(ReplayRefusal::ModelGraphEvidence { pointer: found }) => {
+                assert!(found.contains(pointer), "{name}: {found}");
+            }
+            other => panic!("{name}: expected a reader refusal, got {other:?}"),
+        }
+    }
+}
