@@ -1398,6 +1398,23 @@ original tie set and conditioned given vector through every subsequent tied
 step. Operation retains the physical pre-state and existing current-draw
 pending form. None of these accounting stages creates a predicate position.
 
+### General automatic Given draw
+
+At a Ready/running source with at least one eligible Given racer, the single
+automatic public-vector choice SHALL use `Identity(S)`, where S is the first
+complete canonical Schedule in the shared owner order among the eligible
+conditioned Given racers. Every positive complete Given vector is an outcome
+of this one choice, with its original joint probability. The choice does not
+select a vector, fire S, read P or create an actual position. It SHALL NOT be
+represented as a post-state choice to the current Ready key.
+
+After that public draw, each `PostState(Fire)` choice identifies one complete
+strict lawful cell for all free proposals and the complete original tied law,
+with that exact Given vector retained. The scheduler may inspect this current
+public vector; it may not select a future argument draw or post-state to obtain
+a different law. With no eligible Given racer the original all-free/qualified
+idle relation remains applicable.
+
 ### General free-source idle transitions
 
 The General Every/free source graph SHALL distinguish starting an idle wait
@@ -1463,6 +1480,7 @@ identity, without treating these fields as evidence of source-law validity.
 | FR-196-AC-28 | All seven General controls round trip through the shared typed owner, preserving original activation, complete key references, Schedule identities and conditioned delay/tie order. Wrong arity, role, noncanonical delay, duplicate or unordered schedule, foreign clock identity shape and invalid joint fraction/corner order reject; existing ordinary and reset-position key bytes are unchanged. | Test |
 | FR-196-AC-29 | The General planner first rejects an empty strict whole-law DBM cell, then takes closure using the existing matrix owner and retains the original immutable Fire label. The impossible simultaneous guard from 0<x<y<1 never becomes feasible by relaxing first. A free proposal strictly below Given1 may close at 1 while retaining the original free-only tie law. Cell reconstruction charges the caller's existing work/storage/scalar budget and cancellation before allocation or numerical admission. | Test |
 | FR-196-AC-30 | On a quiescent Every/free source, every running Free row retains its original idle continuation without resetting COMMIT or rereading P. Tail entry and plan start are zero-time non-observations; an initial COMMIT0 cannot observe, while a legal positive wait permits IdleObserve and samples advanced clock-P. A clock-reading no-op preserves physical clocks/data but can replace the held letter. Unit and region accounting edges preserve the held letter and are never observations. Producer and checker reconstruct the same canonical idle-stage relation independently. | Test |
+| FR-196-AC-31 | A Ready source with multiple conditioned Given racers has exactly one automatic Identity choice, named by the first complete canonical Schedule, and every positive complete Given vector is an outcome of that choice with its exact joint mass. Reordering the same eligible Schedule identities before canonical sorting preserves its bytes. The representative is not fired or observed on the draw, and no policy may select a Given vector through a PostState-to-Ready alias. The following scheduler cell preserves the whole current vector and complete original tied law. | Test |
 
 ## Dependencies
 
