@@ -661,7 +661,7 @@ impl FamilyContract for StateModelFamily {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use crate::check::family::fixtures::{empty_scope, root_location};

@@ -4896,7 +4896,7 @@ mod helpers {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;

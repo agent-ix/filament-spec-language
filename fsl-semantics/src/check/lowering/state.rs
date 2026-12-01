@@ -661,7 +661,7 @@ impl Lowering<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod execution_point_tests {
     use super::*;
     use filament_contract_model::{AnchorName, ExecutionPoint, ExecutionPointName};

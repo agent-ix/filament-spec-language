@@ -15,7 +15,7 @@ Verify that every public entry point of the qualified core takes a
 and that `fsl-walk-grow`'s `maybe_grow` is the one stack-growth path outside
 it.
 
-Scope: FR-356-AC-5, FR-356-AC-6.
+Scope: FR-356-AC-5, FR-356-AC-6, FR-356-AC-8.
 
 ## Test Procedure
 

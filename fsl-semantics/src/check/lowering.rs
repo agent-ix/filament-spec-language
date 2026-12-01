@@ -830,7 +830,7 @@ impl SemanticGraph {
     /// checked narrow is changed to reference `operand`, so the fixture can
     /// distinguish it from the direct conversion without supplying a
     /// test-authored operation predicate.
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     pub(crate) fn with_test_narrow_over(&self, key: NodeKey, operand: NodeKey) -> Self {
         let mut graph = self.clone();
         let mut enclosing = self
@@ -8769,9 +8769,7 @@ fn literal_operand_text(value: &LiteralValue) -> String {
             text.strip_suffix("/1")
                 .map_or_else(|| text.clone(), str::to_owned)
         }
-        LiteralValue::ClockBound(value) => {
-            format!("{}/{}", value.numerator(), value.denominator())
-        }
+        LiteralValue::ClockBound(value) => super::node_key::quantity_spelling(value),
         LiteralValue::Decimal(text) => text.clone(),
         LiteralValue::Float32Bits(bits) => format!("{bits:08x}"),
         LiteralValue::Float64Bits(bits) => format!("{bits:016x}"),
@@ -9034,4 +9032,7 @@ fn takes_inline_integer_literals(identity: &str) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support;
+
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests;

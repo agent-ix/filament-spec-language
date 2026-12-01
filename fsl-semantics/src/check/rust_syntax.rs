@@ -98,7 +98,7 @@ pub fn field_defect(content: &str) -> Option<PathDefect> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
 

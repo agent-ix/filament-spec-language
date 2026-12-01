@@ -155,12 +155,12 @@ macro_rules! original {
 }
 
 macro_rules! source_cases {
-    ($($(#[$attribute:meta])* $test:ident => $case:expr),+ $(,)?) => {
+    ($($(#[$attribute:meta])* $test:ident $( [$criterion:literal] )? => $case:expr),+ $(,)?) => {
         const CASES: &[Case] = &[$($case),+];
         $(
             #[test]
             $(#[$attribute])*
-            #[trace("FR-350", "FSpec-FR-322")]
+            #[trace("FR-350", "FSpec-FR-322" $(, $criterion)?)]
             fn $test() {
                 let case = $case;
                 let package = compile_and_read(&case);
@@ -334,6 +334,7 @@ source_cases! {
     domain_lifecycle => sourced!("domain-lifecycle", &[], &[("model", "process"), ("model", "state_machine"), ("model", "variant_type")]),
     timed_urgency => sourced!("timed-urgency", &["filament.op.model.lookup"], &[("timed_model", "timed_model"), ("timed_model", "time_source"), ("timed_model", "clock_place"), ("timed_model", "urgency")]),
     timed_clauses => sourced!("timed-clauses", &[], &[("timed_model", "clock_constraint"), ("timed_model", "clock_guard"), ("timed_model", "clock_reset"), ("timed_model", "time_invariant"), ("expression", "reference")]),
+    clock_predicate ["FR-350-AC-24"] => selecting!("clock-predicate", "fsl-conformance/cases/catalog-source/timed.semantic-ir.json", &[], &[("expression", "clock_predicate")]),
     clock_reference => sourced!("clock-reference", &["filament.op.clock_reference.ref", "filament.op.clock_reference.eq", "filament.op.clock_reference.ne"], &[("scalar_type", "clock_reference"), ("expression", "place_reference")]),
     reference_literal_inequality => selecting!("reference-literal-inequality", "tests/corpus/models/shop.semantic-ir.json", &["filament.op.reference.ne"], &[]),
     #[trace("FR-350-AC-24", "FR-093-AC-79")]

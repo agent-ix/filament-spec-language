@@ -167,7 +167,10 @@ fn delay_class(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> O
     let mut given = BTreeSet::new();
     for delay in system.input().probabilistic.delays() {
         let operation = delay.operation();
-        if operation.model() != claim.subject.alias.as_str() {
+        if !claim
+            .subject
+            .owns_operation(operation.model(), operation.key())
+        {
             continue;
         }
         if !matches!(delay.distribution(), DelayDistribution::Discrete(_)) {

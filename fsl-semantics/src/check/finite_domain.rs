@@ -149,7 +149,7 @@ pub(crate) fn first_unbounded_component(
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::{first_unbounded_component, DomainContext};
     use filament_exact::{

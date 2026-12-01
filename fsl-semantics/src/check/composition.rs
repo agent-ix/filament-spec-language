@@ -910,7 +910,7 @@ struct Component<'g> {
 /// `library`): its subject identity, its subject node and every operation of
 /// the object types it exports.
 fn component_facts(graph: &FslCheckedGraph, library: &str, alias: &str) -> Option<ComponentFacts> {
-    let names = graph.model_names.get(alias)?;
+    let names = graph.model_names.read(alias, None)?;
     let mut subject_node: Option<NodeKey> = None;
     let mut operations = BTreeSet::new();
     for key in names.exports() {
@@ -1443,7 +1443,7 @@ fn composition_components_core(
     Ok(components)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod bounded_components_tests {
     use super::*;
 
@@ -1932,7 +1932,7 @@ fn resolve_operation(
         let graph = component.graph;
         let Some(declaring) = graph
             .model_names
-            .get(component.alias.as_str())
+            .read(component.alias.as_str(), None)
             .zip(parts.get(1))
             .and_then(|(model, ty)| model.export(ty))
         else {
@@ -2086,7 +2086,8 @@ impl FslCheckedGraph {
                 .ok_or_else(|| missing(CompositionName::Import, &entry.package, entry.span))?;
             let (alias, facts) = graph
                 .model_names
-                .keys()
+                .aliases()
+                .map(|(alias, _)| alias)
                 .find_map(|alias| {
                     component_facts(graph, &entry.package, alias)
                         .filter(|facts| facts.subject_node == entry.subject)

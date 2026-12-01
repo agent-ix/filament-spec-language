@@ -222,7 +222,7 @@ const _: () = {
     }
 };
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
 

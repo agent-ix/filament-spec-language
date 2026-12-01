@@ -435,5 +435,5 @@ pub(crate) fn classify(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;

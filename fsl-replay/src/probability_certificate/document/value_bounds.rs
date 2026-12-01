@@ -16,19 +16,20 @@ use serde_json::{json, Value};
 use super::*;
 use crate::shared_wire::TransitionIdentity;
 
-/// The base profiles a wrapper may carry: bounded reachability, which FR-197's
-/// backward induction rounds into an interval, unbounded eventual
-/// reachability over a cyclic chain or MDP, and the expected rewards.
+/// Whether `profile` is an exact objective FR-1042 permits a wrapper to carry.
+#[implements("FR-1042-AC-34")]
 fn is_wrappable_base(profile: &str) -> bool {
     matches!(
         profile,
         PROFILE
+            | STATE_PROFILE
             | CYCLIC_PROFILE
             | CYCLIC_MDP_PROFILE
             | REWARD_PROFILE
             | CYCLIC_REWARD_PROFILE
             | CYCLIC_MDP_REWARD_PROFILE
             | measure::PROFILE
+            | BOUNDED_FAIR_PROFILE
             | "filament.probability-objective/cyclic-mdp-fair-eventual/v1"
     )
 }

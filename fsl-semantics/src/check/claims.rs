@@ -1514,10 +1514,10 @@ fn outermost(
 mod map;
 pub use map::RequirementMap;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod carried_quantity_tests {
     use super::scalar_equality;
     use ix_trace_rs::trace;

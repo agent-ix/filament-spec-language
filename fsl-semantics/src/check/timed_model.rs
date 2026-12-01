@@ -5825,6 +5825,7 @@ fn model_declares_field_path(
     true
 }
 
+#[implements("FR-480-AC-22")]
 fn prepare_models(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],
@@ -5982,7 +5983,12 @@ fn prepare_models(
             .iter()
             .copied()
             .filter(|form| {
-                model.alias().is_some_and(|alias| {
+                // FR-480-AC-22: a declaration belongs to the model its own
+                // unit binds the alias to, not to every model of the alias.
+                inputs.spellings.reads(
+                    inputs.source_owners.get(timed_declaration_name(form)),
+                    model,
+                ) && model.alias().is_some_and(|alias| {
                     declaration_owners
                         .get(timed_declaration_name(form))
                         .map(String::as_str)
@@ -6441,7 +6447,8 @@ pub(crate) fn check(
             checking.declarations.scope,
             checking.declarations.unit,
         )
-        .of_alias(&draft.model);
+        .of_alias(&draft.model)
+        .of_package(draft.model_node.package());
         let mut sites = Vec::new();
         let mut guards = Vec::with_capacity(draft.guards.len());
         for (index, parts) in draft.guards {
@@ -6746,7 +6753,7 @@ pub(crate) fn not_emitted(model: &TimedModel) -> Option<SemanticCheckRefusal> {
     })))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use fsl_forms::{parse_clause_text, ExpressionForm, ExpressionSpans};
     use ix_trace_rs::trace;
