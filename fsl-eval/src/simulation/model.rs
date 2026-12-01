@@ -2854,6 +2854,7 @@ impl<'a> ModelSystem<'a> {
     }
 
     #[implements("FR-277-AC-1")]
+    #[implements("FR-226-AC-13")]
     fn retain_model_result(&self, keys: &mut TransitionKeys, units: u64) -> bool {
         use filament_exact::{Charge, ChargePoint, Meter};
         if self.diagnostic_budget.is_some() {
@@ -2893,6 +2894,7 @@ impl<'a> ModelSystem<'a> {
     /// Publish an optional source key only after the owning retention ledger
     /// admits its new shared storage. Encoding/refusal never escapes the memo.
     #[implements("FR-277-AC-1")]
+    #[implements("FR-226-AC-13")]
     fn optional_source_key<'s>(
         &self,
         state: &'s ModelSimState,
