@@ -587,7 +587,12 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
         "unsupported-collect" => check_unit(
             &good.replace(
                 &clause_body(&good, "ParentPrecedes")?,
-                "collect(self.children)",
+                // FSpec's fixture uses `collect(self.children)`, but the
+                // pinned complete-V1 grammar requires a binder and projection
+                // for `collect`. Adapt the mutation to valid native syntax so
+                // this case reaches the checker and tests its unsupported
+                // collection result rather than an S1 syntax refusal.
+                "collect(child in self.children: child)",
             ),
             Some(model_json),
         )?,
