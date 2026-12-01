@@ -240,6 +240,15 @@ impl<O> ZoneCertificate<O> {
         source: Option<&TimedSystem<'_, '_>>,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
     ) -> Result<Value, ZoneCertificateReferenceError> {
+        references.carrier(|references| self.write_references(identity, source, references))
+    }
+
+    fn write_references(
+        &self,
+        identity: Value,
+        source: Option<&TimedSystem<'_, '_>>,
+        references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+    ) -> Result<Value, ZoneCertificateReferenceError> {
         let names = source.map(source_names).transpose()?;
         let task_product = self
             .task_product

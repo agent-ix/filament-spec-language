@@ -2185,6 +2185,43 @@ pub(crate) fn model_views<'a>(
     model_views_retaining(model_selections, packages, limits, SnapshotProvenance::Omit)
 }
 
+/// Retain the owners produced by ordinary model preparation, without
+/// manufacturing an observation document or normalizing a second time.
+pub(crate) fn normalized_model_owners<'a>(
+    model_selections: impl Into<ModelSelections<'a>>,
+    packages: &PackageInput,
+    limits: ModelNormalizationLimits,
+) -> Result<Vec<NormalizedModel>, AdmissionFailure> {
+    owners_from_views(model_views_retaining(
+        model_selections,
+        packages,
+        limits,
+        SnapshotProvenance::Retain,
+    )?)
+}
+
+fn owners_from_views(views: Vec<ModelView>) -> Result<Vec<NormalizedModel>, AdmissionFailure> {
+    let mut models = Vec::new();
+    models
+        .try_reserve_exact(views.len())
+        .map_err(|_| allocation_failed(views.len().saturating_mul(size_of::<NormalizedModel>())))?;
+    for view in views {
+        let provenance = view
+            .provenance
+            .ok_or_else(|| fault("missing-normalization-provenance"))?;
+        let ModelViewStorage::Owned(data) = view.storage else {
+            return Err(fault("snapshot-owns-normalized-view"));
+        };
+        models.push(NormalizedModel::from_parts(
+            *data,
+            provenance,
+            view.clock_places,
+            view.source,
+        ));
+    }
+    Ok(models)
+}
+
 /// The unit bounds on the slots of the composites the selected models
 /// declare (FSpec FR-154 "Unit bounds"), for a caller that holds the domain
 /// packages and has admitted no observation over them.
@@ -2679,23 +2716,7 @@ pub fn admit_current_snapshot_with_provenance<'a>(
         &[],
         SnapshotProvenance::Retain,
     )?;
-    let models = views
-        .into_iter()
-        .map(|view| {
-            let provenance = view
-                .provenance
-                .ok_or_else(|| fault("missing-normalization-provenance"))?;
-            let ModelViewStorage::Owned(data) = view.storage else {
-                return Err(fault("snapshot-owns-normalized-view"));
-            };
-            Ok(NormalizedModel::from_parts(
-                *data,
-                provenance,
-                view.clock_places,
-                view.source,
-            ))
-        })
-        .collect::<Result<Vec<_>, AdmissionFailure>>()?;
+    let models = owners_from_views(views)?;
     Ok((environment, usage, models))
 }
 

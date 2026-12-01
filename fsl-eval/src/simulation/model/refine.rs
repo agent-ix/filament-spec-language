@@ -44,7 +44,10 @@ pub enum RowReading {
 
 /// The observation of one state, which [`ModelSystem::read_row`] reads.
 #[derive(Clone, Debug)]
-pub struct StateObservation(fsl_semantics::model::observation::Observation);
+pub struct StateObservation(
+    fsl_semantics::model::observation::Observation,
+    std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>,
+);
 
 impl StateObservation {
     /// The admitted object environment used to evaluate model reads at this
@@ -55,6 +58,17 @@ impl StateObservation {
 }
 
 impl ModelSystem<'_> {
+    /// Borrow an observation's admitted environment only when this runtime
+    /// produced it. Each system constructs its own evaluation-meter Arc;
+    /// shared probability work and prepared model owners do not share it.
+    pub fn observation_environment<'observation>(
+        &self,
+        observation: &'observation StateObservation,
+    ) -> Option<&'observation fsl_semantics::model::object_environment::ObjectEnvironment> {
+        std::sync::Arc::ptr_eq(&self.shared_meter, &observation.1)
+            .then_some(observation.environment())
+    }
+
     /// The identity of the one domain package this system is over; `None`
     /// for a system over several selected models.
     pub fn model(&self) -> Option<&str> {
@@ -535,7 +549,7 @@ impl ModelSystem<'_> {
             .observation(state, state_document())
             .map_err(|_| stop(BROKEN))?;
         observation.environment = observation.environment.with_history(history);
-        Ok(StateObservation(observation))
+        Ok(StateObservation(observation, self.shared_meter.clone()))
     }
 
     /// Evaluate the history update `row` of one step (FR-138): its reads of

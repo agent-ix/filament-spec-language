@@ -634,7 +634,9 @@ impl TaskProductCertificate {
         &self,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
     ) -> Result<Value, TaskProductReferenceError> {
-        self.write_with(|template| Ok(references.encode_task_template(template)?))
+        references.carrier(|references| {
+            self.write_with(|template| Ok(references.encode_task_template(template)?))
+        })
     }
 
     /// Restore subtraction templates using the original package context.

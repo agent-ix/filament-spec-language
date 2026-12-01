@@ -121,9 +121,33 @@ pub struct ReferenceScope<'s, 'c, 'm, 'r> {
     codec: &'s ReferenceCodec<'c, 'm, 'r>,
     scope: Scope<'s, 'm>,
     limits: quire_canonical::Limits,
+    carrier_depth: usize,
 }
 
 impl ReferenceScope<'_, '_, '_, '_> {
+    /// Finish only the outer carrier through the caller's canonical writer.
+    /// Nested builders retain the original work/storage budget without emitting
+    /// a second root. Reusing the scope starts another independent byte check.
+    pub(crate) fn carrier<E: From<ReferenceCodecError>>(
+        &mut self,
+        build: impl FnOnce(&mut Self) -> Result<Value, E>,
+    ) -> Result<Value, E> {
+        let depth = self.carrier_depth;
+        self.carrier_depth = depth
+            .checked_add(1)
+            .ok_or_else(|| self.scope.stopped(ModelKeyError::SizeOverflow))?;
+        let result = build(self);
+        self.carrier_depth = depth;
+        let mut value = json::DeepJson(Some(result?));
+        if depth == 0 {
+            let limits = self.limits;
+            self.scope.with_admission(|admission| {
+                admission.canonical(value.0.as_ref().expect("completed carrier"), limits)
+            })?;
+        }
+        Ok(value.0.take().expect("completed carrier"))
+    }
+
     pub(crate) fn at_pointer<T>(
         &mut self,
         pointer: &str,
@@ -142,6 +166,13 @@ impl ReferenceScope<'_, '_, '_, '_> {
     /// # Errors
     /// Retains reference failures, resource denial and cancellation.
     pub fn encode_task_template(
+        &mut self,
+        template: &crate::TaskTransitionTemplate,
+    ) -> Result<Value, ReferenceCodecError> {
+        self.carrier(|references| references.encode_task_template_in(template))
+    }
+
+    fn encode_task_template_in(
         &mut self,
         template: &crate::TaskTransitionTemplate,
     ) -> Result<Value, ReferenceCodecError> {
@@ -292,7 +323,11 @@ impl ReferenceScope<'_, '_, '_, '_> {
         &mut self,
         value: &ModelTransition,
     ) -> Result<Value, ReferenceCodecError> {
-        self.codec.encode_transition_in(value, &mut self.scope)
+        self.carrier(|references| {
+            references
+                .codec
+                .encode_transition_in(value, &mut references.scope)
+        })
     }
 
     /// Restore native canonical values before transition construction.
@@ -760,6 +795,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 max_depth,
             },
             limits,
+            carrier_depth: 0,
         }
     }
     fn native_reference(
@@ -980,12 +1016,12 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         let input = system.input();
         let package_matches = match catalog.source() {
             Some(source) => input
-                .source_package()
+                .reference_source_owner()
                 .is_some_and(|actual| std::ptr::eq(actual, source)),
-            None => input.admitted_package().is_some_and(|actual| {
+            None => input.package_owner().is_some_and(|actual| {
                 catalog
                     .package()
-                    .is_some_and(|package| std::ptr::eq(actual, package))
+                    .is_some_and(|package| std::ptr::eq(actual.package().package(), package))
             }),
         };
         if !package_matches
@@ -2781,5 +2817,242 @@ mod tests {
             quire_canonical::to_vec(value, quire_canonical::Limits::new(100000)).unwrap(),
         )
         .unwrap()
+    }
+
+    fn with_carrier_codec(check: impl FnOnce(&super::ReferenceCodec<'_, '_, '_>)) {
+        use fsl_semantics::model::intake::package_input;
+        use fsl_semantics::model::observation::{
+            admit_current_snapshot, DocumentRef, ObservationLimits,
+        };
+        use serde_json::json;
+
+        let packages = package_input([super::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+            .expect("fixture model package");
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = {:?};\nfunction keep using v(x: Config::ConfigVersion): Config::ConfigVersion pure {{ x }}\n",
+            super::reference_fixture::PACKAGE_IDENTITY
+        );
+        let limits = crate::spine::SpineLimits::default();
+        let compiled = crate::spine::compose(
+            fsl_foundation::SourceIdentity::new("test", "carrier-resources"),
+            "carrier-resources.native",
+            source.as_bytes(),
+            &packages,
+            &crate::spine::DependencyInput::default(),
+            limits,
+        )
+        .expect("checked native model and function");
+        let selected = DocumentRef {
+            authority: "test".to_owned(),
+            identity: "carrier-current".to_owned(),
+        };
+        let snapshot = json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {"authority": selected.authority, "identity": selected.identity},
+            "observation": "current", "anchor": {"kind": "handler", "name": "read"},
+            "model": {"identity": super::reference_fixture::PACKAGE_IDENTITY},
+            "populations": [{"population": "ix://example/config-version/config_history",
+                "complete": true, "objects": [{"key": "carrier",
+                    "type": "ix://example/config-version/ConfigVersion",
+                    "fields": {"versionNumber": {"integer": "2"}, "parent": {"absent": {}}}}]}]
+        });
+        let provisions = std::collections::BTreeMap::from([(
+            selected.clone(),
+            serde_json::to_vec(&snapshot).unwrap(),
+        )]);
+        let checked = &compiled.package;
+        let models = compiled.models.selected_models();
+        let (objects, _) = admit_current_snapshot(
+            checked.graph().model_inputs(),
+            checked.graph().scope().types(),
+            &packages,
+            limits.model,
+            &provisions,
+            &selected,
+            ObservationLimits::default(),
+        )
+        .expect("authentic call object environment");
+        let mut joins = Budget::new(1_000_000, 1_000_000);
+        let catalog = fsl_package::ReferenceCatalog::from_checked_call(checked, models, &mut joins)
+            .expect("authentic checked-call catalog");
+        let codec = super::ReferenceCodec::for_checked_call(&catalog, checked, models, &objects)
+            .expect("catalog and environment agree");
+        check(&codec);
+    }
+
+    fn assert_complete_carrier_limit(
+        codec: &super::ReferenceCodec<'_, '_, '_>,
+        expected: &serde_json::Value,
+        mut encode: impl FnMut(
+            &mut super::ReferenceScope<'_, '_, '_, '_>,
+        ) -> Result<serde_json::Value, ReferenceCodecError>,
+    ) {
+        let bytes = quire_canonical::to_vec(expected, quire_canonical::Limits::new(u64::MAX))
+            .expect("independent complete wire oracle");
+        let size = u64::try_from(bytes.len()).unwrap();
+        let cancel = Cancel::new();
+        let mut exact = Budget::new(10_000_000, 10_000_000);
+        let mut scope = codec.scope(&mut exact, &cancel, 64, quire_canonical::Limits::new(size));
+        for _ in 0..2 {
+            let actual = encode(&mut scope).expect("the complete root fits exactly");
+            assert_eq!(actual, *expected);
+            assert_eq!(
+                quire_canonical::to_vec(&actual, quire_canonical::Limits::new(size)).unwrap(),
+                bytes,
+            );
+        }
+        drop(scope);
+        assert!(exact.storage_used > 0);
+        assert!(exact.work_left < 10_000_000);
+        let mut once = Budget::new(10_000_000, 10_000_000);
+        encode(&mut codec.scope(&mut once, &cancel, 64, quire_canonical::Limits::new(size)))
+            .expect("one independently returned carrier");
+        assert_eq!(exact.storage_used, 2 * once.storage_used);
+        assert_eq!(
+            10_000_000 - exact.work_left,
+            2 * (10_000_000 - once.work_left)
+        );
+        let mut short = Budget::new(10_000_000, 10_000_000);
+        let mut scope = codec.scope(
+            &mut short,
+            &cancel,
+            64,
+            quire_canonical::Limits::new(size - 1),
+        );
+        let error = encode(&mut scope).expect_err("whole-root bytes exceed N-1");
+        let ReferenceCodecError::Key {
+            source: ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(limit)),
+            pointer,
+        } = error
+        else {
+            panic!("expected typed carrier byte limit, got {error:?}");
+        };
+        assert_eq!(
+            limit.setting(),
+            fsl_foundation::setting::Setting::IdentityInputBytes
+        );
+        assert_eq!(limit.configured_bound(), size - 1);
+        assert_eq!(limit.actual(), u128::from(size));
+        assert_eq!(pointer, "");
+    }
+
+    #[trace("FR-277-AC-14")]
+    #[test]
+    fn complete_carrier_bytes_bound_transitions_templates_and_scalar_certificates() {
+        use filament_exact::Rational;
+        use filament_semantic_value::model_transition::ModelTransition;
+        use serde_json::json;
+
+        with_carrier_codec(|codec| {
+            let transition = ModelTransition::new(
+                r#""tick""#.to_owned(),
+                None,
+                Vec::new(),
+                quire_canonical::Limits::new(100_000),
+            )
+            .unwrap();
+            let template = crate::TaskTransitionTemplate {
+                action: crate::TaskTransitionAction::Release,
+                task_set: "line\n雪".to_owned(),
+                task: "quoted\"task".to_owned(),
+                job_rank: 0,
+                slot: 0,
+                release: transition.clone(),
+                source_transition: Some(transition.clone()),
+                priority: Some(1),
+            };
+            let rational = || Rational::from_integer(Integer::one());
+            let product = crate::TaskProductCertificate::closed_no_release_product(vec![
+                crate::TaskQueueBound {
+                    task_set: template.task_set.clone(),
+                    task: template.task.clone(),
+                    arrival: crate::TaskArrivalKind::Periodic,
+                    interarrival: rational(),
+                    relative_deadline: rational(),
+                    max_jitter: Rational::from_integer(Integer::zero()),
+                    work_lower: rational(),
+                    work_upper: rational(),
+                    max_jobs: 1,
+                },
+            ])
+            .unwrap();
+            let mut certificate = crate::ZoneCertificate {
+                obligation: (),
+                scale: Integer::one(),
+                lu_bounds: crate::LuBounds {
+                    lower: Vec::new(),
+                    upper: Vec::new(),
+                },
+                nodes: vec![crate::CertNode {
+                    state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(
+                        b"null".to_vec(),
+                    ),
+                    automaton_state: 0,
+                    zone: crate::Zone::zero(1),
+                    locked: false,
+                    product: None,
+                }],
+                edges: Vec::new(),
+                initials: vec![0],
+                components: None,
+                non_zeno: None,
+                divergence: None,
+                admitted: None,
+                state_graph: None,
+                refinement: None,
+                task_product: None,
+            };
+            let identity = json!({"name": "identity\n雪\""});
+            let expected =
+                crate::certificate::task_product::source_transition_wire(&transition).unwrap();
+            assert_complete_carrier_limit(codec, &expected, |scope| {
+                scope.encode_transition(&transition)
+            });
+            assert_complete_carrier_limit(codec, &template.to_wire().unwrap(), |scope| {
+                scope.encode_task_template(&template)
+            });
+            assert_complete_carrier_limit(codec, &product.to_wire().unwrap(), |scope| {
+                product
+                    .to_wire_with_references(scope)
+                    .map_err(|error| match error {
+                        crate::TaskProductReferenceError::Reference(error) => error,
+                        error => panic!("valid product shape: {error:?}"),
+                    })
+            });
+            assert_complete_carrier_limit(
+                codec,
+                &certificate.to_wire(identity.clone()).unwrap(),
+                |scope| {
+                    certificate
+                        .to_wire_with_references(identity.clone(), None, scope)
+                        .map_err(|error| match error {
+                            crate::ZoneCertificateReferenceError::Reference(error) => error,
+                            error => panic!("valid scalar certificate: {error:?}"),
+                        })
+                },
+            );
+            certificate.task_product = Some(product);
+            certificate.edges = vec![crate::CertEdge {
+                from: 0,
+                to: 0,
+                transition: None,
+                task_transition: Some(template),
+                part: None,
+                horizon: None,
+                silent: None,
+            }];
+            assert_complete_carrier_limit(
+                codec,
+                &certificate.to_wire(identity.clone()).unwrap(),
+                |scope| {
+                    certificate
+                        .to_wire_with_references(identity.clone(), None, scope)
+                        .map_err(|error| match error {
+                            crate::ZoneCertificateReferenceError::Reference(error) => error,
+                            error => panic!("valid nested certificate: {error:?}"),
+                        })
+                },
+            );
+        });
     }
 }

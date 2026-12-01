@@ -344,6 +344,118 @@ fn insert_declaration<'a>(
 }
 
 impl<'a> ReferenceCatalog<'a> {
+    /// Authenticate a checked-source runtime directly against its real
+    /// checker and retained normalization owners. Strict whole-package
+    /// emission is not required to use an available model declaration.
+    ///
+    /// # Errors
+    /// Refuses foreign runtime payloads, conflicting mappings and the original
+    /// normalization or caller-native allowance denial.
+    pub fn from_checked_model(
+        source: &'a CheckedPackage,
+        model: &'a StateModel,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<Self, ReferenceCatalogError> {
+        let owners = model
+            .normalized_models()
+            .ok_or(ReferenceCatalogError::ForeignModel)?;
+        let mut declarations = Vec::new();
+        for row in source.graph().selected_exact_declaration_rows() {
+            work(budget, 1)?;
+            if row.form != SelectedExactDeclarationForm::ObjectType {
+                continue;
+            }
+            let SelectedExactIdentity::Object(effective) = &row.exact_identity else {
+                return Err(ReferenceCatalogError::ForeignModel);
+            };
+            // An alias system intentionally contains only its selected model.
+            if model
+                .declaration_key_with_work(effective, &mut |units| work(budget, units))?
+                .is_none()
+            {
+                continue;
+            }
+            let mut found = false;
+            for owner in owners {
+                let mut owner_budget = SnapshotCatalogBudget(owner);
+                work(&mut owner_budget, 1)?;
+                if !text_equal(
+                    &owner.view().model_selection().identity,
+                    &row.selected_document,
+                    &mut owner_budget,
+                )? {
+                    continue;
+                }
+                Self::join_call_rows(
+                    std::slice::from_ref(row),
+                    CallModels::Snapshot(owner),
+                    &mut declarations,
+                    &mut owner_budget,
+                )?;
+                found = true;
+            }
+            if !found {
+                return Err(ReferenceCatalogError::ForeignModel);
+            }
+        }
+        Self {
+            package: None,
+            source: Some(source),
+            model: None,
+            selected_models: None,
+            snapshot_models: Some(owners),
+            declarations,
+        }
+        .bind_runtime(model, budget)
+    }
+
+    /// Join a strictly admitted package to this runtime's genuine retained
+    /// owners, using the same structural join as direct admitted calls.
+    ///
+    /// # Errors
+    /// Preserves structural, owner-normalization and native allowance refusals.
+    pub fn from_admitted_model(
+        package: &'a CheckedPackageV2,
+        model: &'a StateModel,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<Self, ReferenceCatalogError> {
+        let owners = model
+            .normalized_models()
+            .ok_or(ReferenceCatalogError::ForeignModel)?;
+        Self::from_admitted_call(package, owners, budget)?.bind_runtime(model, budget)
+    }
+
+    fn bind_runtime(
+        mut self,
+        model: &'a StateModel,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<Self, ReferenceCatalogError> {
+        let mut keep = 0;
+        for index in 0..self.declarations.len() {
+            work(budget, 1)?;
+            let declaration = &self.declarations[index];
+            let Some((effective, universe)) = model
+                .reference_components_with_work(declaration.key, &mut |units| {
+                    work(budget, units)
+                })?
+            else {
+                // Shared preparation can retain siblings outside this runtime.
+                continue;
+            };
+            if declaration.normalization_owner.is_none()
+                || !std::ptr::eq(effective, declaration.effective)
+                || !std::ptr::eq(universe, declaration.universe)
+            {
+                return Err(ReferenceCatalogError::ForeignModel);
+            }
+            self.declarations.swap(keep, index);
+            keep += 1;
+        }
+        self.declarations.truncate(keep);
+        self.model = Some(model);
+        Ok(self)
+    }
+
     /// Bind a direct source function call to its checked package and original
     /// model admission. This route executes S4 directly; it does not claim I2
     /// byte admission or construct a simulator to supply reference authority.
@@ -544,6 +656,11 @@ impl<'a> ReferenceCatalog<'a> {
     ) -> Result<Self, ReferenceCatalogError> {
         let graph = read.source().graph();
         graph.selected_exact_identities(read.admitted(), budget)?;
+        if model.normalized_models().is_some() {
+            let mut catalog = Self::from_checked_model(read.source(), model, budget)?;
+            catalog.package = Some(read.admitted());
+            return Ok(catalog);
+        }
         Self::join(
             read.admitted(),
             Some(read.source()),
@@ -564,6 +681,9 @@ impl<'a> ReferenceCatalog<'a> {
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, ReferenceCatalogError> {
         models.exact_identities(package, budget)?;
+        if model.normalized_models().is_some() {
+            return Self::from_admitted_model(package, model, budget);
+        }
         Self::join(
             package,
             None,
