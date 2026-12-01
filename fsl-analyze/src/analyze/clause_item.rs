@@ -748,7 +748,7 @@ pub(crate) fn replay_protocol_over(
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision: inputs.provision.wire_entries(),
-        documents: super::replay_documents(&inputs.binding)?,
+        documents: super::replay_documents(inputs.binding)?,
     };
     let envelope = WitnessEnvelope::reconstruct(
         WitnessPacket {

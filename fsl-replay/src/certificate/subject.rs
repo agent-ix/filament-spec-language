@@ -235,6 +235,7 @@ pub(crate) fn own_item<'s>(
 
 #[cfg(test)]
 mod tests {
+    use filament_exact::NodeKey;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_eval::simulation::model::ModelEvaluator;
     use ix_trace_rs::trace;
