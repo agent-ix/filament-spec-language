@@ -240,6 +240,8 @@ fn run_in_with_workers(
     } = config;
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers,
             temporal_clock_selections: &[],
             subject: subject(
@@ -301,6 +303,8 @@ fn run_temporal_fixture_with_workers(
     let letters = fixture.letters(atom);
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers,
             temporal_clock_selections: &fixture.temporal_clock_selections,
             subject: subject(
@@ -1297,6 +1301,8 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
     candidate_subject.simulation.expansion.max_candidates = 1;
     let candidate_stop = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: candidate_subject,
@@ -1320,6 +1326,8 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
     cancel.cancel(CancelCause::Requested);
     let cancelled = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(
@@ -1408,6 +1416,8 @@ fn raising_the_reached_bound_lets_the_run_continue() {
         candidate_subject.simulation.expansion.max_candidates = max_candidates;
         check_model(
             ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: candidate_subject,
@@ -1501,6 +1511,8 @@ fn a_cancelled_handle_stops_a_tp1_clause_run_rather_than_refusing() {
     cancel.cancel(CancelCause::Requested);
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(
@@ -1666,6 +1678,8 @@ fn zero_instances_report_no_instance_after_the_requires_bound_pre_check() {
     no_universe.simulation.universes = Vec::new();
     let refusal = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: no_universe,
@@ -1797,6 +1811,8 @@ fn run_with(
     subject.proof_bounds = proof_bounds;
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             subject,
             temporal_clock_selections: &[],

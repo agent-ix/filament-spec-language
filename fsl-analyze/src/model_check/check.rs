@@ -133,7 +133,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
-use super::fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+use super::fingerprint::{fingerprint, FingerprintOptions, FingerprintSeed};
 use super::false_extension::false_extension_rejects;
 use super::initial::{admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
@@ -181,6 +181,10 @@ pub struct ModelCheckRequestIdentity {
     pub smt_encoding: fsl_replay::SmtEncodingLimits,
     /// The deterministic solver-step bound.
     pub max_solver_steps: u64,
+    /// The inexact state identity, when requested.
+    pub fingerprint: Option<FingerprintOptions>,
+    /// The resident frontier and seen-set ceiling, when requested.
+    pub spill_memory_ceiling_bytes: Option<u64>,
 }
 
 impl<'a> ModelCheckRequest<'a> {
@@ -189,6 +193,8 @@ impl<'a> ModelCheckRequest<'a> {
         ModelCheckRequestIdentity {
             smt_encoding: self.smt_encoding,
             max_solver_steps: self.smt_run.max_solver_steps,
+            fingerprint: self.fingerprint,
+            spill_memory_ceiling_bytes: self.spill_memory_ceiling_bytes,
         }
     }
 
@@ -226,6 +232,9 @@ pub enum ModelCheckRefusal {
     /// FR-126: the requested worker count is zero.
     #[error("invalid_runtime_input/invalid-value: model-check workers must be nonzero")]
     Workers,
+    /// FR-126: a spill ceiling must be positive.
+    #[error("invalid_runtime_input/invalid-value: spill memory ceiling must be positive")]
+    SpillMemoryCeiling,
     /// FR-106's admission of the subject's `ModelSystem` failed.
     #[error("the subject's model system did not admit: {0:?}")]
     Admission(Box<AdmissionFailure>),
@@ -812,6 +821,9 @@ fn check_model_with_probe<'a>(
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    if request.spill_memory_ceiling_bytes == Some(0) {
+        return Err(ModelCheckRefusal::SpillMemoryCeiling);
+    }
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
@@ -1158,6 +1170,8 @@ fn check_safety<'a>(
             workers: request.workers,
             limits,
             max_depth: request.max_depth,
+            fingerprint: request.fingerprint,
+            fingerprint_key_inputs: 0,
             meter,
             max_candidates,
             #[cfg(feature = "engine-probe")]
@@ -1240,6 +1254,10 @@ pub struct ProtocolCheckRequest<'a> {
     pub item: ModelCheckItem<'a>,
     /// The search horizon `k`; `None` sets none.
     pub max_depth: Option<usize>,
+    /// Opt-in inexact identity for protocol state searches (FR-126-AC-33).
+    pub fingerprint: Option<FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// The method bound `max_store_buffer` (FR-225, ADR-025 MB-2): the
     /// entries per thread's buffer under `tso`; `None` runs with 4.
     pub max_store_buffer: Option<u64>,
@@ -1315,6 +1333,9 @@ pub(crate) fn check_protocol_retaining(
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    if request.spill_memory_ceiling_bytes == Some(0) {
+        return Err(ModelCheckRefusal::SpillMemoryCeiling);
+    }
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
@@ -1445,6 +1466,8 @@ pub(crate) fn check_protocol_retaining(
         limits: request.limits,
         workers: request.workers,
         max_depth: request.max_depth,
+        fingerprint: request.fingerprint,
+        spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
         meter,
         max_candidates,
         cancel,
@@ -1757,6 +1780,8 @@ struct ProtocolRun<'r> {
     limits: ModelCheckLimits,
     workers: usize,
     max_depth: Option<usize>,
+    fingerprint: Option<FingerprintOptions>,
+    spill_memory_ceiling_bytes: Option<u64>,
     meter: filament_exact::ScalarLimits,
     max_candidates: u64,
     cancel: &'r Cancel,
@@ -1820,6 +1845,9 @@ impl ProtocolRun<'_> {
             workers: self.workers,
             limits: self.limits,
             max_depth: self.max_depth,
+            fingerprint: self.fingerprint,
+            spill_memory_ceiling_bytes: self.spill_memory_ceiling_bytes,
+            fingerprint_key_inputs: 0,
             meter: self.meter,
             max_candidates: self.max_candidates,
             #[cfg(feature = "engine-probe")]
@@ -2051,6 +2079,7 @@ fn check_reduced<'a>(
         };
         refuse_capture_read(request.item)?;
         let mut total = RunStats::default();
+        let mut fingerprint_key_inputs = 0_u64;
         let mut boundary: usize = 0;
         let mut horizon = false;
         let mut applied = Vec::new();
@@ -2073,6 +2102,8 @@ fn check_reduced<'a>(
                 workers: request.workers,
                 limits,
                 max_depth: request.max_depth,
+                fingerprint: request.fingerprint,
+                fingerprint_key_inputs: 0,
                 meter,
                 max_candidates,
                 #[cfg(feature = "engine-probe")]
@@ -2107,6 +2138,8 @@ fn check_reduced<'a>(
             };
             let explored = run.explore();
             total = sum(total, run.stats());
+            fingerprint_key_inputs = fingerprint_key_inputs
+                .saturating_add(run.fingerprint_key_inputs);
             match explored {
                 Ok(()) => {
                     boundary = boundary.saturating_add(run.boundary);
@@ -2236,6 +2269,13 @@ fn check_reduced<'a>(
         } else if horizon {
             ModelCheckOutcome::BoundReached {
                 depth: max_depth,
+                stats: total,
+            }
+        } else if let Some(options) = request.fingerprint {
+            ModelCheckOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs,
                 stats: total,
             }
         } else {
@@ -2813,6 +2853,8 @@ struct Run<'r, S: SubjectSystem> {
     workers: usize,
     limits: ModelCheckLimits,
     max_depth: Option<usize>,
+    fingerprint: Option<FingerprintOptions>,
+    fingerprint_key_inputs: u64,
     meter: filament_exact::ScalarLimits,
     max_candidates: u64,
     #[cfg(feature = "engine-probe")]
@@ -3343,6 +3385,13 @@ where
                 }
             } else if let Some(outcome) = self.zero_progress_outcome()? {
                 outcome
+            } else if let Some(options) = self.fingerprint {
+                ModelCheckOutcome::FingerprintComplete {
+                    fingerprint_bits: options.bits.get(),
+                    fingerprint_seed: options.seed.bytes(),
+                    fingerprint_key_inputs: self.fingerprint_key_inputs,
+                    stats: self.stats(),
+                }
             } else {
                 ModelCheckOutcome::Holds {
                     certificate: ProofCertificate::Closure(self.certificate(instances)?),
@@ -4044,6 +4093,7 @@ where
     /// distance decides which later positions it reads, so a state reached
     /// at two distances up to the horizon is two product states; otherwise
     /// the distance is not part of the key.
+    #[implements("FR-126-AC-33")]
     fn product(
         &self,
         key: Vec<u8>,
@@ -4051,6 +4101,10 @@ where
         distance: usize,
         canonical: &[BoundedState],
     ) -> ProductKey {
+        let key = match self.fingerprint {
+            Some(options) => fingerprint(options, &key),
+            None => key,
+        };
         let reach = match self.item {
             Item::Clause {
                 counting: Counting::ByKind,
@@ -4083,6 +4137,7 @@ where
     /// the monitor, then coalesce it with an existing state of the same key
     /// or add it to the frontier. A state whose letter is undefined or whose
     /// monitor rejects is added as the run's first bad state.
+    #[implements("FR-126-AC-33")]
     fn create(
         &mut self,
         key: Vec<u8>,
@@ -4090,6 +4145,9 @@ where
         before: &[StateId],
         read: Option<Reading>,
     ) -> Step<()> {
+        if self.fingerprint.is_some() {
+            self.fingerprint_key_inputs = self.fingerprint_key_inputs.saturating_add(1);
+        }
         let (after, canonical, mut bad) = match read {
             Some(read) => read,
             None => self.advance(&node, before)?,
@@ -5084,6 +5142,8 @@ mod worker_determinism_tests {
         WORKER_TEST_STOP_MERGE.set(None);
         let outcome = check_model(
             ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 subject,
                 workers,
                 temporal_clock_selections: &[],

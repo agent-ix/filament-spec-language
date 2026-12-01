@@ -333,6 +333,8 @@ impl World {
         let letters = Constant(holds);
         check_model(
             ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(&package, universes),
@@ -1306,6 +1308,8 @@ impl World {
         let letters = system.clause_letters(node).expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(&package, universes),
@@ -1339,6 +1343,8 @@ impl World {
         let letters = system.clause_letters(node).expect("a clause");
         check_model(
             ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(&package, universes),
@@ -1724,6 +1730,8 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         let run = |subject, clause, letters| {
             check_model(
                 ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                     workers: 1,
                     temporal_clock_selections: &[],
                     subject,
@@ -2027,6 +2035,8 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
         let letters = system.clause_letters(node).expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
                 workers: 1,
                 subject,
                 temporal_clock_selections: &[],
@@ -2194,6 +2204,8 @@ fn a_refused_holds_evaluation_is_a_refusal_of_the_atom_and_of_the_check() {
 
     let checked = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: world.subject(&package, bounded()),

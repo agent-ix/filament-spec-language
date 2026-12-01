@@ -944,6 +944,8 @@ fn prove_and_check(
     let limits = ModelCheckLimits::default();
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject.subject(),

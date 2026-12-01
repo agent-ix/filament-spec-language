@@ -888,6 +888,8 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
     let letters = fixture.letters(is_three);
     let run = |bound: Option<u64>| {
         let request = fsl_analyze::model_check::ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &fixture.temporal_clock_selections,
             subject: crate::counter::subject(
@@ -954,6 +956,8 @@ fn liveness_expands_each_model_key_once() {
     // the shared raw expansion is then observed across both bindings.
     let letters = fixture.letters(|_| Some(true));
     let request = fsl_analyze::model_check::ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
         workers: 1,
         temporal_clock_selections: &fixture.temporal_clock_selections,
         subject: crate::counter::subject(

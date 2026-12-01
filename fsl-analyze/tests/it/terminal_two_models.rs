@@ -1609,6 +1609,8 @@ fn an_uncovered_identitys_invariant_is_refused_and_its_snapshot_admitted() {
         .expect("the invariant is checked");
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: ModelSubject {

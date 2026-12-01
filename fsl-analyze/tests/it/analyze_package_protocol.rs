@@ -522,6 +522,8 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     };
     let outcome = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject,
             workers: 1,
             temporal_clock_selections: &[],
@@ -2333,6 +2335,8 @@ fn capacity_outcome(
 > {
     fsl_analyze::model_check::check_protocol(
         fsl_analyze::model_check::ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject,
             workers: 1,
             temporal_clock_selections: &[],
