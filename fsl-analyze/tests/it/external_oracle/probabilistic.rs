@@ -3,8 +3,6 @@
 //! against the hand value, and the export against its reviewed golden.
 
 use std::collections::BTreeSet;
-use std::path::Path;
-use std::time::Duration;
 
 use filament_exact::{Integer, Value};
 use fsl_definitional_reference::{
@@ -202,6 +200,9 @@ fn an_on_each_claim_is_refused_by_name() {
 #[trace("FR-1051-AC-28")]
 #[test]
 fn storm_agrees_with_each_exported_hand_value() {
+    use std::path::Path;
+    use std::time::Duration;
+
     use super::runner::{self, parse_storm_output, storm};
 
     let pins = runner::pins();
