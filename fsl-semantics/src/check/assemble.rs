@@ -1349,7 +1349,15 @@ impl TypeNames for UnitNames<'_> {
 
     #[implements("FR-091-AC-44")]
     fn ambiguous_unit_name(&self, name: &str) -> Option<&[Span]> {
-        self.names.ambiguous_units.get(name).map(Vec::as_slice)
+        self.names
+            .ambiguous_units
+            .get(name)
+            .map(Vec::as_slice)
+            .or_else(|| {
+                self.spellings
+                    .has_ambiguous_unit_member(self.unit, name)
+                    .then_some(&[])
+            })
     }
 
     fn unit_packages(&self, name: &str) -> Vec<String> {

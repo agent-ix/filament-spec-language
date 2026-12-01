@@ -4168,6 +4168,63 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
         "ms",
         "the type-use locus names the ambiguous unit"
     );
+
+    let linked_text = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         {PROFILE_V}model M = \"example/config-version\";\n\
+         model N = \"example/alternate-config-version\";\n\
+         function f using v(d: Quantity<ms>): Boolean pure {{ true }}"
+    );
+    let (linked_source, _) = parsed_unit_as("repo", "linked-quantity-units", &linked_text);
+    let mut spellings = super::ModelSpellings::new(linked_source.clone());
+    let first_package = spellings.add_package(DomainPackageRef::fixture("bundle.qsl3834-first"));
+    let second_package = spellings.add_package(DomainPackageRef::fixture("bundle.qsl3834-second"));
+    let unit_id = |member: &str| {
+        filament_exact::UnitId::declared(
+            filament_exact::NodeKey::new(
+                "test",
+                vec![filament_exact::PathSegment::Text(member.to_owned())],
+                0,
+            )
+            .expect("unit key"),
+        )
+    };
+    spellings.set_units(
+        first_package,
+        BTreeMap::from([("ms".to_owned(), unit_id("first-ms"))]),
+    );
+    spellings.set_units(
+        second_package,
+        BTreeMap::from([("ms".to_owned(), unit_id("second-ms"))]),
+    );
+    spellings.bind_model(&linked_source, "M", Some(first_package));
+    spellings.bind_model(&linked_source, "N", Some(second_package));
+    let names = super::Names::default();
+    let linked_names = super::UnitNames {
+        names: &names,
+        spellings: &spellings,
+        unit: Some(&linked_source),
+    };
+    let type_use_start = linked_text.find("Quantity<ms>").expect("type use") + "Quantity<".len();
+    let type_use_span = at(type_use_start);
+    let target = fsl_forms::TypeForm {
+        head: fsl_forms::TypeFormHead::UnitExpression(vec![fsl_forms::UnitTermForm {
+            name: fsl_forms::NameForm::new("ms", type_use_span),
+            exponent: None,
+        }]),
+        arguments: Vec::new(),
+        bounds: Vec::new(),
+        quantity_bounds: None,
+        span: type_use_span,
+    };
+    let error = crate::check::type_form::quantity_unit(&linked_names, &target)
+        .expect_err("linked packages with the same unit member are ambiguous");
+    assert_eq!(error.span, type_use_span);
+    assert!(matches!(
+        error.fault,
+        TypeFormFault::AmbiguousUnitName { name, candidates }
+            if name == "ms" && candidates.is_empty()
+    ));
 }
 
 /// FR-091-AC-44 (FSpec FR-142-AC-13): a declaration named `Quantity` is
