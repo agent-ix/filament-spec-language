@@ -3954,6 +3954,29 @@ fn tc465_row16_duplicate_key_refuses_duplicate_object() {
     assert_tc465_refused(result, "duplicate_object", "duplicate-identity");
 }
 
+/// FR-106-AC-3: a repeated population key is a duplicate even when the two
+/// valid objects have different member type identities.
+#[trace("TC-465", "FR-106-AC-3")]
+#[test]
+fn duplicate_key_across_two_valid_member_types_refuses_duplicate_object() {
+    let document = tc465_document_with_tag_type_sharing_a_field_name();
+    let result = run_tc465_current(&document, |value| {
+        value["populations"][0]["objects"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "key": "root",
+                "type": "ix://example/config-version/Tag",
+                "fields": {"versionNumber": {"integer": "9"}},
+            }));
+    });
+    let record = assert_tc465_refused(result, "duplicate_object", "duplicate-identity");
+    assert_eq!(
+        record.fields.get("object").map(String::as_str),
+        Some("root")
+    );
+}
+
 /// FR-106-AC-70 (FR-513-AC-14, TC-1308 row 24): the occurrence identity of an
 /// admitted observation is its document reference, the authority and identity
 /// labels of FR-001 (FSpec FR-207's authority-qualified observation identity;
@@ -4078,12 +4101,10 @@ fn pre_and_post_snapshots_admitted_under_two_reference_pairs_keep_each_identity(
     assert_eq!(first.self_object.object().as_str(), "root");
 }
 
-/// FR-513-AC-14 (TC-1308 row 24), the cases `tc465_row15`, `row16`, `row32`
-/// and `row34` do not assert: a second record with different content under an
-/// existing storage key refuses `conflicting-identity` naming that key
-/// (row 16 repeats an identical record), and a member whose type no model
-/// declares refuses `wrong-role-mapping` naming the object (row 32's type is
-/// declared but not taken by the population).
+/// FR-513-AC-14 (TC-1308 row 24), a repeated object key refuses
+/// `duplicate_object` regardless of the later object's field content. A
+/// member whose type is not admitted by the population still refuses
+/// `wrong-role-mapping` first (row 32, check 6.1 before duplicate check 6.3).
 #[trace("TC-1308", "FR-513-AC-14", "FR-106-AC-3")]
 #[test]
 fn a_second_record_under_one_key_and_a_member_of_an_undeclared_type_each_refuse() {
@@ -4096,7 +4117,7 @@ fn a_second_record_under_one_key_and_a_member_of_an_undeclared_type_each_refuse(
             .unwrap()
             .push(object);
     });
-    let record = assert_tc465_refused(other, "invalid_runtime_input", "conflicting-identity");
+    let record = assert_tc465_refused(other, "duplicate_object", "duplicate-identity");
     assert_eq!(
         record.fields.get("object").map(String::as_str),
         Some("root")
