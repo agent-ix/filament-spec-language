@@ -350,10 +350,9 @@ mod tests {
         let temp = tempfile::tempdir().expect("a temporary directory");
         let base = fs::canonicalize(temp.path()).expect("the base resolves");
         let mut leaf = base.clone();
-        let mut name = Vec::new();
+        let mut name = vec!["a"; 2_000];
         for _ in 0..2_000 {
             leaf.push("a");
-            name.push("a");
         }
         fs::create_dir_all(&leaf).expect("create the directory chain");
         fs::write(leaf.join("leaf.rs"), "").expect("write the leaf file");
@@ -366,9 +365,15 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let mut files = Vec::new();
-                walk(&walked, &[walked.clone()], &walked, &walked, &mut files)
-                    .map(|()| files)
-                    .map_err(|error| error.to_string())
+                walk(
+                    &walked,
+                    std::slice::from_ref(&walked),
+                    &walked,
+                    &walked,
+                    &mut files,
+                )
+                .map(|()| files)
+                .map_err(|error| error.to_string())
             })
             .expect("spawn the small-stack thread")
             .join()

@@ -940,7 +940,7 @@ impl Index {
         if !self.active.borrow_mut().insert(key.clone()) {
             return Next::Return(Ret::Lookup(None));
         }
-        Next::Call(
+        Next::call(
             Call::Uncached {
                 module,
                 name: key.1.clone(),
@@ -993,7 +993,7 @@ impl Index {
                         .and_then(|imports| imports.get(index))
                     {
                         Some(import) => {
-                            return Next::Call(
+                            return Next::call(
                                 Self::resolve_import(module, import),
                                 then(Uncached::ImportResolved(index)),
                             )
@@ -1010,7 +1010,7 @@ impl Index {
                 }
                 Uncached::Glob(index) => match record.globs.get(index) {
                     Some(glob) => {
-                        return Next::Call(
+                        return Next::call(
                             Self::resolve_import(module, glob),
                             then(Uncached::GlobResolved(index)),
                         )
@@ -1019,7 +1019,7 @@ impl Index {
                 },
                 Uncached::GlobResolved(index) => match Ret::into_resolved(input.take()) {
                     Resolved::Module(target) if target != module => {
-                        return Next::Call(
+                        return Next::call(
                             Call::Lookup {
                                 module: target,
                                 name: name.clone(),
@@ -1028,7 +1028,7 @@ impl Index {
                         )
                     }
                     aliased @ Resolved::Type(_) => {
-                        return Next::Call(
+                        return Next::call(
                             Call::Dealias(Dealias::new(aliased)),
                             then(Uncached::GlobDealiased(index)),
                         )
@@ -1206,7 +1206,7 @@ impl Index {
                             name => {
                                 let name = name.to_owned();
                                 frame.at = Fold::First;
-                                return Next::Call(
+                                return Next::call(
                                     Call::Lookup { module, name },
                                     Call::ResolveAliased(frame),
                                 );
@@ -1230,7 +1230,7 @@ impl Index {
                     };
                     let name = name.clone();
                     frame.at = Fold::Stepped(index);
-                    return Next::Call(
+                    return Next::call(
                         Call::Step {
                             current,
                             name,
@@ -1312,7 +1312,7 @@ impl Index {
         } else {
             Step::Dealiased
         };
-        Next::Call(
+        Next::call(
             next,
             Call::Step {
                 current: Resolved::Unknown,
@@ -1362,7 +1362,7 @@ impl Index {
                         name => {
                             let name = name.to_owned();
                             frame.at = DealiasAt::First(segments, module);
-                            return Next::Call(Call::Lookup { module, name }, Call::Dealias(frame));
+                            return Next::call(Call::Lookup { module, name }, Call::Dealias(frame));
                         }
                     };
                     frame.at = DealiasAt::Segment(segments, 1, start);
@@ -1380,7 +1380,7 @@ impl Index {
                     if let Some(name) = segments.get(index) {
                         let name = name.clone();
                         frame.at = DealiasAt::Stepped(segments, index);
-                        return Next::Call(
+                        return Next::call(
                             Call::Step {
                                 current,
                                 name,
@@ -1549,7 +1549,13 @@ enum Next {
     Return(Ret),
     /// Make the first call, then continue with the second, which receives
     /// the first's value.
-    Call(Call, Call),
+    Call(Box<(Call, Call)>),
+}
+
+impl Next {
+    fn call(call: Call, then: Call) -> Self {
+        Self::Call(Box::new((call, then)))
+    }
 }
 
 /// One resolver call, at the point it continues from. Every resolution
@@ -1678,7 +1684,8 @@ impl filament_walk::Walk for Resolver<'_> {
         let input = if resumed { self.ret.take() } else { None };
         match self.index.resume(call, input) {
             Next::Return(ret) => self.ret = Some(ret),
-            Next::Call(call, then) => {
+            Next::Call(pair) => {
+                let (call, then) = *pair;
                 children.push((call, false));
                 children.push((then, true));
             }
