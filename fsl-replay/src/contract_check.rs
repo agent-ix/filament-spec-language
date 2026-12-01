@@ -989,6 +989,9 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     ///
     /// [`crate::CounterexampleWireError::Unspelled`] when a node, state or
     /// value has no encoding, or a receiver names no object of a state.
+    #[implements("FR-485-AC-15")]
+    #[implements("FR-485-AC-16")]
+    #[implements("FR-485-AC-20")]
     pub fn document(
         &self,
         counterexample: &ContractCounterexample,
@@ -1792,6 +1795,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             .ok_or_else(|| Stop::Fault(fault("a-simulation-item-has-its-abstract-system")))
     }
 
+    #[implements("FR-485-AC-16")]
     fn simulation_initial(
         &self,
         refinement: &dyn RefinementRead,
@@ -1829,6 +1833,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         Ok(evaluated)
     }
 
+    #[implements("FR-485-AC-21")]
     fn simulation_step(
         &self,
         refinement: &dyn RefinementRead,
