@@ -808,6 +808,11 @@ fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
 }
 
 /// The TP-4 closure replay fixtures (FR-338-AC-24, FR-338-AC-25).
+///
+/// The explicit path keeps the child module directory the same for every
+/// includer: fsl-conformance includes this file by `#[path]`, which would
+/// otherwise resolve `tp4/` beside this file instead of under `vault_world/`.
+#[path = "vault_world/tp4"]
 mod tp4 {
     mod false_claim;
 
