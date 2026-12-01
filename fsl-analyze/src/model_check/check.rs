@@ -1784,9 +1784,12 @@ impl ProtocolRun<'_> {
         M: MemoryModel + Sync,
         M::Component: Send + Sync,
     {
-        if let Some(outcome) =
-            protocol_reduction_precheck(self.selected_item, self.reductions, system, self.constraint)?
-        {
+        if let Some(outcome) = protocol_reduction_precheck(
+            self.selected_item,
+            self.reductions,
+            system,
+            self.constraint,
+        )? {
             return Ok(outcome);
         }
         // FR-430 adds scheduler constraints to infinite-trace clauses, not
@@ -1925,11 +1928,15 @@ pub(super) fn protocol_reduction_precheck<M: MemoryModel>(
             return Ok(Some(settled(ReductionCause::Unsupported { reduction })));
         }
         // A newly offered reduction must be applied; it cannot be silently dropped.
-        return Err(fault("protocol-offered-reductions-require-an-applied-reducer"));
+        return Err(fault(
+            "protocol-offered-reductions-require-an-applied-reducer",
+        ));
     }
     if let Some(name) = constraint {
         if !system.model().has_constraint(name) {
-            return Err(ModelCheckRefusal::UnknownConstraint { name: name.to_owned() });
+            return Err(ModelCheckRefusal::UnknownConstraint {
+                name: name.to_owned(),
+            });
         }
     }
     Ok(None)

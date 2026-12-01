@@ -1524,6 +1524,9 @@ impl OutcomeItem {
                     ..ItemCause::kind(cause.as_str())
                 };
                 match cause {
+                    UnavailabilityCause::UnsupportedReduction { reduction } => {
+                        item.reduction = Some(reduction.as_str());
+                    }
                     UnavailabilityCause::NotMarkov(cause) => {
                         item.state = Some((&cause.state).into());
                         item.transition = Some(record.backend_transition().map_or_else(
@@ -1586,7 +1589,6 @@ impl OutcomeItem {
                     | UnavailabilityCause::BackendAbsent
                     | UnavailabilityCause::Disposition
                     | UnavailabilityCause::MissingFairnessPremise { .. }
-                    | UnavailabilityCause::UnsupportedReduction { .. }
                     | UnavailabilityCause::UnsupportedHyperForm { .. }
                     | UnavailabilityCause::UnsupportedSmtFragment
                     | UnavailabilityCause::ConfidenceBeyondPrecision

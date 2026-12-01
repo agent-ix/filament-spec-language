@@ -853,7 +853,13 @@ fn settle<T: SubjectTransition>(
         verdict_cancellation: None,
         memory_bound: None,
         instance_bound: None,
-        exploration: Some(outcome.stats()),
+        exploration: match outcome {
+            ModelCheckOutcome::Reduction {
+                cause: ReductionCause::NotPreserving { .. } | ReductionCause::Unsupported { .. },
+                ..
+            } => None,
+            _ => Some(outcome.stats()),
+        },
         checker,
     }
 }
