@@ -900,8 +900,12 @@ pub(super) fn admit_files(
             )
         }
         Selected::File(_) => {
+            let package_documents = supplied
+                .iter()
+                .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+                .collect::<std::collections::BTreeMap<_, _>>();
             let evidence = fsl_package::checked_package_evidence(
-                &supplied,
+                &package_documents,
                 &std::collections::BTreeMap::new(),
             )
             .map_err(package_refusal)?;
