@@ -672,6 +672,7 @@ fn executing_a_plan_blocks_only_descendants_of_a_failed_step() {
 #[test]
 fn an_unused_temporal_declaration_does_not_change_verification_steps() {
     const PLAN: &str = "terminal Stop using v on Config when { true };\n\
+        pre NeverUpdate using v on Config::ConfigVersion::attemptUpdate { false }\n\
         temporal Never using tp over (c: Config::ConfigVersion) clock \"model-steps\" on origin { always holds(false) }\n\
         temporal Ready using tp over (c: Config::ConfigVersion) clock \"model-steps\" on origin { always holds(true) }\n\
         verify Release using v {\n\
@@ -679,27 +680,19 @@ fn an_unused_temporal_declaration_does_not_change_verification_steps() {
           check ready claim Ready method model_check domain Config::ConfigVersion bound 1;\n\
           check timely claim Ready method model_check domain Config::ConfigVersion depends [safe];\n\
         }\n";
-    let directory = tempfile::tempdir().unwrap();
-    spine::write(directory.path(), Case::Healthy).unwrap();
-    let initial = snapshot_of(directory.path(), &["c1"], true);
-    std::fs::write(directory.path().join("initial.json"), initial.to_string()).unwrap();
-    let mut request = json!({"format": "native-run/1", "request": {
-        "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
-        "program": {"source": source("unit.native")},
-        "verification_plan": {"plan": "Release", "execute": true,
-            "initial": "initial.json"},
-        "requirements": {"backend": "en-1"},
-        "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}}}});
     let header = MODEL_HEADER.replace(
         "profile v = \"filament.model.complete/v1\";",
         "profile v = \"filament.model.complete/v1\";\nprofile ep = \"filament.temporal.event-position.false-extension/v1\";\nprofile tp = \"filament.temporal.infinite-trace/v1\";",
     );
     let unused = "record Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
-    std::fs::write(
-        directory.path().join("unit.native"),
-        format!("{header}{PLAN}{unused}"),
-    )
-    .unwrap();
+    let directory = bump_directory(&format!("{header}{PLAN}{unused}"), &["c1"], true);
+    let mut request = json!({"format": "native-run/1", "request": {
+        "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
+        "program": {"source": source("unit.native")},
+        "verification_plan": {"plan": "Release", "execute": true,
+            "initial": "s.json"},
+        "requirements": {"backend": "en-1"},
+        "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}}}});
     let (expected_exit, expected) = write_request(directory.path(), &request);
     request["request"].as_object_mut().unwrap().remove("clocks");
     let (actual_exit, actual) = write_request(directory.path(), &request);
