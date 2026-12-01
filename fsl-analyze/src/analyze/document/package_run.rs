@@ -4687,10 +4687,13 @@ fn append_protocol_defaults(
             super::ItemKindSelection::RaceFreedom,
         ));
     }
-    for repeat in &form.controls {
-        if repeat.operation != fsl_package::protocol_view::ControlOperation::Repeat {
-            continue;
-        }
+    let mut repeats = form
+        .controls
+        .iter()
+        .filter(|control| control.operation == fsl_package::protocol_view::ControlOperation::Repeat)
+        .collect::<Vec<_>>();
+    repeats.sort_by_key(|repeat| repeat.id.0);
+    for repeat in repeats {
         let name = format!("{protocol}::{}", repeat.path.join("::"));
         if protocol_proof_repeat_name(view, &name).is_none() {
             continue;
