@@ -610,16 +610,36 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             "{activation} {captures}");
         let instance = ModelInstance { population: world.domain.key(world.domain.population),
             key: "c".to_owned() };
+        let mut capture_source = source.simulation.clone();
+        capture_source.universes.first_mut().expect("Counter universe")
+            .keys.push("absent".to_owned());
+        let mut capture_bytes = capture_source.clone();
+        capture_bytes.input = input.input();
+        let capture_source_system = ModelSystem::new(capture_source).expect("capture source system");
+        let capture_bytes_system = ModelSystem::new(capture_bytes).expect("capture package system");
+        let capture_source_letters = capture_source_system.clause_letters(node).expect("capture source letters");
+        let capture_bytes_letters = capture_bytes_system.package_clause_letters_for_use(&clause, &claim)
+            .expect("capture package letters");
         let before_capture = native_budget.lock().expect("native budget").consumed();
         for key in ["c", "absent"] {
         let instance = ModelInstance { key: key.to_owned(), ..instance.clone() };
         for limits in [UNLIMITED, filament_exact::ScalarLimits { work_units: 0, ..UNLIMITED }] {
             let mut source_meter = Meter::new(limits);
             let mut bytes_meter = Meter::new(limits);
-            let source_read = source_letters.captures(&instance, &source_system.initial_states()[0],
+            let source_read = capture_source_letters.captures(&instance, &capture_source_system.initial_states()[0],
                 &mut source_meter);
-            let bytes_read = bytes_letters.captures(&instance, &bytes_system.initial_states()[0],
+            let bytes_read = capture_bytes_letters.captures(&instance, &capture_bytes_system.initial_states()[0],
                 &mut bytes_meter);
+            if limits.work_units == UNLIMITED.work_units {
+                if key == "c" {
+                    assert_eq!(source_read, Ok(CaptureReading::Fixed));
+                } else {
+                    assert!(matches!(&source_read, Ok(CaptureReading::Undefined {
+                        cause: UndefinedCause::Family(record), ..
+                    }) if record.reason == filament_exact::UndefinedReason::AbsentKey),
+                        "an admitted universe key with no object is absent-key undefined: {source_read:?}");
+                }
+            }
             assert_eq!(format!("{bytes_read:?}"), format!("{source_read:?}"));
             assert_eq!(bytes_meter.admitted_charges(), source_meter.admitted_charges());
             assert_eq!(filament_exact::LimitKind::ALL.map(|kind| bytes_meter.consumed(kind)),
