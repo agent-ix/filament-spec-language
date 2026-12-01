@@ -219,7 +219,8 @@ from zero through `u64::MAX`.
 
 The independent `emit.use_location_work_units` and
 `emit.use_location_storage` settings bound construction of FR-531's
-consuming-use metadata for one emission. Each has the published default
+consuming-use metadata and FR-621 graph-only identity indexes for one
+emission. Each has the published default
 16777216, resolved by the public limits/configuration boundary when omitted,
 including the compatibility `EmitLimits::new(output_bytes)` constructor.
 Both remain explicit finite fields in the limits passed to lower emit

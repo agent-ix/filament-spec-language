@@ -358,7 +358,8 @@ or retain the earlier S3 operation's meter as the new emission's allowance.
 The operation SHALL pass that single caller ledger and its original Cancel
 through root discovery, selected-edge traversal, occurrence inspection,
 source-map joins, native identity/text copies, row and scratch storage,
-sorting, and path interning/deltas. Each operation SHALL admit its work and
+sorting, path interning/deltas, and FR-621 graph-only declaration-identity
+indexes. Each operation SHALL admit its work and
 requested storage before inspection, allocation or mutation; successful
 spend SHALL remain cumulative across roots and helpers without reset or
 refund. Native identity and text-copy costs SHALL use the existing native-row
