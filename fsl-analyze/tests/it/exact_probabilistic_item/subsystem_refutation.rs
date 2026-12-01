@@ -34,9 +34,9 @@ const CALLS: &str = "reward calls on Service::call = 1;\n";
 // decided up state read beyond decided control, each with the successors
 // `call(false)` (down, 7,886 units) and `call(true)` (up, 7,885), so the
 // prefix is 110,432 - 2 * (7,886 + 7,885) = 78,890. Independent replay was
-// 165,143 on the same rule: the checker takes up the down and up states once
-// for their step distributions (`model_distributions_with_budget`) and once
-// for their step costs (`step_costs`), four weighted expansions, so it is
+// 165,143 on the same rule: the checker's replay makes four weighted
+// expansions, three for step distributions (`model_distributions_with_budget`)
+// and one for step costs (`reward::step_costs`), so it is
 // 165,143 - 4 * (7,886 + 7,885) = 102,059.
 #[cfg(feature = "test-support")]
 const SUBSYSTEM_PREFIX_WORK: u64 = 78_890;

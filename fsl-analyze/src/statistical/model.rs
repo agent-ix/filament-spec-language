@@ -395,8 +395,9 @@ fn check_statistical_inner(
                             {
                                 break;
                             }
-                            // `false` ends the batch, not the worker: the pool
-                            // serves the run's later batches (each binding
+                            // The acknowledgement only releases the sample; a
+                            // stopped batch ends the batch, not the worker: the
+                            // pool serves the run's later batches (each binding
                             // test), so a worker leaves only when the run
                             // drops its sender or stops listening.
                             let listening = acknowledged.recv().is_ok();
@@ -1172,7 +1173,7 @@ struct WorkerResponse {
     index: usize,
     trace: u64,
     result: Result<Drawn, SampleHalt>,
-    acknowledge: std::sync::mpsc::Sender<bool>,
+    acknowledge: std::sync::mpsc::Sender<()>,
 }
 
 #[implements("FR-191-AC-8")]
@@ -1898,14 +1899,14 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                         let _ = receive(traces[local], Err(broken()));
                         for results in &pool.results[local + 1..sent_count] {
                             if let Ok(response) = results.recv() {
-                                let _ = response.acknowledge.send(false);
+                                let _ = response.acknowledge.send(());
                             }
                         }
                         return;
                     }
                 };
                 if response.index != index || traces.get(index) != Some(&response.trace) {
-                    let _ = response.acknowledge.send(false);
+                    let _ = response.acknowledge.send(());
                     ordered.cancel();
                     for ticket in &mut tickets[local..] {
                         ticket.take();
@@ -1913,13 +1914,13 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                     let _ = receive(traces[local], Err(broken()));
                     for results in &pool.results[local + 1..sent_count] {
                         if let Ok(response) = results.recv() {
-                            let _ = response.acknowledge.send(false);
+                            let _ = response.acknowledge.send(());
                         }
                     }
                     return;
                 }
                 let keep_going = receive(response.trace, response.result);
-                let acknowledged = response.acknowledge.send(keep_going).is_ok();
+                let acknowledged = response.acknowledge.send(()).is_ok();
                 tickets[local].take();
                 if !keep_going || !acknowledged {
                     ordered.cancel();
@@ -1928,7 +1929,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                     }
                     for results in &pool.results[local + 1..sent_count] {
                         if let Ok(response) = results.recv() {
-                            let _ = response.acknowledge.send(false);
+                            let _ = response.acknowledge.send(());
                         }
                     }
                     if keep_going && !acknowledged {
