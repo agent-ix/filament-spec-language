@@ -862,6 +862,7 @@ impl Keyed {
 /// Whether the window has activated at this product key. The denominator of
 /// a conditional quantile pays 1 from this point onward, including while the
 /// measure is still open.
+#[implements("FR-204-AC-45")]
 pub(super) fn activated(keyed: &Keyed) -> bool {
     !keyed.pending
         && !matches!(
@@ -1032,6 +1033,7 @@ pub(super) fn absorbing(
 /// position-count rank; their canonical rank is zero, while the time clock
 /// and window monitor remain part of each full product key.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-45")]
 pub(super) fn check_measure_values(
     source: &CheckerGraph,
     activated: &BTreeSet<ProbabilityProductKey>,
@@ -1052,20 +1054,37 @@ pub(super) fn check_measure_values(
             },
         ))
     };
+    let mut document = document.clone();
+    for value in &mut document.values {
+        value.state = checker_measure_key(&value.state)?;
+    }
+    for (key, _) in &mut document.ranking {
+        *key = checker_measure_key(key)?;
+    }
+    // Canonical producer keys sort using the producer's extra zero rank.
+    // Removing that rank can change their lexical order, so restore the
+    // checker graph's canonical key order after normalization.
+    document.values.sort_by(|left, right| left.state.cmp(&right.state));
+    document
+        .ranking
+        .sort_by(|left, right| left.0.cmp(&right.0));
     let keys = document
         .values
         .iter()
         .map(|value| &value.state)
         .collect::<Vec<_>>();
+    let keys_match = keys.iter().copied().eq(source.states.keys());
+    let ranking_keys_match = document
+        .ranking
+        .iter()
+        .map(|row| &row.0)
+        .eq(keys.iter().copied());
+    let ranks_zero = document.ranking.iter().all(|(_, rank)| *rank == 0);
     if document.values.len() != source.states.len()
-        || keys.iter().copied().ne(source.states.keys())
+        || !keys_match
         || document.ranking.len() != document.values.len()
-        || document
-            .ranking
-            .iter()
-            .map(|row| &row.0)
-            .ne(keys.iter().copied())
-        || document.ranking.iter().any(|(_, rank)| *rank != 0)
+        || !ranking_keys_match
+        || !ranks_zero
     {
         return Ok(malformed());
     }
@@ -1248,6 +1267,73 @@ pub(super) fn activation_key(
     *binding = serde_json::json!({"over": over, "each": each});
     let bytes = fsl_foundation::canonical_json::encode(&product)
         .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+    Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
+}
+
+/// The finite-measure producer wraps its digital timed state in an inner
+/// probability-product key. The timed checker stores that same state directly
+/// in the simulation-state key. Flatten that wrapper, then elide the producer's
+/// zero remaining-horizon rank (`["measure", "0", phase]`), since elapsed
+/// time rather than positions decides the horizon.
+#[implements("FR-204-AC-45")]
+fn checker_measure_key(
+    key: &ProbabilityProductKey,
+) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    let mut product: JsonValue =
+        serde_json::from_slice(key.as_bytes()).map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let members = product
+        .as_array_mut()
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    if members.len() != 8
+        || members.first().and_then(JsonValue::as_str)
+            != Some("filament.probability-product-key/v1")
+    {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let state = members
+        .get(4)
+        .and_then(JsonValue::as_array)
+        .filter(|state| {
+            state.len() == 2
+                && state.first().and_then(JsonValue::as_str)
+                    == Some("filament.simulation.state-key/v1")
+        })
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let nested = state[1]
+        .as_array()
+        .filter(|nested| {
+            nested.len() == 8
+                && nested.first().and_then(JsonValue::as_str)
+                    == Some("filament.probability-product-key/v1")
+        })
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let nested_state = nested
+        .get(4)
+        .filter(|nested_state| {
+            nested_state
+                .as_array()
+                .is_some_and(|state| {
+                    state.len() == 2
+                        && state.first().and_then(JsonValue::as_str)
+                            == Some("filament.simulation.state-key/v1")
+                })
+        })
+        .ok_or(ProbabilityDocumentError::Malformed)?
+        .clone();
+    members[4] = nested_state;
+    let monitor = members
+        .get_mut(5)
+        .and_then(JsonValue::as_array_mut)
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    if monitor.len() != 3
+        || monitor.first().and_then(JsonValue::as_str) != Some("measure")
+        || monitor.get(1).and_then(JsonValue::as_str) != Some("0")
+    {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    monitor[1] = JsonValue::Null;
+    let bytes = fsl_foundation::canonical_json::encode(&product)
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
