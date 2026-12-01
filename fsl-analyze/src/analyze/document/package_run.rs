@@ -4525,7 +4525,7 @@ fn admitted_composition(view: &dyn AnalysisView) -> Option<CheckedNodeId> {
 #[implements("FR-620-AC-5", "FR-620-AC-10", "FR-1044-AC-10")]
 #[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
 fn default_selections(
-    view: &dyn AnalysisView,
+    view: &BarePackage<'_>,
     binding: &SubjectBinding<'_>,
 ) -> Result<Vec<ItemSelection>, PackageRunError> {
     use filament_contract_model::CheckedSourceRegion;
