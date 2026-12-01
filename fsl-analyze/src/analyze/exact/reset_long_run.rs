@@ -395,6 +395,7 @@ fn wire_key(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-204-AC-42")]
+#[implements("FR-196-AC-26")]
 fn product_key(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

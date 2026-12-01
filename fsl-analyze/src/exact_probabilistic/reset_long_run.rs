@@ -207,6 +207,7 @@ fn timed_error(error: TimedStop) -> BuildError {
 /// Delay cells are obtained from all symbolic guards, not a delay grid.
 #[implements("FR-204-AC-42", "FR-204-AC-43", "FR-204-AC-44", "FR-204-AC-45")]
 #[implements("FR-480-AC-22")]
+#[implements("FR-204-AC-48")]
 pub(crate) fn source(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -511,6 +512,7 @@ pub(crate) fn source(
 
 /// Canonical field dependency closure, independently derived from source
 /// declarations. Every placement of a retained field is handled by its owner.
+#[implements("FR-204-AC-48", "FR-196-AC-26")]
 fn observed_fields(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -592,6 +594,7 @@ fn intern(
 }
 
 #[implements("FR-204-AC-43")]
+#[implements("FR-204-AC-48")]
 fn check_live_resets(
     timed: &TimedSystem<'_, '_>,
     step: &GuardedStep,
@@ -637,6 +640,7 @@ fn admissible(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-43")]
+#[implements("FR-204-AC-48")]
 fn law_at(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

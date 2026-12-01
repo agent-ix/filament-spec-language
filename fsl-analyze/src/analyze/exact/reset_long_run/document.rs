@@ -8,6 +8,7 @@ use std::collections::VecDeque;
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-920-AC-6", "FR-920-AC-7", "FR-920-AC-8")]
+#[implements("FR-920-AC-10")]
 pub(super) fn document(
     item: fsl_package::ObligationIdentity,
     bound: &Bound,

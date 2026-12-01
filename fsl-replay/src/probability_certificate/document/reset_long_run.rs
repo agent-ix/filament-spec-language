@@ -35,6 +35,7 @@ pub enum ResetLongRunProjection {
 }
 
 impl ResetLongRunProjection {
+    #[implements("FR-920-AC-10")]
     fn as_str(self) -> &'static str {
         match self {
             Self::Reset => "reset-position/v1",
@@ -359,6 +360,7 @@ fn read_rows(
 
 /// Write canonical conditional evidence using the shared component/action codecs.
 #[implements("FR-920-AC-6", "FR-920-AC-7", "FR-920-AC-8")]
+#[implements("FR-920-AC-10")]
 pub fn write_reset_long_run_probability_certificate(
     document: &ResetLongRunDocument,
     limits: ProbabilityDocumentLimits,
@@ -472,6 +474,7 @@ pub fn write_reset_long_run_probability_certificate(
 
 /// Decode the closed family without trusting source premises or numerical rows.
 #[implements("FR-920-AC-7", "FR-920-AC-8")]
+#[implements("FR-920-AC-10")]
 pub fn read_reset_long_run_probability_certificate(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -489,6 +492,7 @@ fn read(
 }
 
 #[implements("FR-920-AC-7", "FR-920-AC-8", "FR-921-AC-24")]
+#[implements("FR-920-AC-10")]
 fn read_with_metadata(
     bytes: &[u8],
     cx: &mut Context<'_>,
@@ -1193,6 +1197,7 @@ fn read_held(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-920-AC-7", "FR-921-AC-25")]
+#[implements("FR-196-AC-26", "FR-921-AC-30")]
 fn key(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1353,6 +1358,7 @@ fn source_caps(
 
 /// Rebuild the canonical field closure from the original subject rather
 /// than trusting any supplied clock list or the producer's eligibility.
+#[implements("FR-921-AC-30", "FSpec-FR-725-AC-10", "FSpec-FR-725-AC-12")]
 fn observed_fields(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1496,6 +1502,7 @@ fn scheduled_identities(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-921-AC-25")]
+#[implements("FR-921-AC-30")]
 fn law_at(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1638,6 +1645,7 @@ fn law_at(
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-921-AC-25", "FR-921-AC-29")]
 #[implements("FR-480-AC-22")]
+#[implements("FR-921-AC-30")]
 fn source_graph(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -2723,6 +2731,7 @@ fn worker_failure(
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-920-AC-9", "FR-921-AC-24", "FR-921-AC-29")]
 #[implements("FR-480-AC-22")]
+#[implements("FR-921-AC-30")]
 fn checked_subject(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
