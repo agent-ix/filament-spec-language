@@ -2590,13 +2590,17 @@ fn projected_bounded_claim(
         .clone();
     let mut emission = emit_checked(&package).unwrap();
     if let Some(profiles) = profiles {
-        emission.temporal_rows.profile_selections = profiles
-            .iter()
-            .map(|profile| CheckedSelection {
+        emission
+            .temporal_rows
+            .profile_selections
+            .retain(|row| row.role != CheckedSelectionRole::TemporalProfile);
+        emission
+            .temporal_rows
+            .profile_selections
+            .extend(profiles.iter().map(|profile| CheckedSelection {
                 role: CheckedSelectionRole::TemporalProfile,
                 definition: profile_definition(*profile),
-            })
-            .collect();
+            }));
     }
     let mut evidence = read_evidence(&emission);
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
