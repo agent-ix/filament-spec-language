@@ -202,7 +202,7 @@ impl InvocationLabels {
 
 /// FR-106 check 5: a snapshot that names an invocation names the selected
 /// invocation's own identity. A snapshot that names none is unbound.
-#[implements("FR-046-AC-8")]
+#[implements("FR-106-AC-3")]
 pub(super) fn check_snapshot_invocation(
     snapshot: &SnapshotDocument,
     snapshot_identity: &DocumentRef,
