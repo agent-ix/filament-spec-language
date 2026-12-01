@@ -587,7 +587,7 @@ pub(super) fn cancelled(cancel: &Cancel) -> Option<Halt> {
 ///
 /// [`ModelCheckRefusal`] when the subject does not admit, a root is
 /// unbounded, or an identity cannot be encoded; nothing is decided then.
-#[implements("FR-167-AC-7", "FR-167-AC-8")]
+#[implements("FR-167-AC-7", "FR-167-AC-8", "FR-126-AC-33", "FR-126-AC-35")]
 pub fn check_state_graph(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
@@ -595,6 +595,7 @@ pub fn check_state_graph(
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
+    super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let seed = request.seed.unwrap_or(DEFAULT_WITNESS_SEED);
     let budgets = Budgets {
         meter: request.subject.simulation.meter,

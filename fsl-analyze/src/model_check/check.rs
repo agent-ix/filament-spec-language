@@ -233,7 +233,7 @@ pub enum ModelCheckRefusal {
     /// FR-126: the requested worker count is zero.
     #[error("invalid_runtime_input/invalid-value: model-check workers must be nonzero")]
     Workers,
-    /// FR-126: a spill ceiling must be positive.
+    /// FR-126-AC-33/35: zero is not a valid spill-memory ceiling.
     #[error("invalid_runtime_input/invalid-value: spill memory ceiling must be positive")]
     SpillMemoryCeiling,
     /// FR-106's admission of the subject's `ModelSystem` failed.
@@ -683,6 +683,19 @@ pub(super) fn fault(invariant: &'static str) -> ModelCheckRefusal {
     ModelCheckRefusal::Fault(InternalFault::new("model-check", invariant))
 }
 
+/// Refuse a zero resident-memory ceiling before a route constructs a state or
+/// sends a provider request (FR-126-AC-33, FR-126-AC-35).
+#[implements("FR-126-AC-33", "FR-126-AC-35")]
+pub(super) fn reject_zero_spill_ceiling(
+    spill_memory_ceiling_bytes: Option<u64>,
+) -> Result<(), ModelCheckRefusal> {
+    if spill_memory_ceiling_bytes == Some(0) {
+        Err(ModelCheckRefusal::SpillMemoryCeiling)
+    } else {
+        Ok(())
+    }
+}
+
 pub(super) fn widen(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
@@ -814,7 +827,7 @@ pub(crate) fn check_model_retaining_system<'a>(
     )
 }
 
-#[implements("FR-940-AC-61")]
+#[implements("FR-126-AC-33", "FR-126-AC-35", "FR-940-AC-61")]
 fn check_model_with_probe<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -822,9 +835,7 @@ fn check_model_with_probe<'a>(
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
-    if request.spill_memory_ceiling_bytes == Some(0) {
-        return Err(ModelCheckRefusal::SpillMemoryCeiling);
-    }
+    reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
@@ -1322,6 +1333,7 @@ pub fn check_protocol_constrained(
     constraint: Option<&str>,
     cancel: &Cancel,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let retained = published_budget(&request.subject.model, cancel);
     check_protocol_retaining(request, constraint, cancel, &retained)
 }
@@ -1336,6 +1348,7 @@ pub(crate) fn check_protocol_retaining(
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
@@ -4972,6 +4985,42 @@ mod worker_determinism_tests {
     use fsl_replay::{ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome};
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-35")]
+    fn zero_spill_ceiling_is_refused_before_model_exploration() {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = counter::Documents::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0), ("b", 0), ("c", 0), ("d", 0)])];
+        let subject = counter::subject(
+            &package,
+            &documents,
+            initial,
+            &["a", "b", "c", "d"],
+            counter::UNLIMITED,
+        );
+
+        let refusal = check_model(
+            ModelCheckRequest {
+                subject,
+                workers: 1,
+                temporal_clock_selections: &[],
+                item: ModelCheckItem::DeadlockFreedom,
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                fingerprint: None,
+                spill_memory_ceiling_bytes: Some(0),
+                reductions: Reductions::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            },
+            &Cancel::new(),
+        )
+        .expect_err("zero cannot start an EN-1 run");
+
+        assert!(matches!(refusal, ModelCheckRefusal::SpillMemoryCeiling));
+    }
 
     #[test]
     #[trace("FR-126-AC-27", "FR-125-AC-16", "FR-940-AC-61")]

@@ -122,10 +122,12 @@ pub struct SingleExistentialRun {
 /// [`ModelCheckRefusal`] as [`check_model`](crate::model_check::check_model)
 /// returns it for a subject that does not admit or has an unbounded root, and
 /// [`HyperRefusal`] for a clause that is not HP-5.
+#[implements("FR-126-AC-33", "FR-126-AC-35")]
 pub fn check_single_existential(
     request: SingleExistentialRequest<'_>,
     cancel: &Cancel,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
+    super::super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
     if !matches!(clause.form(), Some(HyperForm::SingleExistential)) {
         return Err(HyperRefusal::NotSingleExistential {

@@ -329,10 +329,12 @@ pub enum HyperRefusal {
 /// [`ModelCheckRefusal`] as [`check_model`](super::check_model) returns it
 /// for a subject that does not admit or has an unbounded root, and
 /// [`HyperRefusal`] for a clause this engine does not decide.
+#[implements("FR-126-AC-33", "FR-126-AC-35")]
 pub fn check_hyper(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
+    super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
     if !matches!(
         clause.form(),
