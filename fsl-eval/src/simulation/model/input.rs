@@ -3696,6 +3696,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn owner_fixture(
+        profiles: &str,
         extra: &str,
     ) -> (
         fsl_package::CheckedPackage,
@@ -3710,7 +3711,7 @@ mod tests {
         .as_slice()])
         .unwrap();
         let text = format!(
-            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel M = \"example/config-version\";\ninvariant Valid using v on M::ConfigVersion at current {{ self.versionNumber >= 0 }}\n{extra}"
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{profiles}\nmodel M = \"example/config-version\";\n{extra}\ninvariant Valid using v on M::ConfigVersion at current {{ self.versionNumber >= 0 }}\n"
         );
         let parsed = fsl_cst::parse(
             &parser,
@@ -3842,7 +3843,7 @@ mod tests {
     fn source_and_admitted_runtime_catalogs_retain_original_preparation_owners() {
         use super::super::ModelSystem;
         use super::{ModelCheckInput, PackageModelInput};
-        let (checked, packages) = owner_fixture("");
+        let (checked, packages) = owner_fixture("", "");
         let snapshots = owner_snapshots();
         let input = ModelCheckInput::source(&checked);
         assert!(input.normalized_models().is_none());
@@ -3956,8 +3957,11 @@ mod tests {
     #[trace("FR-940-AC-61", "FR-621-AC-31")]
     #[test]
     fn source_runtime_owner_and_available_invariant_survive_graph_only_emission() {
-        let extra = "profile ep = \"filament.temporal.event-position.false-extension/v1\";\nrecord Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
-        let (checked, packages) = owner_fixture(extra);
+        let extra = "record Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
+        let (checked, packages) = owner_fixture(
+            "profile ep = \"filament.temporal.event-position.false-extension/v1\";",
+            extra,
+        );
         let fsl_package::AnalysisEmission::GraphOnly { graph, refusal } =
             fsl_package::emit_checked_for_analysis(
                 &checked,
@@ -3998,7 +4002,7 @@ mod tests {
     fn shared_prepared_owners_and_probability_work_do_not_authenticate_another_runtime_observation()
     {
         use super::super::ModelSystem;
-        let (checked, packages) = owner_fixture("");
+        let (checked, packages) = owner_fixture("", "");
         let snapshots = owner_snapshots();
         let mut input = super::ModelCheckInput::source(&checked);
         input
@@ -4036,8 +4040,11 @@ mod tests {
     #[trace("FR-940-AC-61")]
     #[test]
     fn prepared_source_runtime_keeps_implicit_source_package_and_checked_clock_data() {
-        let extra = "profile t = \"filament.temporal.complete/v1\";\ndimension Time; unit ms : Time = rational(1, 1); time Call dense unit ms;\nobject Call { x: Clock; }\n";
-        let (checked, packages) = owner_fixture(extra);
+        let extra = "dimension Time; unit ms : Time = rational(1, 1); time Call dense unit ms;\nobject Call { x: Clock; }\n";
+        let (checked, packages) = owner_fixture(
+            "profile t = \"filament.temporal.complete/v1\";",
+            extra,
+        );
         let mut input = super::ModelCheckInput::source(&checked);
         assert!(!input.source_packages.is_empty());
         assert!(!input.timed_models.is_empty());
