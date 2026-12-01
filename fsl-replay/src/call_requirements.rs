@@ -266,6 +266,7 @@ pub fn run_with_requirements_reading_and_profile_catalog_and_integer_division<T>
         &fsl_eval::execution::PrepareLimits::default(),
         profile_catalog,
         integer_division,
+        crate::spine::CallEmissionPolicy::Requirements,
         run.cancel,
         |checked, _, _| {
             let graph = checked.package().graph();

@@ -35,6 +35,12 @@ pub struct RequestClocks {
     program_source: Option<(String, String)>,
 }
 
+#[derive(Clone, Copy)]
+enum MissingSelections {
+    Refuse,
+    Defer,
+}
+
 impl RequestClocks {
     /// The selection of `members`, each a clock name and its configuration,
     /// or the first member whose name is empty or whose configuration is
@@ -174,12 +180,33 @@ impl RequestClocks {
         checked: &CheckedUnit,
         parsed: &[&ParsedUnitSource],
     ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
+        self.package_selections_with(checked, parsed, MissingSelections::Refuse)
+    }
+
+    /// The available selections for FR-621 item settlement. An absent
+    /// configured selection is deferred to the item or artifact that needs
+    /// it; supplied configurations retain the ordinary validation.
+    pub fn available_package_selections(
+        &self,
+        checked: &CheckedUnit,
+        parsed: &[&ParsedUnitSource],
+    ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
+        self.package_selections_with(checked, parsed, MissingSelections::Defer)
+    }
+
+    fn package_selections_with(
+        &self,
+        checked: &CheckedUnit,
+        parsed: &[&ParsedUnitSource],
+        missing: MissingSelections,
+    ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
         let package = checked.package();
         let mut used = BTreeSet::new();
         let selections = self.selections(
             package,
             &ClockLocator::new(parsed.iter().copied()),
             &mut used,
+            missing,
         )?;
         let mut pending: Vec<&pkg::CheckedPackage> =
             package.dependencies().values().map(AsRef::as_ref).collect();
@@ -280,7 +307,7 @@ impl RequestClocks {
         package: &pkg::CheckedPackage,
         locator: &ClockLocator,
     ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
-        self.selections(package, locator, &mut BTreeSet::new())
+        self.selections(package, locator, &mut BTreeSet::new(), MissingSelections::Refuse)
     }
 
     /// The selections of `package`'s own declarations, recording in `used`
@@ -290,6 +317,7 @@ impl RequestClocks {
         package: &pkg::CheckedPackage,
         locator: &ClockLocator,
         used: &mut BTreeSet<(bool, String)>,
+        missing: MissingSelections,
     ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
         if let Some(name) = self
             .members
@@ -333,6 +361,9 @@ impl RequestClocks {
                 );
                 let Some(clock) = self.get_for_source(&declaration.source, declaration.clock)
                 else {
+                    if matches!(missing, MissingSelections::Defer) {
+                        continue;
+                    }
                     return Err(emit_refusal(
                         ClockSelectionRefusal {
                             cause: ClockSelectionCause::MissingClockSelection,

@@ -184,6 +184,7 @@ pub(super) fn run_bytes(
         overrides.spine_limits(),
         integer_division,
         None,
+        super::SourceClockSelections::Available,
         |intake, checked, _, _, packages, units, _, _, _, _, _| {
             let package = checked.package();
             let plans = emit_verification_plans(package).map_err(|refusal| {

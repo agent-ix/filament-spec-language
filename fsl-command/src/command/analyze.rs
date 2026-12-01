@@ -1203,6 +1203,7 @@ fn run_input(
         caller.spine(),
         integer_division,
         None,
+        super::SourceClockSelections::Available,
         |_intake, checked, selections, _, packages, libraries, _, _, _, _, _| {
             let units = std::iter::once(&source).chain(libraries);
             let settled = settle_items(

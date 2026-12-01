@@ -604,6 +604,7 @@ fn compile_and_map(
         spine_limits,
         None,
         None,
+        super::SourceClockSelections::Complete,
         |_intake,
          checked,
          selections,

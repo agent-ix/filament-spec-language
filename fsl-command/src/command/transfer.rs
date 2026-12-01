@@ -123,6 +123,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         limits.spine,
         integer_division,
         None,
+        super::SourceClockSelections::Complete,
         |_, checked, _, _, packages, _libraries, _, _, _, _, _| {
             Transfer {
                 member: &member,

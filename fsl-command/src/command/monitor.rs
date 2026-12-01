@@ -814,6 +814,7 @@ fn drive(
         caller.spine(),
         integer_division,
         None,
+        super::SourceClockSelections::Complete,
         |intake, checked, selections, _, packages, libraries, _, _, _, _, _| {
             // A missing integer-division selection refuses during compilation;
             // defer reading observations until that stage has succeeded.

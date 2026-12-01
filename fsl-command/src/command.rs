@@ -4160,6 +4160,7 @@ fn complete_sources(
         limits,
         integer_division,
         None,
+        SourceClockSelections::Complete,
         |_intake,
          checked,
          selections,
@@ -4311,6 +4312,12 @@ fn handoff_clock_selections(
     named
 }
 
+#[derive(Clone, Copy)]
+enum SourceClockSelections {
+    Complete,
+    Available,
+}
+
 /// The pipeline of [`complete_sources`] through S4: the checked unit is
 /// handed to `finish` with the admitted domain packages, the library
 /// sources and the map from a spine failure to its located cause.
@@ -4326,6 +4333,7 @@ fn check_sources<T>(
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
     extension_catalog_override: Option<fsl_semantics::library::bundle::DefinitionCatalog>,
+    clock_selections: SourceClockSelections,
     finish: impl FnOnce(
         &mut Intake<'_>,
         fsl_replay::spine::CheckedUnit,
@@ -4506,9 +4514,10 @@ fn check_sources<T>(
             .next()
             .ok_or(RunCause::EmptyCompileProgram)?;
         let units: Vec<_> = admitted.units().iter().collect();
-        let selections = clocks
-            .package_selections(&checked, &units)
-            .map_err(|refusal| spine_failure(*refusal))?;
+        let selections = match clock_selections {
+            SourceClockSelections::Complete => clocks.package_selections(&checked, &units),
+            SourceClockSelections::Available => clocks.available_package_selections(&checked, &units),
+        }.map_err(|refusal| spine_failure(*refusal))?;
         (checked, selections)
     } else {
         let parsed = parsed
@@ -4550,9 +4559,10 @@ fn check_sources<T>(
         let checked = checked_result.map_err(failure)?.into_value();
         // An absent `clocks` member selects like an empty one: a clause whose
         // clock needs no configuration still binds its default selection.
-        let selections = clocks
-            .package_selections(&checked, &[&parsed])
-            .map_err(|refusal| spine_failure(*refusal))?;
+        let selections = match clock_selections {
+            SourceClockSelections::Complete => clocks.package_selections(&checked, &[&parsed]),
+            SourceClockSelections::Available => clocks.available_package_selections(&checked, &[&parsed]),
+        }.map_err(|refusal| spine_failure(*refusal))?;
         (checked, selections)
     };
     finish(
