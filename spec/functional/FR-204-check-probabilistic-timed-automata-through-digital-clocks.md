@@ -588,6 +588,9 @@ of 2 ms and an ordered identity-sequence label. Its replay witness has one
 trace position for each identity in that sequence, at the same timestamp.
 Changing any edge's probability or destination is rejected at the initial
 product key and that edge label.
+
+| ID | Criteria | Verification |
+|----|----------|--------------|
 | FR-204-AC-41 | On a two-phase cycle with P true in A, A leaving after free d in (1,3], B leaving at exactly 1, both resetting the sole clock, delay-weighted extrema are 1/2 and 3/4, with accepted timed long-run certificates. At <=3/5 delay weighting refutes while unweighted and declared unit-reward weighting give 1/2 and prove. The minimum 1/2 has the feasible history realization of FR-920, not a literal enabled d=1 action. | Test |
 | FR-204-AC-42 | Adding a schedulable zero-time no-op or a nonresetting query prevents establishing R; it is not silently omitted. A positive-time full-reset no-op remains a macro operation. An identity enabled only after waiting is scanned and can affect the result. Distinct live collection slots that collide in the existing canonical clock-key identity remain admitted and require the general route, without field aliases or a private slot encoding. | Test |
 | FR-204-AC-43 | A current draw with two feasible posts retains both post choices; a boundary whose complete post law differs from the neighboring open cell remains a separate singleton. A changed collection shape/new clock/carry that leaves a next live age nonzero prevents R, even if every syntactically assigned clock resets. | Test |
