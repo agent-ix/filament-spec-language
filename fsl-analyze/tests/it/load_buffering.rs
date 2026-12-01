@@ -712,14 +712,20 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     refuse(vec![grown_store_arguments], extra);
 }
 
-#[trace("FR-226-AC-13", "FSpec-FR-331-AC-78", "FSpec-FR-331-AC-83")]
+#[trace(
+    "FR-226-AC-13",
+    "FSpec-FR-331-AC-78",
+    "FSpec-FR-331-AC-79",
+    "FSpec-FR-331-AC-83"
+)]
 #[test]
-fn native_diagnostic_grants_conform_to_the_delivered_shared_schema() {
-    use filament_exact::ScalarLimits;
-    use fsl_foundation::budget::DiagnosticGrant;
+fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
+    use filament_exact::{Cancel, Charge, ChargePoint, Integer, ScalarLimits};
+    use fsl_foundation::budget::{DiagnosticGrant, DiagnosticUsage};
 
     let schema =
         crate::provider_schema_support::provider_definition("LoadBufferingDiagnosticGrant");
+    let usage_schema = crate::provider_schema_support::provider_definition("DiagnosticUsage");
     for cap in [0, u64::MAX] {
         let grant = DiagnosticGrant {
             retained_bytes: cap,
@@ -755,5 +761,30 @@ fn native_diagnostic_grants_conform_to_the_delivered_shared_schema() {
         malformed["scalar_limits"]["work_units"] = serde_json::json!(cap);
         assert!(!schema.is_valid(&malformed));
         assert!(serde_json::from_value::<DiagnosticGrant>(malformed).is_err());
+
+        let owner = grant.budget(&Cancel::new());
+        if cap > 0 {
+            owner.retain(cap).expect("exact native retention charge");
+            owner
+                .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::from(cap)))
+                .expect("exact native work charge");
+        }
+        let native_usage = owner.usage();
+        assert_eq!(native_usage.work_units, cap);
+        assert_eq!(native_usage.retained_bytes, cap);
+        let written = serde_json::to_value(native_usage).unwrap();
+        crate::provider_schema_support::assert_valid(
+            &usage_schema,
+            &written,
+            "actual native diagnostic usage",
+        );
+        assert_eq!(
+            serde_json::from_value::<DiagnosticUsage>(written.clone()).unwrap(),
+            native_usage
+        );
+        let mut malformed = written;
+        malformed["work_units"] = serde_json::json!(cap);
+        assert!(!usage_schema.is_valid(&malformed));
+        assert!(serde_json::from_value::<DiagnosticUsage>(malformed).is_err());
     }
 }
