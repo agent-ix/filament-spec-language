@@ -50,13 +50,7 @@ pub(super) fn run(
         || !claim.fairness.is_empty()
         || predicate.clock_parts().is_some()
     {
-        return super::long_run::run_delay_general_in_scope(
-            request,
-            cancel,
-            tamper,
-            tamper_witness,
-            work.clone(),
-        );
+        return outside_stage(request, cancel, tamper, tamper_witness, work, subject);
     }
     let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
         Ok(system) => system,
@@ -94,12 +88,13 @@ pub(super) fn run(
             )
         }
         Err(BuildError::OutsideStage) => {
-            return super::long_run::run_delay_general_in_scope(
+            return outside_stage(
                 request,
                 cancel,
                 tamper,
                 tamper_witness,
                 work.clone(),
+                subject,
             )
         }
         Err(error) => return build_error(error, subject),
@@ -376,6 +371,66 @@ pub(super) fn bindings(
             Ok((Some(instance), Some(reference)))
         })
         .collect()
+}
+
+/// A claim outside the reset stage still replays an undefined read reached
+/// with positive probability; only a walk without one needs the general
+/// route.
+#[implements("FR-204-AC-45", "FSpec-FR-411-AC-12")]
+pub(super) fn outside_stage(
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: WorkScope,
+    subject: SubjectLimits<'_>,
+) -> EngineReport {
+    let claim = request.claim;
+    let simulation = request.subject.simulation.clone();
+    let limits = request.limits;
+    let probe = ProductRequest {
+        subject: fsl_eval::model_subject::ModelSubject {
+            simulation: simulation.clone(),
+            proof_bounds: request.subject.proof_bounds.clone(),
+        },
+        claim,
+        limits,
+    };
+    match crate::exact_probabilistic::build_retaining_monitor_in_scope(probe, work.clone(), cancel)
+    {
+        Ok((ProbBuild::Undefined(path), monitor)) => super::undefined::run(
+            simulation,
+            claim,
+            path,
+            monitor,
+            &limits,
+            cancel,
+            subject,
+            tamper_witness,
+            &work,
+        ),
+        Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
+        // The digital product's form and timing refusals are the subject being
+        // outside R, which needs the general route rather than Unsupported.
+        Ok((ProbBuild::Built(_), _))
+        | Err(
+            ProductRefusal::TimedFormShape { .. }
+            | ProductRefusal::StrictClockConstraint { .. }
+            | ProductRefusal::DelayDistribution { .. }
+            | ProductRefusal::ZeroDelayCycle { .. }
+            | ProductRefusal::NotStochastic { .. }
+            | ProductRefusal::RegionTie { .. }
+            | ProductRefusal::ZeroWeightWindow { .. }
+            | ProductRefusal::WorkloadFreeDelays(_),
+        ) => super::long_run::run_delay_general_in_scope(
+            request,
+            cancel,
+            tamper,
+            tamper_witness,
+            work,
+        ),
+        Err(error) => build_refusal(error, subject),
+    }
 }
 
 #[implements("FR-204-AC-45", "FR-204-AC-46")]

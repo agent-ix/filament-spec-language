@@ -856,10 +856,12 @@ fn spine_refuses_every_invisible_guard_atom_even_in_a_skipped_operand() {
 /// name of another owner is not a visible-entry case. A second binder of a
 /// used name refuses `ambiguous_declaration`/`ambiguous-name` at that binder,
 /// naming the first, and a guard that reads a name bound only in another
-/// protocol refuses `missing_declaration`/`missing-name` at the read.
-#[trace("FR-048-AC-4", "FR-513-AC-12", "TC-1308")]
+/// protocol refuses `missing_declaration`/`missing-name` at the read. When a
+/// `true or` skips that read, it stays `ill_typed` (FSpec FR-006-AC-5).
+#[trace("FR-048-AC-4", "FR-513-AC-12", "FR-013-AC-3", "FSpec-FR-006-AC-5", "TC-1308")]
 #[test]
 fn spine_refuses_a_same_spelled_binder_and_an_other_protocol_read() {
+    use filament_exact::IllTypedCause;
     use fsl_semantics::check::{CheckCause, ProtocolAnchorCause, ShadowedDeclaration};
 
     let refusals = |protocols: &str| {
@@ -909,26 +911,64 @@ fn spine_refuses_a_same_spelled_binder_and_an_other_protocol_read() {
         assert_eq!(shadow.cause.cause(), Some("ambiguous-name"));
     }
 
-    let found = refusals(
-        "protocol First using Complete over (input: M::Widget) on origin {\n\
-           role R on M::Widget;\n\
-           run sequence Main { event Early by R as (rx: Plain) { true }; }\n\
-           finish End as (outcome: Boolean) { true };\n\
-         }\n\
-         protocol Second using Complete over (input: M::Widget) on origin {\n\
-           role R on M::Widget;\n\
-           run sequence Main { choice Pick by R visible () {\n\
-             case yes when { true or rx.ready } sequence Yes { }\n\
-             case no when { false } sequence No { } } }\n\
-           finish End as (outcome: Boolean) { true };\n\
-         }",
-    );
+    let other_protocol = |guard: &str| {
+        refusals(&format!(
+            "protocol First using Complete over (input: M::Widget) on origin {{\n\
+               role R on M::Widget;\n\
+               run sequence Main {{ event Early by R as (rx: Plain) {{ true }}; }}\n\
+               finish End as (outcome: Boolean) {{ true }};\n\
+             }}\n\
+             protocol Second using Complete over (input: M::Widget) on origin {{\n\
+               role R on M::Widget;\n\
+               run sequence Main {{ choice Pick by R visible () {{\n\
+                 case yes when {{ {guard} }} sequence Yes {{ }}\n\
+                 case no when {{ false }} sequence No {{ }} }} }}\n\
+               finish End as (outcome: Boolean) {{ true }};\n\
+             }}"
+        ))
+    };
+
+    // A reached read of a name bound only in the other protocol refuses
+    // `missing-name` at the read.
+    let found = other_protocol("rx.ready or true");
     assert!(
         found.iter().any(|refusal| {
             refusal.cause.code().as_str() == "missing_declaration"
                 && refusal.cause.cause() == Some("missing-name")
         }),
         "the other-protocol read refuses missing-name: {found:?}"
+    );
+
+    // FSpec FR-006-AC-5: the same read in an operand a `true or` skips stays
+    // `ill_typed`, so the type-judgment refusal fires first there.
+    let skipped = other_protocol("true or rx.ready");
+    let typed = skipped.iter().find(|refusal| {
+        matches!(
+            refusal.cause.as_ref(),
+            CheckCause::ProtocolAnchor(cause)
+                if matches!(cause.as_ref(), ProtocolAnchorCause::SlotClause { cause, .. }
+                    if matches!(cause.as_ref(),
+                        CheckCause::IllTyped(IllTypedCause::TypeMismatch)))
+        )
+    });
+    let typed = typed
+        .unwrap_or_else(|| panic!("the skipped other-protocol read stays ill_typed: {skipped:?}"));
+    let CheckCause::ProtocolAnchor(anchor) = typed.cause.as_ref() else {
+        unreachable!("matched above");
+    };
+    let ProtocolAnchorCause::SlotClause { span, .. } = anchor.as_ref() else {
+        unreachable!("matched above");
+    };
+    assert_eq!(
+        span.end - span.start,
+        "rx".len(),
+        "the refusal is located at the `rx` read: {typed:?}"
+    );
+    assert!(
+        skipped
+            .iter()
+            .all(|refusal| refusal.cause.cause() != Some("missing-name")),
+        "the typing refusal fires first, so no missing-name is reported: {skipped:?}"
     );
 }
 

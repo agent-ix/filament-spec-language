@@ -264,7 +264,7 @@ pub(crate) fn is_refuted(record: &AnalyzeRecord) -> bool {
 }
 
 /// The exact initial value in an independently replayed reset-ratio subsystem.
-fn refuted_ratio_value(record: &AnalyzeRecord) -> Rational {
+pub(crate) fn refuted_ratio_value(record: &AnalyzeRecord) -> Rational {
     let replayed = record
         .probabilistic_counterexample
         .as_ref()

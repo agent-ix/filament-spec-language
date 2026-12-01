@@ -30,7 +30,7 @@ use super::{
     "FR-875-AC-9",
     "FR-875-AC-10"
 )]
-#[implements("FR-204-AC-46")]
+#[implements("FR-204-AC-46", "FSpec-FR-411-AC-12")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -75,7 +75,14 @@ pub(super) fn run(
                 EngineReport::Exact(Box::new(ExactReport::NoInstance))
             }
             Ok(super::on_each_instancing::OnEachInstances::Some) => {
-                super::reset_long_run::unavailable(subject)
+                super::reset_long_run::outside_stage(
+                    request,
+                    cancel,
+                    None,
+                    tamper_witness,
+                    work,
+                    subject,
+                )
             }
             Err(error) => failure(error, &limits, subject),
         };
