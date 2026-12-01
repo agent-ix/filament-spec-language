@@ -12,7 +12,7 @@ use serde_json::value::RawValue;
 use serde_json::Value;
 
 mod envelope;
-pub(super) use envelope::read_with_budget;
+pub(super) use envelope::{identity_with_budget, read_with_budget};
 pub use envelope::{
     read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
     GeneralLongRunDocument, ProbabilityLimitReading,

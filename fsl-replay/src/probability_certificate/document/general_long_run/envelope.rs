@@ -83,21 +83,107 @@ enum Realization {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Envelope {
+struct Envelope<
+    O = Objective,
+    V = WireValue,
+    R = WireRank,
+    P = long_run::WirePolicy,
+    C = long_run::Component,
+> {
     identity: WireIdentity,
-    objective: Objective,
+    objective: O,
     kind: String,
-    values: Vec<WireValue>,
+    values: Vec<V>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    ranking: Option<Vec<WireRank>>,
+    ranking: Option<Vec<R>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    policy: Option<Vec<long_run::WirePolicy>>,
+    policy: Option<Vec<P>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    components: Option<Vec<long_run::Component>>,
+    components: Option<Vec<C>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     realization: Option<Realization>,
     #[serde(skip_serializing_if = "Option::is_none")]
     conditional: Option<ProbabilityConditional>,
+}
+
+impl<O, V, R, P, C> Envelope<O, V, R, P, C> {
+    #[implements("FR-920-AC-12", "FR-921-AC-33", "FSpec-FR-725-AC-15")]
+    fn check_members(&self) -> Result<(), ProbabilityDocumentError> {
+        let flat = match self.kind.as_str() {
+            "long-run" => true,
+            "conditional" => false,
+            _ => return Err(ProbabilityDocumentError::MalformedMember("kind")),
+        };
+        for (present, member) in [
+            (self.ranking.is_some(), "ranking"),
+            (self.policy.is_some(), "policy"),
+            (self.components.is_some(), "components"),
+            (self.realization.is_some(), "realization"),
+        ] {
+            if flat && !present {
+                return Err(ProbabilityDocumentError::MissingMember(member));
+            }
+            if !flat && present {
+                return Err(ProbabilityDocumentError::MalformedMember(member));
+            }
+        }
+        if flat && self.conditional.is_some() {
+            return Err(ProbabilityDocumentError::MalformedMember("conditional"));
+        }
+        if !flat && self.conditional.is_none() {
+            return Err(ProbabilityDocumentError::MissingMember("conditional"));
+        }
+        if matches!(self.conditional, Some(ProbabilityConditional::Vacuous))
+            && !self.values.is_empty()
+        {
+            return Err(ProbabilityDocumentError::MalformedMember("values"));
+        }
+        Ok(())
+    }
+}
+
+/// Read identity and the outer closed member set before original instancing.
+/// Numerical rows and objective values remain unparsed raw JSON at this stage.
+#[implements("FR-921-AC-33", "FR-920-AC-12", "FSpec-FR-725-AC-15")]
+pub(in super::super) fn identity_with_budget(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut Meter,
+    storage: &mut u64,
+) -> Result<ObligationIdentity, ProbabilityDocumentError> {
+    let mut cx = Context {
+        limits,
+        cancel,
+        meter,
+        storage,
+    };
+    cx.work(bytes.len())?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
+        return Err(exceeded(
+            ProbabilityDocumentLimit::Bytes,
+            limits.bytes,
+            u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+        ));
+    }
+    cx.reserve(bytes.len().saturating_mul(8))?;
+    let wire: Envelope<Box<RawValue>, Box<RawValue>, Box<RawValue>, Box<RawValue>, Box<RawValue>> =
+        serde_json::from_slice(bytes).map_err(|_| ProbabilityDocumentError::Malformed)?;
+    wire.check_members()?;
+    let parsed = quire_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    if quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(limits.bytes))
+        .map_err(|_| ProbabilityDocumentError::Malformed)?
+        != bytes
+    {
+        return Err(ProbabilityDocumentError::Noncanonical);
+    }
+    Ok(ObligationIdentity::new(
+        fsl_foundation::node_wire::node_key_from_text(wire.identity.node_id.get())
+            .map_err(|_| ProbabilityDocumentError::Malformed)?,
+        wire.identity.model.map(crate::ModelIdentity::new),
+        wire.identity.ordinal,
+    ))
 }
 
 struct Context<'a> {
@@ -327,44 +413,7 @@ pub(in super::super) fn read_with_budget(
         return Err(ProbabilityDocumentError::Noncanonical);
     }
     let (optimization, scale) = check_metadata(&wire)?;
-    match wire.kind.as_str() {
-        "long-run" => {
-            for (present, member) in [
-                (wire.ranking.is_some(), "ranking"),
-                (wire.policy.is_some(), "policy"),
-                (wire.components.is_some(), "components"),
-                (wire.realization.is_some(), "realization"),
-            ] {
-                if !present {
-                    return Err(ProbabilityDocumentError::MissingMember(member));
-                }
-            }
-            if wire.conditional.is_some() {
-                return Err(ProbabilityDocumentError::MalformedMember("conditional"));
-            }
-        }
-        "conditional" => {
-            if wire.conditional.is_none() {
-                return Err(ProbabilityDocumentError::MissingMember("conditional"));
-            }
-            for (present, member) in [
-                (wire.ranking.is_some(), "ranking"),
-                (wire.policy.is_some(), "policy"),
-                (wire.components.is_some(), "components"),
-                (wire.realization.is_some(), "realization"),
-            ] {
-                if present {
-                    return Err(ProbabilityDocumentError::MalformedMember(member));
-                }
-            }
-            if matches!(wire.conditional, Some(ProbabilityConditional::Vacuous))
-                && !wire.values.is_empty()
-            {
-                return Err(ProbabilityDocumentError::MalformedMember("values"));
-            }
-        }
-        _ => return Err(ProbabilityDocumentError::MalformedMember("kind")),
-    }
+    wire.check_members()?;
     let identity = ObligationIdentity::new(
         fsl_foundation::node_wire::node_key_from_text(wire.identity.node_id.get())
             .map_err(|_| ProbabilityDocumentError::Malformed)?,
