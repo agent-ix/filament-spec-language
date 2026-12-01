@@ -6086,7 +6086,7 @@ fn emit_checked_protocol_results_impl(
         &ir_decodes,
         selections,
         limits,
-        !graph.protocol_order().is_empty(),
+        !graph.protocol_order().is_empty() || probe.repeated_read_index_rewrite(),
         None,
         probe,
     )
