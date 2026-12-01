@@ -9,6 +9,7 @@
 //! made here, only by the reader and [`super::Selection::check`].
 
 use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageEvidence};
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use super::selection::SelectionAxis;
@@ -155,18 +156,39 @@ fn clone(v: &Value) -> Value {
 }
 
 /// Rewrite every occurrence of the node id `from` as `to`.
+#[implements("FR-356-AC-10")]
 fn replace_id(v: &mut Value, from: &Value, to: &Value) {
-    if v == from {
-        *v = to.clone();
-        return;
+    struct Replace<'f> {
+        from: &'f Value,
+        to: &'f Value,
     }
-    match v {
-        Value::Array(items) => items.iter_mut().for_each(|item| replace_id(item, from, to)),
-        Value::Object(members) => members
-            .values_mut()
-            .for_each(|member| replace_id(member, from, to)),
-        _ => {}
+    impl<'a> filament_walk::Walk for Replace<'_> {
+        type Node = &'a mut Value;
+        type Frame = ();
+        type Stop = std::convert::Infallible;
+
+        fn enter(
+            &mut self,
+            v: &'a mut Value,
+            children: &mut filament_walk::Children<'_, &'a mut Value>,
+        ) -> std::ops::ControlFlow<Self::Stop> {
+            if v == self.from {
+                *v = self.to.clone();
+                return std::ops::ControlFlow::Continue(());
+            }
+            match v {
+                Value::Array(items) => children.extend(items.iter_mut()),
+                Value::Object(members) => children.extend(members.values_mut()),
+                _ => {}
+            }
+            std::ops::ControlFlow::Continue(())
+        }
+
+        fn exit(&mut self, (): ()) -> std::ops::ControlFlow<Self::Stop> {
+            std::ops::ControlFlow::Continue(())
+        }
     }
+    let std::ops::ControlFlow::Continue(()) = filament_walk::walk(&mut Replace { from, to }, v);
 }
 
 fn header_wire_version(v: &Value) -> Option<Made> {

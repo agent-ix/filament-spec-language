@@ -5,6 +5,7 @@ use super::{
     output::NativeResult, prepare_run_bytes, RequestOverrides, Result, RunCause, RunError,
     RunLimits, RunResult,
 };
+use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
@@ -974,27 +975,69 @@ fn value_invariant_items(
     }
 }
 
-#[ix_trace_rs::string_edge]
-fn contains_each(value: &Value) -> bool {
-    match value {
-        Value::Object(object) => object
-            .iter()
-            .any(|(key, child)| key == "each" || contains_each(child)),
-        Value::Array(values) => values.iter().any(contains_each),
-        _ => false,
+/// Every member, at any depth, of the JSON `value` keyed `each`.
+struct EachMembers {
+    /// How many were found.
+    count: usize,
+    /// Whether to stop at the first.
+    first: bool,
+}
+
+impl<'a> filament_walk::Walk for EachMembers {
+    type Node = &'a Value;
+    type Frame = ();
+    /// The first `each` member, when only the first is wanted.
+    type Stop = ();
+
+    #[ix_trace_rs::string_edge]
+    fn enter(
+        &mut self,
+        value: &'a Value,
+        children: &mut filament_walk::Children<'_, &'a Value>,
+    ) -> std::ops::ControlFlow<()> {
+        match value {
+            Value::Object(object) => {
+                for (key, child) in object {
+                    if key == "each" {
+                        self.count += 1;
+                        if self.first {
+                            return std::ops::ControlFlow::Break(());
+                        }
+                    }
+                    children.push(child);
+                }
+            }
+            Value::Array(values) => children.extend(values),
+            _ => {}
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+
+    fn exit(&mut self, (): ()) -> std::ops::ControlFlow<()> {
+        std::ops::ControlFlow::Continue(())
     }
 }
 
-#[ix_trace_rs::string_edge]
+#[implements("FR-356-AC-10")]
+fn contains_each(value: &Value) -> bool {
+    filament_walk::walk(
+        &mut EachMembers {
+            count: 0,
+            first: true,
+        },
+        value,
+    )
+    .is_break()
+}
+
+#[implements("FR-356-AC-10")]
 fn each_count(value: &Value) -> usize {
-    match value {
-        Value::Object(object) => object
-            .iter()
-            .map(|(key, child)| usize::from(key == "each") + each_count(child))
-            .sum(),
-        Value::Array(values) => values.iter().map(each_count).sum(),
-        _ => 0,
-    }
+    let mut members = EachMembers {
+        count: 0,
+        first: false,
+    };
+    let _ = filament_walk::walk(&mut members, value);
+    members.count
 }
 
 fn find_selector(value: &Value) -> Option<&str> {

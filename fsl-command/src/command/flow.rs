@@ -954,33 +954,45 @@ fn path_targets(
     ))
 }
 
+/// The first `limit` tuples of the product of `choices`, in lexicographic
+/// order of choice positions, counted as an odometer whose last dimension
+/// turns fastest.
+#[ix_trace_rs::implements("FR-356-AC-10")]
 fn product_limited(
     choices: &[Vec<Option<ClaimWitness>>],
     limit: usize,
 ) -> Vec<Vec<Option<ClaimWitness>>> {
-    fn append(
-        choices: &[Vec<Option<ClaimWitness>>],
-        index: usize,
-        current: &mut Vec<Option<ClaimWitness>>,
-        output: &mut Vec<Vec<Option<ClaimWitness>>>,
-        limit: usize,
-    ) {
+    let mut output = Vec::new();
+    if limit == 0 || choices.iter().any(Vec::is_empty) {
+        return output;
+    }
+    let mut positions = vec![0_usize; choices.len()];
+    loop {
+        output.push(
+            positions
+                .iter()
+                .zip(choices)
+                .map(|(&position, dimension)| dimension[position].clone())
+                .collect(),
+        );
         if output.len() == limit {
-            return;
+            return output;
         }
-        if index == choices.len() {
-            output.push(current.clone());
-            return;
-        }
-        for choice in &choices[index] {
-            current.push(choice.clone());
-            append(choices, index + 1, current, output, limit);
-            current.pop();
+        // Turn the odometer: the last dimension not at its end advances,
+        // and every dimension after it starts over.
+        let mut dimension = choices.len();
+        loop {
+            let Some(previous) = dimension.checked_sub(1) else {
+                return output;
+            };
+            dimension = previous;
+            positions[dimension] += 1;
+            if positions[dimension] < choices[dimension].len() {
+                break;
+            }
+            positions[dimension] = 0;
         }
     }
-    let mut output = Vec::new();
-    append(choices, 0, &mut Vec::new(), &mut output, limit);
-    output
 }
 
 fn rule_tuple_claim(index: usize, rule: &Rule, tuple: &RuleTuple) -> String {

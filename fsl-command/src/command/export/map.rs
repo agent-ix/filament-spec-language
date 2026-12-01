@@ -153,28 +153,47 @@ fn binding_reference(
 fn parameter_object_type(graph: &Graph<'_>, position: usize) -> Option<(String, String)> {
     let parameter = graph.node(position);
     let term = graph.package.term(&parameter.semantic_type)?;
+    /// The first reference to a model object type in `term`, in pre-order.
+    #[ix_trace_rs::implements("FR-356-AC-10")]
     fn object_reference<'a>(
         package: &'a CheckedPackageV2,
         term: &'a CheckedTerm,
     ) -> Option<&'a CheckedNodeId> {
-        match term {
-            CheckedTerm::Reference { target }
-                if package.node_kind(target)
-                    == Some(filament_contract_model::CheckedNodeKind::Model(
-                        filament_contract_model::ModelForm::ObjectType,
-                    )) =>
-            {
-                Some(target)
+        struct References<'p>(&'p CheckedPackageV2);
+        impl<'a> filament_walk::Walk for References<'a> {
+            type Node = &'a CheckedTerm;
+            type Frame = ();
+            type Stop = &'a CheckedNodeId;
+
+            fn enter(
+                &mut self,
+                term: &'a CheckedTerm,
+                children: &mut filament_walk::Children<'_, &'a CheckedTerm>,
+            ) -> std::ops::ControlFlow<&'a CheckedNodeId> {
+                match term {
+                    CheckedTerm::Reference { target }
+                        if self.0.node_kind(target)
+                            == Some(filament_contract_model::CheckedNodeKind::Model(
+                                filament_contract_model::ModelForm::ObjectType,
+                            )) =>
+                    {
+                        return std::ops::ControlFlow::Break(target);
+                    }
+                    CheckedTerm::Application { arguments, .. }
+                    | CheckedTerm::Aggregate {
+                        members: arguments, ..
+                    } => children.extend(arguments),
+                    CheckedTerm::Binding { value, .. } => children.push(value.as_ref()),
+                    _ => {}
+                }
+                std::ops::ControlFlow::Continue(())
             }
-            CheckedTerm::Application { arguments, .. }
-            | CheckedTerm::Aggregate {
-                members: arguments, ..
-            } => arguments
-                .iter()
-                .find_map(|argument| object_reference(package, argument)),
-            CheckedTerm::Binding { value, .. } => object_reference(package, value),
-            _ => None,
+
+            fn exit(&mut self, (): ()) -> std::ops::ControlFlow<&'a CheckedNodeId> {
+                std::ops::ControlFlow::Continue(())
+            }
         }
+        filament_walk::walk(&mut References(package), term).break_value()
     }
     let target = object_reference(graph.package, term)?;
     let position = graph.position(target)?;

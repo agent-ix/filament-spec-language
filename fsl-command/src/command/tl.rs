@@ -12,6 +12,7 @@ use fsl_replay::spine::{TemporalValuation, TlClosure, TlSupport, TlTarget, TlUnm
 use fsl_semantics::check::{
     BinaryTemporal, CheckedInterval, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
+use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
 use super::wire::tl_lowering_result::{
@@ -755,77 +756,205 @@ impl Lowered<'_> {
     }
 
     /// Lower node `id` of `formula`, each `holds` leaf one proposition
-    /// named by its canonical checked-expression label.
+    /// named by its canonical checked-expression label. Nodes are checked
+    /// in pre-order and pushed after their operands.
+    #[implements("FR-356-AC-10")]
     fn lower(
         &mut self,
         nodes: &[FormulaNode],
         id: FormulaNodeId,
         labels: &std::collections::BTreeMap<FormulaNodeId, String>,
     ) -> std::result::Result<NodeId, String> {
-        let node = nodes
-            .get(id.index())
-            .ok_or_else(|| "formula node in range".to_owned())?;
-        let kind = match node {
-            FormulaNode::Constant(true) => NodeKind::True,
-            FormulaNode::Constant(false) => NodeKind::False,
-            FormulaNode::Holds { .. } => {
-                let identity = self
-                    .atom_identities
-                    .map(|identities| {
-                        identities
-                            .get(&id)
-                            .ok_or_else(|| "holds atom has a producer-assigned identity".to_owned())
-                    })
-                    .transpose()?;
-                let index = match self.atoms.iter().position(|(atom, _)| {
-                    match (self.atom_identities, identity) {
-                        (Some(identities), Some(identity)) => {
-                            identities.get(atom) == Some(identity)
-                        }
-                        (None, None) => *atom == id,
-                        _ => false,
-                    }
+        let mut lower = Lower {
+            lowered: self,
+            nodes,
+            labels,
+            lowered_ids: Vec::new(),
+        };
+        if let std::ops::ControlFlow::Break(error) = filament_walk::walk(&mut lower, id) {
+            return Err(error);
+        }
+        lower
+            .lowered_ids
+            .pop()
+            .ok_or_else(|| "formula node in range".to_owned())
+    }
+
+    /// The proposition of the `holds` node `id`, added to the atoms the
+    /// first time its identity is seen.
+    fn proposition(
+        &mut self,
+        id: FormulaNodeId,
+        labels: &std::collections::BTreeMap<FormulaNodeId, String>,
+    ) -> std::result::Result<NodeKind, String> {
+        let identity = self
+            .atom_identities
+            .map(|identities| {
+                identities
+                    .get(&id)
+                    .ok_or_else(|| "holds atom has a producer-assigned identity".to_owned())
+            })
+            .transpose()?;
+        let index =
+            match self
+                .atoms
+                .iter()
+                .position(|(atom, _)| match (self.atom_identities, identity) {
+                    (Some(identities), Some(identity)) => identities.get(atom) == Some(identity),
+                    (None, None) => *atom == id,
+                    _ => false,
                 }) {
-                    Some(index) => index,
-                    None => {
-                        let text = labels
-                            .get(&id)
-                            .ok_or_else(|| "holds atom has a checked condition label".to_owned())?;
-                        self.atoms.push((id, text.clone()));
-                        self.atoms.len() - 1
-                    }
-                };
-                NodeKind::Proposition {
-                    proposition: PropositionId(
-                        u32::try_from(index).map_err(|_| "too many atoms".to_owned())?,
-                    ),
+                Some(index) => index,
+                None => {
+                    let text = labels
+                        .get(&id)
+                        .ok_or_else(|| "holds atom has a checked condition label".to_owned())?;
+                    self.atoms.push((id, text.clone()));
+                    self.atoms.len() - 1
                 }
-            }
+            };
+        Ok(NodeKind::Proposition {
+            proposition: PropositionId(
+                u32::try_from(index).map_err(|_| "too many atoms".to_owned())?,
+            ),
+        })
+    }
+}
+
+/// What a formula node lowers to once its operands are lowered.
+enum Lowering {
+    Leaf(NodeKind),
+    Not,
+    And,
+    Or,
+    Implies,
+    Unary(UnaryTemporal, Interval),
+    Binary(BinaryTemporal, Interval),
+}
+
+/// [`Lowered::lower`]'s walk: each exited node's lowered id is pushed on
+/// `lowered_ids`, from which its parent takes its operands.
+struct Lower<'l, 'a> {
+    lowered: &'l mut Lowered<'a>,
+    nodes: &'l [FormulaNode],
+    labels: &'l std::collections::BTreeMap<FormulaNodeId, String>,
+    lowered_ids: Vec<NodeId>,
+}
+
+impl Lower<'_, '_> {
+    fn operand(&mut self) -> std::result::Result<NodeId, String> {
+        self.lowered_ids
+            .pop()
+            .ok_or_else(|| "formula node in range".to_owned())
+    }
+}
+
+impl filament_walk::Walk for Lower<'_, '_> {
+    type Node = FormulaNodeId;
+    type Frame = Lowering;
+    type Stop = String;
+
+    fn enter(
+        &mut self,
+        id: FormulaNodeId,
+        children: &mut filament_walk::Children<'_, FormulaNodeId>,
+    ) -> std::ops::ControlFlow<String, Lowering> {
+        let flow = |result: std::result::Result<Lowering, String>| match result {
+            Ok(lowering) => std::ops::ControlFlow::Continue(lowering),
+            Err(error) => std::ops::ControlFlow::Break(error),
+        };
+        let Some(node) = self.nodes.get(id.index()) else {
+            return flow(Err("formula node in range".to_owned()));
+        };
+        flow(match node {
+            FormulaNode::Constant(true) => Ok(Lowering::Leaf(NodeKind::True)),
+            FormulaNode::Constant(false) => Ok(Lowering::Leaf(NodeKind::False)),
+            FormulaNode::Holds { .. } => self
+                .lowered
+                .proposition(id, self.labels)
+                .map(Lowering::Leaf),
             FormulaNode::Aggregate { .. } => {
-                return Err("a window aggregate atom has no TL atom".to_owned());
+                Err("a window aggregate atom has no TL atom".to_owned())
             }
-            FormulaNode::Not(operand) => NodeKind::Not {
-                operand: self.lower(nodes, *operand, labels)?,
-            },
-            FormulaNode::And(left, right) => NodeKind::And {
-                left: self.lower(nodes, *left, labels)?,
-                right: self.lower(nodes, *right, labels)?,
-            },
-            FormulaNode::Or(left, right) => NodeKind::Or {
-                left: self.lower(nodes, *left, labels)?,
-                right: self.lower(nodes, *right, labels)?,
-            },
-            FormulaNode::Implies(left, right) => NodeKind::Implies {
-                left: self.lower(nodes, *left, labels)?,
-                right: self.lower(nodes, *right, labels)?,
-            },
+            FormulaNode::Not(operand) => {
+                children.push(*operand);
+                Ok(Lowering::Not)
+            }
+            FormulaNode::And(left, right) => {
+                children.extend([*left, *right]);
+                Ok(Lowering::And)
+            }
+            FormulaNode::Or(left, right) => {
+                children.extend([*left, *right]);
+                Ok(Lowering::Or)
+            }
+            FormulaNode::Implies(left, right) => {
+                children.extend([*left, *right]);
+                Ok(Lowering::Implies)
+            }
             FormulaNode::Unary {
                 operator,
                 interval,
                 operand,
-            } => {
-                let interval = Self::interval(interval.as_ref())?;
-                let operand = self.lower(nodes, *operand, labels)?;
+            } => Lowered::interval(interval.as_ref()).map(|interval| {
+                children.push(*operand);
+                Lowering::Unary(*operator, interval)
+            }),
+            FormulaNode::Binary {
+                operator,
+                interval,
+                left,
+                right,
+            } => Lowered::interval(interval.as_ref()).map(|interval| {
+                children.extend([*left, *right]);
+                Lowering::Binary(*operator, interval)
+            }),
+        })
+    }
+
+    fn exit(&mut self, lowering: Lowering) -> std::ops::ControlFlow<String> {
+        match self.kind(lowering).and_then(|kind| self.lowered.push(kind)) {
+            Ok(id) => {
+                self.lowered_ids.push(id);
+                std::ops::ControlFlow::Continue(())
+            }
+            Err(error) => std::ops::ControlFlow::Break(error),
+        }
+    }
+}
+
+impl Lower<'_, '_> {
+    /// The lowered kind of an exited node, its operands taken from
+    /// `lowered_ids`.
+    fn kind(&mut self, lowering: Lowering) -> std::result::Result<NodeKind, String> {
+        Ok(match lowering {
+            Lowering::Leaf(kind) => kind,
+            Lowering::Not => NodeKind::Not {
+                operand: self.operand()?,
+            },
+            Lowering::And => {
+                let right = self.operand()?;
+                NodeKind::And {
+                    left: self.operand()?,
+                    right,
+                }
+            }
+            Lowering::Or => {
+                let right = self.operand()?;
+                NodeKind::Or {
+                    left: self.operand()?,
+                    right,
+                }
+            }
+            Lowering::Implies => {
+                let right = self.operand()?;
+                NodeKind::Implies {
+                    left: self.operand()?,
+                    right,
+                }
+            }
+            Lowering::Unary(operator, interval) => {
+                let operand = self.operand()?;
                 match operator {
                     UnaryTemporal::Eventually => NodeKind::Future { interval, operand },
                     UnaryTemporal::Always => NodeKind::Globally { interval, operand },
@@ -833,15 +962,9 @@ impl Lowered<'_> {
                     UnaryTemporal::Historically => NodeKind::Historically { interval, operand },
                 }
             }
-            FormulaNode::Binary {
-                operator,
-                interval,
-                left,
-                right,
-            } => {
-                let interval = Self::interval(interval.as_ref())?;
-                let left = self.lower(nodes, *left, labels)?;
-                let right = self.lower(nodes, *right, labels)?;
+            Lowering::Binary(operator, interval) => {
+                let right = self.operand()?;
+                let left = self.operand()?;
                 match operator {
                     BinaryTemporal::Until => NodeKind::Until {
                         interval,
@@ -865,8 +988,7 @@ impl Lowered<'_> {
                     },
                 }
             }
-        };
-        self.push(kind)
+        })
     }
 }
 
@@ -941,74 +1063,136 @@ fn infinite_node(node: &Node) -> InfiniteNode {
 }
 
 /// The display form of node `id` of `nodes`: `G[0,3] p0`, `(p0 U[0,2] p1)`.
+/// A node out of range displays as nothing.
+#[implements("FR-356-AC-10")]
 fn display(nodes: &[Node], id: NodeId) -> String {
-    let Some(node) = usize::try_from(id.0)
-        .ok()
-        .and_then(|index| nodes.get(index))
-    else {
-        return String::new();
-    };
-    let unary = |symbol: &str, interval: Interval, operand: NodeId| {
-        format!(
-            "{symbol}{} {}",
-            display_interval(interval),
-            display(nodes, operand)
-        )
-    };
-    let binary = |symbol: String, left: NodeId, right: NodeId| {
-        format!(
-            "({} {symbol} {})",
-            display(nodes, left),
-            display(nodes, right)
-        )
-    };
-    match node.kind {
-        NodeKind::False => "false".to_owned(),
-        NodeKind::True => "true".to_owned(),
-        NodeKind::Proposition { proposition } => format!("p{}", proposition.0),
-        NodeKind::Not { operand } => format!("!{}", display(nodes, operand)),
-        NodeKind::And { left, right } => binary("&".to_owned(), left, right),
-        NodeKind::Or { left, right } => binary("|".to_owned(), left, right),
-        NodeKind::Implies { left, right } => binary("->".to_owned(), left, right),
-        NodeKind::Equivalent { left, right } => binary("<->".to_owned(), left, right),
-        NodeKind::Future {
-            interval: at,
-            operand,
-        } => unary("F", at, operand),
-        NodeKind::Globally {
-            interval: at,
-            operand,
-        } => unary("G", at, operand),
-        NodeKind::Once {
-            interval: at,
-            operand,
-        } => unary("O", at, operand),
-        NodeKind::Historically {
-            interval: at,
-            operand,
-        } => unary("H", at, operand),
-        NodeKind::StrongPrevious { operand } => format!("Y {}", display(nodes, operand)),
-        NodeKind::Until {
-            interval: at,
-            left,
-            right,
-        } => binary(format!("U{}", display_interval(at)), left, right),
-        NodeKind::Release {
-            interval: at,
-            left,
-            right,
-        } => binary(format!("R{}", display_interval(at)), left, right),
-        NodeKind::Since {
-            interval: at,
-            left,
-            right,
-        } => binary(format!("S{}", display_interval(at)), left, right),
-        NodeKind::Triggered {
-            interval: at,
-            left,
-            right,
-        } => binary(format!("T{}", display_interval(at)), left, right),
+    /// A node still to write, or text between its operands.
+    enum Piece {
+        Formula(NodeId),
+        Text(String),
     }
+    struct Display<'n> {
+        nodes: &'n [Node],
+        text: String,
+    }
+    impl filament_walk::Walk for Display<'_> {
+        type Node = Piece;
+        type Frame = ();
+        type Stop = std::convert::Infallible;
+
+        fn enter(
+            &mut self,
+            piece: Piece,
+            children: &mut filament_walk::Children<'_, Piece>,
+        ) -> std::ops::ControlFlow<Self::Stop> {
+            let id = match piece {
+                Piece::Formula(id) => id,
+                Piece::Text(text) => {
+                    self.text.push_str(&text);
+                    return std::ops::ControlFlow::Continue(());
+                }
+            };
+            let Some(node) = usize::try_from(id.0)
+                .ok()
+                .and_then(|index| self.nodes.get(index))
+            else {
+                return std::ops::ControlFlow::Continue(());
+            };
+            let mut binary = |symbol: String, left: NodeId, right: NodeId| {
+                children.extend([
+                    Piece::Text("(".to_owned()),
+                    Piece::Formula(left),
+                    Piece::Text(format!(" {symbol} ")),
+                    Piece::Formula(right),
+                    Piece::Text(")".to_owned()),
+                ]);
+            };
+            let (prefix, operand) = match node.kind {
+                NodeKind::False => ("false".to_owned(), None),
+                NodeKind::True => ("true".to_owned(), None),
+                NodeKind::Proposition { proposition } => (format!("p{}", proposition.0), None),
+                NodeKind::Not { operand } => ("!".to_owned(), Some(operand)),
+                NodeKind::And { left, right } => {
+                    binary("&".to_owned(), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Or { left, right } => {
+                    binary("|".to_owned(), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Implies { left, right } => {
+                    binary("->".to_owned(), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Equivalent { left, right } => {
+                    binary("<->".to_owned(), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Future {
+                    interval: at,
+                    operand,
+                } => (format!("F{} ", display_interval(at)), Some(operand)),
+                NodeKind::Globally {
+                    interval: at,
+                    operand,
+                } => (format!("G{} ", display_interval(at)), Some(operand)),
+                NodeKind::Once {
+                    interval: at,
+                    operand,
+                } => (format!("O{} ", display_interval(at)), Some(operand)),
+                NodeKind::Historically {
+                    interval: at,
+                    operand,
+                } => (format!("H{} ", display_interval(at)), Some(operand)),
+                NodeKind::StrongPrevious { operand } => ("Y ".to_owned(), Some(operand)),
+                NodeKind::Until {
+                    interval: at,
+                    left,
+                    right,
+                } => {
+                    binary(format!("U{}", display_interval(at)), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Release {
+                    interval: at,
+                    left,
+                    right,
+                } => {
+                    binary(format!("R{}", display_interval(at)), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Since {
+                    interval: at,
+                    left,
+                    right,
+                } => {
+                    binary(format!("S{}", display_interval(at)), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Triggered {
+                    interval: at,
+                    left,
+                    right,
+                } => {
+                    binary(format!("T{}", display_interval(at)), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+            };
+            self.text.push_str(&prefix);
+            children.extend(operand.map(Piece::Formula));
+            std::ops::ControlFlow::Continue(())
+        }
+
+        fn exit(&mut self, (): ()) -> std::ops::ControlFlow<Self::Stop> {
+            std::ops::ControlFlow::Continue(())
+        }
+    }
+    let mut display = Display {
+        nodes,
+        text: String::new(),
+    };
+    let std::ops::ControlFlow::Continue(()) = filament_walk::walk(&mut display, Piece::Formula(id));
+    display.text
 }
 
 fn display_interval(interval: Interval) -> String {
