@@ -737,7 +737,7 @@ fn package_until_roles_preserve_predicate_enabledness() {
     for (predicate, expected, changes) in [
         ("Worker.v >= 0", "refuted", false),
         ("Worker.v < 0", "proved", false),
-        ("Worker.v = 0", "refuted", true),
+        ("worker_is_zero(Worker.v)", "refuted", true),
     ] {
         let ws = Workspace::new(&format!("package-until-role-{expected}-{changes}"));
         let controls = if changes {
@@ -760,7 +760,8 @@ fn package_until_roles_preserve_predicate_enabledness() {
                 "program.fsl",
                 unit.replace(
                     "protocol Flow",
-                    "post WorkerChanged using v on M::Cell::inc { self.v = 1 } protocol Flow",
+                    "function worker_is_zero using v(x: Int[0, 3]): Boolean pure { x = 0 }
+                     post WorkerChanged using v on M::Cell::inc { self.v = 1 } protocol Flow",
                 )
                 .as_bytes(),
             );
@@ -863,7 +864,7 @@ fn package_until_footprints_read_the_full_universe_and_captured_population() {
     let path = workflow_roles_request(
         &ws,
         2,
-        "until(Worker.v >= 0 and present(lookup<M::Cell>(M::cells, j) absent empty))",
+        "until(worker_nonnegative(Worker.v) and present(lookup<M::Cell>(M::cells, j) absent empty))",
         false,
         &controls,
         "closing",
@@ -874,6 +875,11 @@ fn package_until_footprints_read_the_full_universe_and_captured_population() {
         unit.replace(
             "role Planning on M::Cell;",
             "capture j: Reference<M::Cell> = k; role Planning on M::Cell;",
+        )
+        .replace(
+            "protocol Flow",
+            "function worker_nonnegative using v(x: Int[0, 3]): Boolean pure { x >= 0 }
+             protocol Flow",
         )
         .as_bytes(),
     );
@@ -3101,7 +3107,7 @@ fn package_send_preserves_bounded_tally_projection() {
 
 /// A compact package frame treats only the real over binder as receiver;
 /// an aliased capture instead reads every matching object, even at slot 0.
-#[trace("TC-2958", "FR-940-AC-6", "FR-220", "FR-155", "FSpec-FR-425")]
+#[trace("TC-2958", "FR-940-AC-6", "FR-220-AC-15", "FR-155", "FSpec-FR-425")]
 #[test]
 fn package_parallel_send_preserves_weak_model_reads() {
     use fsl_eval::simulation::protocol::{Ra, Tso};
@@ -3119,7 +3125,7 @@ fn package_parallel_send_preserves_weak_model_reads() {
                 channel_send(
                     "Read",
                     "observed_payload",
-                    &format!("observed_payload.n <= {binder}.v")
+                    &format!("payload_fits(observed_payload.n, {binder}.v)")
                 ),
             );
             let model = finite_channel_model();
@@ -3141,7 +3147,11 @@ fn package_parallel_send_preserves_weak_model_reads() {
                 unit.replace("role Planning", &format!("{captures} role Planning"))
                     .replace(
                         "protocol Flow",
-                        &format!("{} protocol Flow", crate::fill::contracts("true")),
+                        &format!(
+                            "function payload_fits using v(n: Int[0, 3], value: Int[0, 3]): Boolean pure {{ n <= value }}
+                             {} protocol Flow",
+                            crate::fill::contracts("true"),
+                        ),
                     )
                     .as_bytes(),
             );
