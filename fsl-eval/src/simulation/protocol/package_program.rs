@@ -784,10 +784,7 @@ impl<'a> PackageProtocolProgram<'a> {
                         ParallelJoinPolicy::All => CheckedJoinPolicy::All,
                         ParallelJoinPolicy::Any => CheckedJoinPolicy::Any,
                         ParallelJoinPolicy::Quorum => CheckedJoinPolicy::Quorum(
-                            join.quorum
-                                .ok_or(PackageProgramRefusal::UnknownControl)?
-                                .try_into()
-                                .map_err(|_| PackageProgramRefusal::UnknownControl)?,
+                            join.quorum.ok_or(PackageProgramRefusal::UnknownControl)?,
                         ),
                         ParallelJoinPolicy::Predicate => {
                             return Err(PackageProgramRefusal::Unsupported(control.operation));

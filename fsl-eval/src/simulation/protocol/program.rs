@@ -1475,6 +1475,15 @@ impl<'a> Program<'a> {
                 let operation = package
                     .operation_ref(control.id)
                     .map_err(|_| ProtocolRefusal::fault("a-package-attempt-resolves"))?;
+                let binds = binds.filter(|slot| {
+                    model
+                        .input()
+                        .operations
+                        .declared_by(operation.declaring.clone())
+                        .iter()
+                        .find(|declaration| declaration.name() == operation.name)
+                        .is_some_and(|declaration| declaration.result() == binder_types.get(*slot))
+                });
                 attempts.insert(
                     control.id,
                     Attempt {

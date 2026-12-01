@@ -341,6 +341,7 @@ impl<'p> Reader<'p> {
             ControlBody::Attempt { .. }
             | ControlBody::Recommend { .. }
             | ControlBody::Effect { .. }
+            | ControlBody::Event { .. }
             | ControlBody::Check { .. }
             | ControlBody::Fence { .. } => {
                 let operation = control_operation(node)?;
