@@ -463,13 +463,16 @@ identity is used as bytes, in keys, orderings and certificate policy choices,
 those bytes are the FR-181 identity above and carry the qualified-name string.
 
 The observed model step of a clause request, the reference codec's transition
-restore, the temporal counterexample reader and the certificate
-source-transition reader (certificate edges and templates, and a source step of
-a native run result's model arm, FR-267) SHALL each read the member by one rule:
+restore, the temporal counterexample reader, the task-product and graph-evidence
+readers, the replay, the certificate source-transition reader (certificate edges
+and templates) and the source step of a native run result's model arm (FR-267)
+SHALL each read the member by one rule:
 
-- a qualified-name URI matching a source operation in the checked package is
-  resolved to that operation's declaration key and identity text;
-- any other non-empty string, including one spelled `true`, `false`, `null`, as
+- with the checked package, a qualified-name URI matching a source operation
+  is resolved to that operation's declaration key and identity text;
+- with the checked package, an `ix://` string that names no operation of the
+  checked subject, or names operations of two packages, is refused;
+- otherwise any other non-empty string, including one spelled `true`, `false`, `null`, as
   a number or as an array, is a name, and the identity text is that string's
   JCS text;
 - the empty string, which is no name, and the identity text of the empty string
@@ -479,6 +482,15 @@ a native run result's model arm, FR-267) SHALL each read the member by one rule:
 A declaration identity text is not written on the wire. Resolving a URI
 against the checked package therefore distinguishes an operation declaration
 from a name and restores its exact package-qualified internal identity.
+
+A reader that holds the checked package (the temporal counterexample reader, the
+task-product reader, the graph-evidence reader, the replay and the reference
+codec over a model) resolves the written node URI to the declaration identity
+text and refuses a URI that names no operation of the checked subject. A reader
+without a package (the certificate source-transition reader and the native run
+result's model arm) reads the URI as a name. That is sound because certificate
+comparisons go by wire spelling, so the URI and the declaration identity text of
+one operation compare equal.
 
 A value domain is: `Boolean`, `false` then `true`; `Int[lower, upper]`,
 every integer in the range; `Option<T>`, absent then each value of `T`;
@@ -1008,8 +1020,8 @@ identity text of operation `op`.
 | FR-120-AC-36 | For an argument vector, candidate and evaluated result pair, a metered fixture observes exactly one additional cumulative work unit apiece, beyond its existing clause work; an operation with no result adds no pair charge. A local `max_candidates` denial remains `MaxCandidates` even when the same candidate unit would also exceed cumulative work; a cumulative denial with local capacity remaining names `EvaluationMeter { counter: work_units }`. Cancellation during candidate generation returns the existing cancelled stop before another candidate is generated, and no stopped expansion supplies a completed partial successor set. | Test |
 | FR-120-AC-37 | For package `test/no-initial`, whose successful `NoInitial` model declares only population `cells` of object type `ix://test/no-initial/Cell` with `value: Int[0,1]`, the Cell declaration's model node key is `{package:"test/no-initial",path:["model","object_type","ix://test/no-initial/Cell"],ordinal:0}` by FR-322. A current `universe_snapshot` with `cells` complete and keys `{c1,c2}`, and an empty initial-snapshot list, defines exactly the four complete initial states `((c1,0),(c2,0))`, `((c1,0),(c2,1))`, `((c1,1),(c2,0))` and `((c1,1),(c2,1))`; it creates no other key or population. | Test (TC-3018) |
 | FR-120-AC-38 | In a separate `test/no-initial` refusal fixture whose model declares `cells` of object type `ix://test/no-initial/Cell` followed by `unbounded_cells` of distinct object type `ix://test/no-initial/UnboundedCell`, both with `value: Int[0,1]`, a current snapshot with `cells` complete for `{c1,c2}` and `unbounded_cells` `complete: false` leaves only the latter root as `Population(None)`. Its declaration node id is `{package:"test/no-initial",path:["relation","population","ix://test/no-initial/unbounded_cells"],ordinal:0}` and its `DomainKey::Population` is `{member_type:{package:"test/no-initial",path:["model","object_type","ix://test/no-initial/UnboundedCell"],ordinal:0},ordinal:1}`. `explore_model` and `sample_model` return `NotSimulated::RequiresBound` naming that key before any state is expanded. | Test (TC-3018) |
-| FR-120-AC-39 | The observed model step of a clause request, the reference codec's transition restore and the temporal counterexample reader each read an `operation` string spelled `true`, `false`, `null`, `1`, `[1]` or `ix://a/b/C/d` as a name, with that string's JCS text as the identity text; each refuses an empty string, the string `""` (quotes included), and a boolean, number, array or object member. Each also refuses a transition that lacks `receiver` or `arguments`, or whose `receiver` is neither `null` nor an object. | Test (TC-471) |
-| FR-120-AC-40 | Every writer of a written transition—temporal counterexample steps, task transitions, certificate edges and verdicts, cause identities, the reference codec's transition encoder and a simulation item's trace steps—writes the `node` URI of `test/counters/Counter/increment` as `operation`; the name identity `"tick"` (quotes included) is written `tick`. The certificate source-transition reader, the temporal counterexample reader and the codec's transition restore resolve the URI back to the same declaration identity text; `tick` reads back as `"tick"` with its quotes. The name identity `"Cell::set"` is written `Cell::set` and reads back as itself, and a name identity whose content is itself an identity text, `"{}"`, is written as the identity text. The certificate source-transition reader reads `true`, `false`, `null`, `1` and `[1]` as names and refuses an object, boolean, number or array member. | Test (TC-471) |
+| FR-120-AC-39 | Each reader of an operation string that has no checked package (the observed model step of a clause request, the certificate source-transition reader and the native run result's model arm), and the reference codec's transition restore and the temporal counterexample reader over no package, read an `operation` string spelled `true`, `false`, `null`, `1`, `[1]` or `ix://a/b/C/d` as a name, with that string's JCS text as the identity text; each refuses an empty string, the string `""` (quotes included), and a boolean, number, array or object member. Each also refuses a transition that lacks `receiver` or `arguments`, or whose `receiver` is neither `null` nor an object. | Test (TC-471) |
+| FR-120-AC-40 | Every writer of a written transition—temporal counterexample steps, task transitions, certificate edges and verdicts, cause identities, the reference codec's transition encoder and a simulation item's trace steps—writes the `node` URI of `test/counters/Counter/increment` as `operation`; the name identity `"tick"` (quotes included) is written `tick`. The temporal counterexample reader, the task-product reader and the codec's transition restore, each holding the checked package, resolve the URI back to the same declaration identity text and refuse an `ix://` string that names no operation of the checked subject; the certificate source-transition reader and the native run result's model arm hold no package and read the URI as a name, and the two spellings of one operation compare equal by wire spelling; `tick` reads back as `"tick"` with its quotes. The name identity `"Cell::set"` is written `Cell::set` and reads back as itself, and a name identity whose content is itself an identity text, `"{}"`, is written as the identity text. The certificate source-transition reader reads `true`, `false`, `null`, `1` and `[1]` as names and refuses an object, boolean, number or array member. | Test (TC-471) |
 | FR-120-AC-41 | Each scheduled identity in a probabilistic counterexample's witness scheduler writes `operation` as one string by the same rule: the node URI of its operation declaration, and the name identity `"tick"` as `tick`. | Test (TC-471) |
 
 ## Dependencies
