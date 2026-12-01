@@ -120,6 +120,150 @@ pub proof fn lemma_saturated_product_composition(product: int, factor: int)
     }
 }
 
+/// Factor at zero-based position `position` in the production arrangements
+/// loop, which starts at `base` and decrements after each multiplication.
+pub open spec fn arrangements_factor(base: nat, position: nat) -> int {
+    (base as int) - (position as int)
+}
+
+/// Exact mathematical arrangements product `P(base, length)` in the same
+/// left-fold order as the production loop: each step appends the next factor
+/// `base - (length - 1)`. The out-of-domain case is zero. The result is an
+/// `int`, so the reference keeps the exact value beyond u128 saturation.
+pub open spec fn arrangements_product(base: nat, length: nat) -> int
+    decreases length,
+{
+    if length == 0 {
+        1
+    } else if length > base {
+        0
+    } else {
+        arrangements_product(base, ((length as int) - 1) as nat)
+            * arrangements_factor(base, ((length as int) - 1) as nat)
+    }
+}
+
+/// Saturated left fold in production order: start at one, multiply by `base`,
+/// then by each decreasing factor. The complete domain is retained.
+pub open spec fn saturated_arrangements_production_fold(base: nat, length: nat) -> int
+    decreases length,
+{
+    if length == 0 {
+        1
+    } else if length > base {
+        0
+    } else {
+        saturate_u128(
+            saturated_arrangements_production_fold(base, ((length as int) - 1) as nat)
+                * arrangements_factor(base, ((length as int) - 1) as nat),
+        )
+    }
+}
+
+proof fn lemma_arrangements_product_nonnegative(base: nat, length: nat)
+    ensures
+        arrangements_product(base, length) >= 0,
+    decreases length,
+{
+    if length == 0 || length > base {
+    } else {
+        assert(length > 0);
+        assert((length as int) - 1 >= 0);
+        lemma_arrangements_product_nonnegative(
+            base,
+            ((length as int) - 1) as nat,
+        );
+        assert(arrangements_factor(base, ((length as int) - 1) as nat) > 0);
+        assert(arrangements_product(base, length)
+            == arrangements_product(
+                base,
+                ((length as int) - 1) as nat,
+            ) * arrangements_factor(base, ((length as int) - 1) as nat));
+        assert(arrangements_product(base, length) >= 0) by (nonlinear_arith)
+            requires
+                arrangements_product(
+                    base,
+                    ((length as int) - 1) as nat,
+                ) >= 0,
+                arrangements_factor(base, ((length as int) - 1) as nat) > 0,
+        ;
+    }
+}
+
+/// The production-order saturated fold equals saturation of the exact
+/// arrangements product for every natural pair, including all u128 inputs.
+/// This covers length zero, base zero/one, `length > base`, and overflow
+/// without restricting either input.
+pub proof fn lemma_arrangements_fold_matches_product(base: nat, length: nat)
+    ensures
+        saturated_arrangements_production_fold(base, length)
+            == saturate_u128(arrangements_product(base, length)),
+    decreases length,
+{
+    if length == 0 {
+        assert(arrangements_product(base, length) == 1);
+        assert(saturated_arrangements_production_fold(base, length) == 1);
+        assert(saturate_u128(1) == 1);
+    } else if length > base {
+        assert(arrangements_product(base, length) == 0);
+        assert(saturated_arrangements_production_fold(base, length) == 0);
+        assert(saturate_u128(0) == 0);
+    } else {
+        assert(length > 0);
+        assert((length as int) - 1 >= 0);
+        lemma_arrangements_product_nonnegative(
+            base,
+            ((length as int) - 1) as nat,
+        );
+        lemma_arrangements_fold_matches_product(
+            base,
+            ((length as int) - 1) as nat,
+        );
+        assert(arrangements_factor(base, ((length as int) - 1) as nat) > 0);
+        lemma_saturated_product_composition(
+            arrangements_product(
+                base,
+                ((length as int) - 1) as nat,
+            ),
+            arrangements_factor(base, ((length as int) - 1) as nat),
+        );
+        assert(arrangements_product(base, length)
+            == arrangements_product(
+                base,
+                ((length as int) - 1) as nat,
+            ) * arrangements_factor(base, ((length as int) - 1) as nat));
+        assert(saturated_arrangements_production_fold(base, length)
+            == saturate_u128(
+                saturated_arrangements_production_fold(
+                    base,
+                    ((length as int) - 1) as nat,
+                ) * arrangements_factor(base, ((length as int) - 1) as nat),
+            ));
+    }
+}
+
+/// Instantiating the natural-number recurrence at any u128 pair preserves its
+/// exact inputs and proves the full required machine-input domain.
+pub proof fn lemma_u128_arrangements_fold_matches_product(base: u128, length: u128)
+    ensures
+        saturated_arrangements_production_fold(base as nat, length as nat)
+            == saturate_u128(arrangements_product(base as nat, length as nat)),
+{
+    lemma_arrangements_fold_matches_product(base as nat, length as nat);
+}
+
+/// If the exact arrangements product exceeds u128, the full-domain fold
+/// returns the saturation value. This records the overflow boundary directly.
+pub proof fn lemma_arrangements_overflow_saturates(base: nat, length: nat)
+    requires
+        arrangements_product(base, length) > u128::MAX as int,
+    ensures
+        saturated_arrangements_production_fold(base, length) == u128::MAX as int,
+{
+    lemma_arrangements_fold_matches_product(base, length);
+    assert(saturate_u128(arrangements_product(base, length)) == u128::MAX as int);
+}
+
 /// The Kani contract for the real Rust multiply helper, with its result also
 /// related to the mathematical saturation used by the counting proof.
 pub proof fn lemma_saturating_multiply_u128_contract(left: u128, right: u128)
