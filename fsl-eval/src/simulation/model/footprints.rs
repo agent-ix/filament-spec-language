@@ -678,7 +678,7 @@ impl<'a> ModelSystem<'a> {
 
     /// The native predicate counterpart of source slot reads. Selection and
     /// derivation retain their typed package failures and all-universe scope.
-    #[implements("FR-216-AC-6")]
+    #[implements("FR-216-AC-6", "FR-1048-AC-5")]
     pub(crate) fn package_slot_reads(
         &self,
         name: &str,
