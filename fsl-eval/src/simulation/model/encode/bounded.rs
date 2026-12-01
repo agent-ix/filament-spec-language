@@ -1119,12 +1119,7 @@ pub(crate) fn clock_place_bytes(
     budget: &mut dyn ModelKeyBudget,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ModelKeyError> {
-    let scope = Scope {
-        budget: RefCell::new(AdmittedBudget::Existing(budget)),
-        cancel,
-        identity,
-        refused: RefCell::new(None),
-    };
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
     scope.poll()?;
     let mut sink = Bounded::new(&scope);
     let result = projection::project_clock_place(&mut sink, object, field, path, slots);
