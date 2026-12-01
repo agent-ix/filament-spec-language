@@ -336,14 +336,46 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
     );
 }
 
-/// FR-267-AC-14 and FR-330-AC-7: the refused `InUnit(c.value)` condition is
-/// written at the position where its evaluation refused, with the original
-/// refusal record, and the strict reader requires that position.
-#[trace("TC-1160", "FR-267-AC-14", "FR-330-AC-7")]
+/// FR-267-AC-14: a nested `InUnitAny(c.value)` condition writes the original
+/// refusal and its source locus at the position where evaluation refuses,
+/// and the strict reader requires that position.
+#[trace("TC-1160", "FR-267-AC-14")]
 #[test]
-fn refused_holds_condition_writes_and_reads_its_position() {
-    let report = report(finite(Unit::Refusing, "RefusedAfterTrue", &[0, 1, 2]));
-    assert_eq!(report.refused_at, Some(1));
+fn refused_in_unit_condition_writes_and_reads_its_position_and_locus() {
+    let request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 2]);
+    let source = match &request.source {
+        ClauseRunSource::Program { bytes, .. } => {
+            std::str::from_utf8(bytes).expect("the test unit is UTF-8")
+        }
+        #[cfg(feature = "quire-extraction")]
+        ClauseRunSource::Extracted(_) => panic!("the test uses a source program"),
+    };
+    let argument_start = source
+        .find("InUnit(x)")
+        .expect("the nested function argument is in the source")
+        + "InUnit(".len();
+    let position = |byte: usize| {
+        let before = &source[..byte];
+        json!({
+            "byte": byte,
+            "line": before.bytes().filter(|byte| *byte == b'\n').count() + 1,
+            "column": before.rsplit('\n').next().expect("line exists").len() + 1,
+        })
+    };
+    let expected_locus = json!({
+        "file": "counter-temporal.native",
+        "span": {
+            "start": position(argument_start),
+            "end": position(argument_start + 1),
+        },
+    });
+    let report = report(request);
+    assert_eq!(
+        report.refused_at,
+        Some(1),
+        "expected the nested runtime refusal, got {:?}",
+        report.disposition
+    );
 
     let value = document(&report);
     assert_eq!(
@@ -359,9 +391,9 @@ fn refused_holds_condition_writes_and_reads_its_position() {
     assert_eq!(value["disposition"]["outcome"]["cause"], "outside-domain");
     assert_eq!(
         value["disposition"]["outcome"]["fields"]["expected"],
-        "Int[0, 0]"
+        "Int[0, 1]"
     );
-    assert!(value["disposition"]["outcome"]["locus"].is_object());
+    assert_eq!(value["disposition"]["outcome"]["locus"], expected_locus);
 
     let record = read(&value).expect("condition-refused reads");
     assert!(matches!(
