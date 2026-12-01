@@ -1092,15 +1092,14 @@ fn a_workload_over_two_types_with_a_shared_supertype_names_the_lineage_type() {
 #[trace("TC-2062", "FR-740-AC-9")]
 #[test]
 fn a_workload_over_unrelated_types_uses_the_selected_model_root() {
-    use super::abstraction::fixture;
-    let document = crate::emit::tests::wire_bytes(&fixture::document()).expect("serializes");
+    let document = include_bytes!("../../../../fsl-conformance/cases/mixed-workload-package.json");
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
          model M = {package:?};\n\
-         workload Both on M {{ weight Base::op = 1; weight ConfigVersion::attemptUpdate = 1; }}\n",
-        package = fixture::PACKAGE,
+         workload Both on M {{ weight A::step = 1; weight B::step = 1; }}\n",
+        package = "test/mixed-workload",
     );
     let graph = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -1111,9 +1110,9 @@ fn a_workload_over_unrelated_types_uses_the_selected_model_root() {
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let package = CheckedPackage::link(graph);
-    let (wire, read) = emit_and_read(&package, &document);
+    let (wire, read) = emit_and_read(&package, document);
     assert!(matches!(read, Read::Verified { .. }), "{read:?}");
-    assert_reads_back_equal(&package, &document, &BTreeMap::new());
+    assert_reads_back_equal(&package, document, &BTreeMap::new());
 
     let [workload] = super::owners::node_where(&wire, "probabilistic", "workload")[..] else {
         panic!("one workload node");
@@ -1133,8 +1132,13 @@ fn a_workload_over_unrelated_types_uses_the_selected_model_root() {
         rows.iter()
             .map(|row| row["members"][1]["value"]["value"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["op", "attemptUpdate"]
+        ["step", "step"]
     );
+    let declaring = rows
+        .iter()
+        .map(|row| row["members"][0]["value"].to_string())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(declaring.len(), 2, "the equal names have distinct owners");
 }
 
 /// TC-2062 (FR-740-AC-3, FSpec FR-640-AC-3): writing `Steady`'s weight
