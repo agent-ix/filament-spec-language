@@ -2,7 +2,7 @@
 //! The checked nodes the S6a [`super::Machine`] walks (FR-390 "One admitted
 //! checked-term view"): one machine over any source of checked nodes.
 
-use filament_checked::node::{CheckedLiteral, NodeKind};
+use filament_checked::node::{CheckedLiteral, CheckedNode as EvaluatorCheckedNode, NodeKind};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -178,6 +178,51 @@ impl<'a> NodeSource<'a> for CheckedNode<'a> {
     #[implements("FR-107-AC-23")]
     fn try_for_each_child<E>(self, child: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E> {
         CheckedNode::try_for_each_child(self, child)
+    }
+
+    fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Callee<'a, Self>> {
+        graph?
+            .function_state(function)
+            .map(|state| Callee {
+                name: state.name,
+                body: state.body,
+                slots: state.slots,
+            })
+    }
+}
+
+impl<'a> NodeSource<'a> for EvaluatorCheckedNode<'a> {
+    type Child = filament_checked::node::NodeId;
+    type Literal = CheckedLiteral;
+    type Children = NodeChildren<'a, Self>;
+
+    fn kind(self) -> &'a NodeKind<Self::Child, Self::Literal> {
+        EvaluatorCheckedNode::kind(self)
+    }
+
+    fn literal(literal: &'a CheckedLiteral) -> &'a Value {
+        &literal.0
+    }
+
+    fn at(self, child: Self::Child) -> Self {
+        EvaluatorCheckedNode::at(self, child)
+    }
+
+    fn value_type(self) -> &'a ValueType {
+        EvaluatorCheckedNode::value_type(self)
+    }
+
+    fn location(self) -> Option<&'a Location> {
+        Some(EvaluatorCheckedNode::location(self))
+    }
+
+    fn occurrence(self) -> Option<OccurrenceKey> {
+        None
+    }
+
+    #[implements("NFR-141-AC-6")]
+    fn children(self) -> Self::Children {
+        NodeChildren::new(self)
     }
 
     fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Callee<'a, Self>> {
