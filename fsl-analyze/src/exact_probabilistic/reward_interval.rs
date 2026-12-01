@@ -287,7 +287,7 @@ fn dyadic(value: &Rational, precision: u32, upward: bool) -> Dyadic {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::exact_probabilistic::{ProbEdge, ProbKey, ProbStateId, ProductAction};
+    use crate::exact_probabilistic::{ProbEdge, ProbKey, ProbStateId, ProductAction, ProductKind};
     use ix_trace_rs::trace;
 
     fn rational(numerator: i64, denominator: i64) -> Rational {
@@ -373,10 +373,11 @@ mod tests {
             })
             .collect();
         let ids = [ProbStateId(0), ProbStateId(1)];
+        let action_states = states.clone();
         let reward = filament_exact::Identifier::new("cost").unwrap();
         let edge = |choice: usize, probability: (i64, i64), amount: i64| ProbEdge {
             from: ids[0],
-            choice: ProductAction::PostState(Box::new(states[choice].clone())),
+            choice: ProductAction::PostState(Box::new(action_states[choice].clone())),
             action: None,
             draw: None,
             to: ids[1],
