@@ -26,8 +26,7 @@ use crate::model_check::counterexample::{
 use crate::refinement::{RefinementFailure, StepRejection};
 use crate::shared_wire::{
     protocol_send_record_wire, protocol_transition_wire, write_reference_identities,
-    ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect,
-    WireDefectKind,
+    ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect, WireDefectKind,
 };
 
 /// Why a counterexample has no wire spelling here.

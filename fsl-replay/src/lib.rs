@@ -219,15 +219,13 @@ pub use certificate::simulation::{
 };
 pub use certificate::smt::{
     check_refinement_smt_proof, check_smt_proof, ProofFormat, RefinementSmtCertificate,
-    RefinementSmtRequest,
-    RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck, SmtProofOutcome,
+    RefinementSmtRequest, RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck,
+    SmtProofOutcome,
 };
 pub use certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
 };
-pub use certificate::subject::{
-    CheckedSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
-};
+pub use certificate::subject::{CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits};
 pub use certificate::task_product::{
     same_source_transition, TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling,
     TaskClosureEvidence, TaskClosureMethod, TaskDiagonalConstraint, TaskDiagonalOperator,
@@ -377,8 +375,7 @@ pub use model_check::identity::{
     node_occurrence, ClauseIdentity, ClauseRootRefusal, HyperIdentity, StateGraphIdentity,
 };
 pub use model_check::item::{
-    CheckItem, Instance, InvariantClause, ItemRefusal, LivenessTranslation, ModelCheckItem,
-    Translation,
+    Instance, InvariantClause, ItemRefusal, LivenessTranslation, ModelCheckItem, Translation,
 };
 pub use model_check::limits::{
     meter_bound, ExactProbLimit, ExactProbLimits, ModelCheckLimit, ModelCheckLimits, ReachedLimit,
