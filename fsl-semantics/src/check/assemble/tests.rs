@@ -4199,6 +4199,16 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
     );
     spellings.bind_model(&linked_source, "M", Some(first_package));
     spellings.bind_model(&linked_source, "N", Some(second_package));
+    let local_unit = unit_id("local-ms");
+    let local_names = super::Names {
+        units: BTreeMap::from([("ms".to_owned(), local_unit.clone())]),
+        ..super::Names::default()
+    };
+    let local_and_linked_names = super::UnitNames {
+        names: &local_names,
+        spellings: &spellings,
+        unit: Some(&linked_source),
+    };
     let names = super::Names::default();
     let linked_names = super::UnitNames {
         names: &names,
@@ -4208,15 +4218,17 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
     let type_use_start = linked_text.find("Quantity<ms>").expect("type use") + "Quantity<".len();
     let type_use_span = at(type_use_start);
     let target = fsl_forms::TypeForm {
-        head: fsl_forms::TypeFormHead::UnitExpression(vec![fsl_forms::UnitTermForm {
-            name: fsl_forms::NameForm::new("ms", type_use_span),
-            exponent: None,
-        }]),
+        head: fsl_forms::TypeFormHead::Name(fsl_forms::NameForm::new("ms", type_use_span)),
         arguments: Vec::new(),
         bounds: Vec::new(),
         quantity_bounds: None,
         span: type_use_span,
     };
+    assert_eq!(
+        crate::check::type_form::quantity_unit(&local_and_linked_names, &target)
+            .expect("source-local unit takes precedence over linked units"),
+        local_unit
+    );
     let error = crate::check::type_form::quantity_unit(&linked_names, &target)
         .expect_err("linked packages with the same unit member are ambiguous");
     assert_eq!(error.span, type_use_span);
