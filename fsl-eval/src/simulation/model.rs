@@ -24,8 +24,7 @@ mod contract;
 mod contract_state;
 pub use contract_state::{
     population_name, respell_references, ContractExecutionParts, ContractExecutionSource,
-    ContractStateError, ObjectShape, PopulationShape, ReadLink, ReadStateRecord,
-    StateRecordShape,
+    ContractStateError, ObjectShape, PopulationShape, ReadLink, ReadStateRecord, StateRecordShape,
 };
 mod contracts;
 mod domain;

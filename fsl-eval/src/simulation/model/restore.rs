@@ -989,17 +989,22 @@ impl ModelSystem<'_> {
         expected: &ValueType,
     ) -> Result<Value, ModelRestoreError> {
         let identity = super::identity_limits();
-        let bytes = quire_canonical::to_vec(value, quire_canonical::Limits::new(identity.input_bytes))
-            .map_err(|_| bad())?;
+        let bytes =
+            quire_canonical::to_vec(value, quire_canonical::Limits::new(identity.input_bytes))
+                .map_err(|_| bad())?;
         let mut budget = ReconstructionBudget {
             meter: Meter::new(self.meter_limits()),
         };
         let cancel = filament_exact::Cancel::new();
-        let document =
-            super::encode::bounded::with_reservation(identity, &mut budget, &cancel, |reservation| {
+        let document = super::encode::bounded::with_reservation(
+            identity,
+            &mut budget,
+            &cancel,
+            |reservation| {
                 quire_canonical::read_with_reservation(&bytes, identity.input_bytes, reservation)
-            })?
-            .map_err(|error| read_error(error, identity))?;
+            },
+        )?
+        .map_err(|error| read_error(error, identity))?;
         let mut restore = Restore {
             system: self,
             identity,

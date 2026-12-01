@@ -3287,6 +3287,7 @@ fn contract_result(
                     if !undefined {
                         detail.replace(Some(contract_evidence(
                             system,
+                            identity,
                             &clause.context,
                             trace,
                             declaring,
@@ -3431,6 +3432,7 @@ fn contract_result(
                     if failure.is_none() {
                         detail.replace(Some(contract_evidence(
                             system,
+                            identity,
                             &clause.context,
                             trace,
                             declaring,
@@ -3467,6 +3469,7 @@ fn contract_result(
 /// `post`-state was read.
 fn contract_evidence(
     system: &ModelSystem<'_>,
+    identity: &NodeKey,
     context: &EffectiveId,
     trace: &ModelTrace,
     declaring: &EffectiveId,
@@ -3508,6 +3511,9 @@ fn contract_evidence(
             arguments,
             result,
             abstract_arguments: None,
+            reads: &system
+                .contract_clause_reads(identity)
+                .map_err(|_| ModelBasedTestError::Unspelled)?,
         })
         .map_err(|_| ModelBasedTestError::Unspelled)?;
     let contract = ModelBasedContractEvidence {

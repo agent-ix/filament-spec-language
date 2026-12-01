@@ -21,13 +21,13 @@ use super::ModelSystem;
 /// Why a state has no FR-485 record.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContractStateError {
-    /// The state lists a population or relationship of a model other than the
-    /// context's, which this writer does not carry (FR-485-AC-20).
+    /// The item reads a population of a model other than the context's, which
+    /// this writer does not carry (FR-485-AC-20).
     OtherModel {
         /// The context model's name.
         context: String,
-        /// The name of every other model the state lists, in ascending
-        /// declaration key of the first key each lists.
+        /// The name of every other model the item reads, in ascending
+        /// declaration key of the first population it reads of each.
         others: Vec<String>,
     },
     /// A declaration, object or value has no canonical form, or the context
@@ -91,6 +91,8 @@ pub struct ContractExecutionSource<'e> {
     pub result: Option<Json>,
     /// The typed abstract arguments of a `simulation-step`.
     pub abstract_arguments: Option<Vec<(String, Json)>>,
+    /// The populations the item reads ([`ModelSystem::contract_item_reads`]).
+    pub reads: &'e [DeclarationKey],
 }
 
 impl<'a> ModelSystem<'a> {
@@ -163,8 +165,9 @@ impl<'a> ModelSystem<'a> {
         &self,
         source: ContractExecutionSource<'_>,
     ) -> Result<ContractExecutionParts, ContractStateError> {
-        let record =
-            |state: &ModelState| self.contract_state_record(state, source.context, source.receiver);
+        let record = |state: &ModelState| {
+            self.contract_state_record(state, source.context, source.receiver, source.reads)
+        };
         let mut parts = ContractExecutionParts {
             pre_state: record(source.pre_state)?,
             post_state: source.post_state.map(record).transpose()?,
@@ -212,8 +215,8 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// [`ContractStateError::OtherModel`] when the state lists a population or
-    /// relationship of another model; [`ContractStateError::Unspelled`] when
+    /// [`ContractStateError::OtherModel`] when `reads`, the populations the
+    /// item reads, holds one of another model than the context's; [`ContractStateError::Unspelled`] when
     /// a name, reference or value has no canonical form.
     #[implements("FSpec-FR-485-AC-15")]
     #[implements("FSpec-FR-485-AC-16")]
@@ -224,12 +227,13 @@ impl<'a> ModelSystem<'a> {
         state: &ModelState,
         context: &DeclarationKey,
         object: Option<&ObjectReference>,
+        reads: &[DeclarationKey],
     ) -> Result<Json, ContractStateError> {
         let members = self
             .model
             .members_declaring(context)
             .ok_or(ContractStateError::Unspelled)?;
-        self.refuse_other_models(state, &members)?;
+        self.refuse_other_models(reads, &members)?;
         let typing = self.typing();
         let object_record =
             |held: &StateObject| spelled(&encode::object_enc(&self.model, held, typing, &|_| None));
@@ -325,11 +329,74 @@ impl<'a> ModelSystem<'a> {
         }))
     }
 
-    /// FSpec FR-485-AC-20: a state that lists a population or relationship of
-    /// another model is not carried.
+    /// FSpec FR-485 "State record": the populations the item whose claim is
+    /// `claim` reads, the populations its requirement record references (a
+    /// clause, bound frame or step relation ranging over them by a
+    /// quantifier, `allInstances` or `reaches`). Empty where the system holds
+    /// no source package to read the record from.
+    ///
+    /// # Errors
+    ///
+    /// [`ContractStateError::Unspelled`] when the record references a
+    /// declaration the package does not hold.
+    #[implements("FSpec-FR-485-AC-20")]
+    pub fn contract_item_reads(
+        &self,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+    ) -> Result<Vec<DeclarationKey>, ContractStateError> {
+        let Some(package) = self.input.source else {
+            return Ok(Vec::new());
+        };
+        match package.graph().item_elements(claim) {
+            None => Ok(Vec::new()),
+            Some(Err(_)) => Err(ContractStateError::Unspelled),
+            Some(Ok(elements)) => Ok(elements
+                .into_iter()
+                .filter_map(|element| match element {
+                    fsl_semantics::check::AbstractionKey::Population(key) => Some(key),
+                    _ => None,
+                })
+                .collect()),
+        }
+    }
+
+    /// [`Self::contract_item_reads`] of the claim of the state clause whose
+    /// identity is `clause`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::contract_item_reads`].
+    pub fn contract_clause_reads(
+        &self,
+        clause: &filament_exact::NodeKey,
+    ) -> Result<Vec<DeclarationKey>, ContractStateError> {
+        let Some(package) = self.input.source else {
+            return Ok(Vec::new());
+        };
+        let claim = package
+            .graph()
+            .state_clauses()
+            .iter()
+            .find(|checked| checked.identity() == *clause)
+            .map(|checked| {
+                filament_semantic_value::provenance::OccurrenceKey::new(
+                    checked.identity().clone(),
+                    checked.claim().clone(),
+                )
+            });
+        match claim {
+            Some(claim) => self.contract_item_reads(&claim),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// FSpec FR-485-AC-20: an item that reads a population of another model
+    /// than the context's is not carried, whatever the state lists. A
+    /// population of another model the item does not read is not a member of
+    /// the record and is not written.
     fn refuse_other_models(
         &self,
-        state: &ModelState,
+        reads: &[DeclarationKey],
         members: &StateModelMembers,
     ) -> Result<(), ContractStateError> {
         let held = |key: &DeclarationKey| {
@@ -337,20 +404,13 @@ impl<'a> ModelSystem<'a> {
                 .populations
                 .iter()
                 .any(|population| &population.key == key)
-                || members
-                    .relationships
-                    .iter()
-                    .any(|relationship| relationship == key)
         };
-        // Every other model the state lists, once each: FR-485-AC-20 asks one
-        // cause per other model, so no model after the first is dropped.
+        let mut read: Vec<&DeclarationKey> = reads.iter().filter(|key| !held(key)).collect();
+        read.sort();
+        // Every other model the item reads, once each, in ascending
+        // declaration key: FR-485-AC-20 asks one cause per other model.
         let mut others: Vec<String> = Vec::new();
-        for key in state
-            .populations
-            .keys()
-            .chain(state.extents.iter().map(|extent| &extent.relationship))
-            .filter(|key| !held(key))
-        {
+        for key in read {
             let name = self
                 .model
                 .model_name_declaring(key)
@@ -553,7 +613,8 @@ impl<'a> ModelSystem<'a> {
                     .ok_or_else(malformed)?
                     .clone();
                 let identity = reference.object().as_str();
-                if self.model.object_reference(&object_type, identity).ok() != Some(reference.clone())
+                if self.model.object_reference(&object_type, identity).ok()
+                    != Some(reference.clone())
                     || self.model.is_abstract(&object_type)
                     || universe.is_some_and(|keys| !keys.iter().any(|key| key == identity))
                 {

@@ -351,6 +351,21 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
                         claim.claim().node(),
                         claim.claim().origin(),
                     );
+                    // The document was written over the same unit checked as
+                    // another package: its operation anchor names the
+                    // item's package.
+                    let mut document =
+                        serde_json::to_value(&**counterexample).expect("the document serializes");
+                    let package = serde_json::to_value(&counterexample.violated.node)
+                        .expect("the node serializes")["package"]
+                        .clone();
+                    for execution in document["executions"].as_array_mut().expect("executions") {
+                        if execution["operation"].is_object() {
+                            execution["operation"]["package"] = package.clone();
+                        }
+                    }
+                    **counterexample =
+                        serde_json::from_value(document).expect("the document reads back");
                 }
                 verdict
             })

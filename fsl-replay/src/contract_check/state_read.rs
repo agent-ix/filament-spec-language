@@ -6,8 +6,8 @@
 //! FR-485-AC-19. A record that does not is [`StateRecordRefusal`], and a
 //! counterexample that holds one does not reproduce.
 
-pub use fsl_eval::simulation::model::{ReadLink, ReadStateRecord};
 use fsl_eval::simulation::model::{ObjectShape, PopulationShape, StateRecordShape};
+pub use fsl_eval::simulation::model::{ReadLink, ReadStateRecord};
 use ix_trace_rs::implements;
 use serde_json::Value as Json;
 
@@ -156,17 +156,18 @@ fn read_links(name: &str, elements: &[Json]) -> Result<Vec<ReadLink>, StateRecor
                     .ok_or(StateRecordRefusal::LinkEnd)
             };
             // An ordered end's position is an FR-181 `integer`.
-            let position = |label: &str| match fields.iter().find(|field| name_of(field) == Some(label)) {
-                None => Ok(None),
-                Some(field) => field
-                    .get("value")
-                    .filter(|value| value.get("type").and_then(Json::as_str) == Some("integer"))
-                    .and_then(|value| value.get("value"))
-                    .and_then(Json::as_str)
-                    .and_then(|text| text.parse::<u64>().ok().filter(|n| n.to_string() == text))
-                    .map(Some)
-                    .ok_or(StateRecordRefusal::MemberForm),
-            };
+            let position =
+                |label: &str| match fields.iter().find(|field| name_of(field) == Some(label)) {
+                    None => Ok(None),
+                    Some(field) => field
+                        .get("value")
+                        .filter(|value| value.get("type").and_then(Json::as_str) == Some("integer"))
+                        .and_then(|value| value.get("value"))
+                        .and_then(Json::as_str)
+                        .and_then(|text| text.parse::<u64>().ok().filter(|n| n.to_string() == text))
+                        .map(Some)
+                        .ok_or(StateRecordRefusal::MemberForm),
+                };
             Ok(ReadLink {
                 source: end("source")?,
                 target: end("target")?,

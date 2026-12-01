@@ -563,7 +563,11 @@ impl ContractCase {
 
 /// An invariant's reading at a state: the object it fails for, with why it
 /// has no value when it has none.
-type GoalReading = Result<Option<(Option<UndefinedCause>, ObjectReference)>, ()>;
+type GoalReading = Result<Option<Failing>, ()>;
+
+/// An object an invariant fails at, with why it has no value when it has
+/// none.
+type Failing = (Option<UndefinedCause>, ObjectReference);
 
 /// The obligation a violation names (FSpec FR-485 "Counterexample").
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -906,7 +910,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     /// parameter's declaration identity. The document is unbound-only: it
     /// has no `concrete` member.
     ///
-    /// A state that lists a population of a second model is refused with
+    /// An item that reads a population of a second model is refused with
     /// [`crate::CounterexampleWireError::CrossModelState`] (FR-485-AC-20).
     ///
     /// # Errors
@@ -937,6 +941,11 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             };
             encoded.ok_or(Unspelled("contract value"))
         };
+        // FR-485-AC-20: the cross-model refusal follows what the item reads.
+        let reads = self
+            .concrete
+            .contract_item_reads(&self.claim.claim)
+            .map_err(|_| Unspelled("contract item reads"))?;
         let executions = counterexample
             .executions
             .iter()
@@ -988,6 +997,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                         arguments,
                         result: execution.result.as_ref().map(value).transpose()?,
                         abstract_arguments,
+                        reads: &reads,
                     })
                     .map_err(|error| match error {
                         ContractStateError::OtherModel { context, others } => {
@@ -1267,7 +1277,11 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 let Some(index) = initial else {
                     return Ok(ReadDocument::NotReproduced(None));
                 };
-                ContractCase::Initial(index, self.concrete.pre_state(pre, self.concrete.declared_anchor()))
+                ContractCase::Initial(
+                    index,
+                    self.concrete
+                        .pre_state(pre, self.concrete.declared_anchor()),
+                )
             }
             ContractObligation::Preservation
             | ContractObligation::Definedness
@@ -1342,9 +1356,10 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         context: &DeclarationKey,
         object: Option<&ObjectReference>,
     ) -> Option<serde_json::Value> {
+        let reads = self.concrete.contract_item_reads(&self.claim.claim).ok()?;
         let mut record = self
             .concrete
-            .contract_state_record(state, context, object)
+            .contract_state_record(state, context, object, &reads)
             .ok()?;
         fsl_eval::simulation::model::respell_references(&mut record).ok()?;
         Some(record)
@@ -1570,7 +1585,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         &self,
         state: &ModelSimState,
         name: &str,
-    ) -> Result<Result<Vec<(Option<UndefinedCause>, ObjectReference)>, ()>, Stop> {
+    ) -> Result<Result<Vec<Failing>, ()>, Stop> {
         let mut open = false;
         let mut failing = Vec::new();
         for finding in self.concrete.invariant_findings_at(state)? {
