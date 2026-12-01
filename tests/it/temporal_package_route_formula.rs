@@ -440,3 +440,192 @@ fn a_clause_with_an_aggregate_atom_is_read_from_its_samples() {
         ]
     );
 }
+
+/// Supported aggregate samples retain authored defaults, whitespace and duration
+/// spelling beside the admitted Formula use's exact selected byte region.
+#[trace(
+    "FR-516-AC-47",
+    "FR-501-AC-32",
+    "FR-283-AC-19",
+    "FR-531-AC-65",
+    "FR-531-AC-66"
+)]
+#[test]
+fn supported_aggregate_samples_keep_exact_authored_use_labels() {
+    use filament_contract_model::{CheckedUseLocationSlot, ClockConfiguration};
+    use filament_exact::Cancel;
+    use fsl_foundation::source::provenance::SourceRegion;
+    use fsl_foundation::{SourceIdentity, Span};
+    use fsl_replay::spine as replay;
+
+    for (duration, atom) in [
+        (false, "count over past[0,1] >= 1"),
+        (false, "count  over past[0,1] min_count 1 >= 1"),
+        (true, "count over past[0 ms, 1 ms] >= 1"),
+        (true, "count  over past[ 0 ms , 1 ms ]  min_count 1  >=  1"),
+    ] {
+        let profile = if duration {
+            "filament.temporal.timestamped-event.finite-window/v1"
+        } else {
+            "filament.temporal.event-position.false-extension/v1"
+        };
+        let text = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile t = \"{profile}\";\n\
+             dimension Time; unit s : Time = rational(1, 1); unit ms : Time = rational(1, 1000) * s;\n\
+             record Sample {{ level: Int[0, 9]; }}\n\
+             temporal Exact using t over (e: Sample) clock \"samples\" on origin {{ always[0,2] ({atom}) }}\n"
+        );
+        let identity = SourceIdentity::new("test", "aggregate-use-labels");
+        let limits = replay::SpineLimits::default();
+        let cancel = Cancel::new();
+        let parsed = replay::parse(
+            &replay::ParseRequest {
+                source: &identity,
+                path: "aggregate.native",
+                bytes: text.as_bytes(),
+            },
+            limits.source,
+            &cancel,
+        )
+        .unwrap()
+        .into_value();
+        let clock = if duration {
+            ClockConfiguration::TimestampedEvent {
+                timestamp_unit: "ms".into(),
+            }
+        } else {
+            ClockConfiguration::EventPosition {
+                sequence_authority: "aggregate-samples".into(),
+            }
+        };
+        let selections = [fsl_package::TemporalClockSelection::new(
+            parsed.source().reference().clone(),
+            Span {
+                start: text.find("temporal Exact ").unwrap(),
+                end: text.rfind('}').unwrap() + 1,
+            },
+            clock,
+        )];
+        let models = fsl_semantics::model::intake::PackageInput::default();
+        let selected = replay::select(&parsed, &models, limits.model, &cancel)
+            .unwrap()
+            .into_value();
+        let checked = replay::check_with_temporal_selections_and_execution_points(
+            &parsed,
+            "aggregate-use-labels".to_owned(),
+            &Default::default(),
+            &selections,
+            &selected,
+            &replay::DependencyInput::default(),
+            limits,
+            &cancel,
+        )
+        .unwrap()
+        .into_value();
+        let emission = fsl_package::emit_checked_with_temporal_selections(
+            checked.package(),
+            &selections,
+            fsl_package::EmitLimits::fixture(),
+        )
+        .unwrap();
+        let read = fsl_package::read_evaluation_emission(
+            checked.package(),
+            &emission,
+            fsl_semantics::library::LibraryName::new("aggregate-use-labels").unwrap(),
+            &models,
+            fsl_package::V2ReadLimits::fixture(),
+            fsl_package::EmitLimits::fixture(),
+            fsl_package::SourceWitnessSupplier::new(&emission),
+        )
+        .unwrap();
+        let mut native_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let package = EvidencePackage::from_emission(&emission, &read, &mut native_budget).unwrap();
+        let row = read
+            .admitted()
+            .temporal_clause_names()
+            .unwrap()
+            .iter()
+            .find(|row| row.name.as_ref() == "Exact")
+            .unwrap();
+        let mut asked = request(&package, &row.declaration, Some(row.occurrence), 3);
+        for position in &mut asked.positions {
+            position
+                .aggregate_samples
+                .insert(0, AggregateSample::Counted);
+        }
+        let mut meter = unlimited();
+        let evaluated = package
+            .evaluate_temporal_evidence(
+                &crate::support::observation_producer(),
+                &row.declaration,
+                &asked,
+                &mut meter,
+            )
+            .expect("the supported sample aggregate evaluates");
+        assert_eq!(evaluated.result().truth, Some(Truth::True), "{atom}");
+        assert!(evaluated.result().non_value.is_none(), "{atom}");
+
+        let node = checked
+            .package()
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .find(|node| node.clause().name() == "Exact")
+            .unwrap();
+        let raw_use = node
+            .clause()
+            .formula()
+            .nodes()
+            .iter()
+            .position(|node| matches!(node, fsl_semantics::check::FormulaNode::Aggregate { .. }))
+            .unwrap();
+        let start = text.find(atom).unwrap();
+        let expected = SourceRegion::new(
+            checked.source().reference().clone(),
+            u64::try_from(start).unwrap(),
+            u64::try_from(start + atom.len()).unwrap(),
+        )
+        .unwrap();
+        let rendered = replay::render_clause_atom(
+            checked.package(),
+            std::slice::from_ref(checked.source()),
+            "Exact",
+            raw_use,
+        )
+        .unwrap();
+        assert_eq!(rendered.name, atom);
+        assert_eq!(rendered.region, expected);
+        let rows = read
+            .admitted()
+            .checked_term_data()
+            .unwrap()
+            .use_locations
+            .as_ref()
+            .unwrap();
+        let exact = rows
+            .iter()
+            .filter(|selected| {
+                selected.root.declaration == row.declaration
+                    && selected.root.occurrence == row.occurrence
+                    && selected.root.slot == CheckedUseLocationSlot::Formula
+                    && selected.visit == u64::try_from(raw_use).unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(exact.len(), 1);
+        let selected = &exact[0].region;
+        assert_eq!(selected.source.authority.as_ref(), identity.authority);
+        assert_eq!(selected.source.identity.as_ref(), identity.identity);
+        assert_eq!(
+            (selected.start, selected.end),
+            (expected.start(), expected.end())
+        );
+        assert_eq!(
+            checked.source().slice(Span {
+                start: usize::try_from(selected.start).unwrap(),
+                end: usize::try_from(selected.end).unwrap(),
+            }),
+            Some(atom)
+        );
+    }
+}

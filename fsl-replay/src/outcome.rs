@@ -631,10 +631,10 @@ pub struct ItemCause {
     idle_tail: Option<bool>,
     /// The typed transition identity named by `not-stochastic`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    identity: Option<TransitionIdentity<'static>>,
+    identity: Option<CauseTransition>,
     /// The complete drawn identity of a `not-markov` refusal.
     #[serde(skip_serializing_if = "Option::is_none")]
-    transition: Option<TransitionIdentity<'static>>,
+    transition: Option<CauseTransition>,
     /// The actual count of a `not-markov` draw's model post-states.
     #[serde(skip_serializing_if = "Option::is_none")]
     post_state_count: Option<u64>,
@@ -652,6 +652,28 @@ pub struct ItemCause {
 enum ItemLocus {
     Claim(WireLocus),
     Outcome(OutcomeLocus),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+enum CauseTransition {
+    Native(TransitionIdentity<'static>),
+    Backend(crate::ReferenceOutput),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+enum VerdictOutput {
+    Native(serde_json::Value),
+    Instance(StateGraphInstance),
+    Backend(crate::ReferenceOutput),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+enum ProofBasisOutput {
+    Native(Box<ProofBasis>),
+    Backend(crate::ReferenceOutput),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -919,6 +941,7 @@ impl ItemCause {
     }
 
     #[implements("FR-290-AC-16")]
+    #[implements("FR-940-AC-61")]
     fn inconclusive(cause: &ReportedInconclusiveCause) -> Self {
         let mut item = Self::kind(cause.as_str());
         match cause {
@@ -1187,7 +1210,7 @@ pub struct OutcomeItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     diagnostic: Option<ItemDiagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    basis: Option<ProofBasis>,
+    basis: Option<ProofBasisOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     certification: Option<Certification>,
     /// A `proved` item's FSpec FR-331 `cross_check`: the SMT backend's
@@ -1205,7 +1228,7 @@ pub struct OutcomeItem {
     measured: Option<&'static str>,
     /// The FR-410 StatisticalVerdict of a completed measured result.
     #[serde(skip_serializing_if = "Option::is_none")]
-    verdict: Option<serde_json::Value>,
+    verdict: Option<VerdictOutput>,
     /// FR-621 "Item notes".
     #[serde(skip_serializing_if = "Vec::is_empty")]
     notes: Vec<ItemNote>,
@@ -1237,7 +1260,7 @@ pub struct OutcomeItem {
     position: Option<u64>,
     /// A violation's or undefined evaluation's `TemporalCounterexample`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    counterexample: Option<serde_json::Value>,
+    counterexample: Option<VerdictOutput>,
     /// A temporal violation's FR-283 `decisive`, a sibling of
     /// `counterexample`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1249,14 +1272,14 @@ pub struct OutcomeItem {
     /// A state-graph item's FSpec FR-393 witness evidence and its sampled
     /// witnesses (FR-628).
     #[serde(skip_serializing_if = "Option::is_none")]
-    evidence: Option<serde_json::Value>,
+    evidence: Option<VerdictOutput>,
     /// A state-graph item's checker-accepted certificate document, carried
     /// internally to the FR-286 item writer and nested under `certificate`.
     #[serde(skip_serializing_if = "Option::is_none")]
     certificate_document: Option<serde_json::Value>,
     /// The selected state-graph claim instance, including when no evidence exists.
     #[serde(skip_serializing_if = "Option::is_none")]
-    instance: Option<StateGraphInstance>,
+    instance: Option<VerdictOutput>,
     /// The values an insufficient-data window held.
     #[serde(skip_serializing_if = "Option::is_none")]
     count: Option<u64>,
@@ -1503,8 +1526,14 @@ impl OutcomeItem {
                 match cause {
                     UnavailabilityCause::NotMarkov(cause) => {
                         item.state = Some((&cause.state).into());
-                        item.transition =
-                            Some(TransitionIdentity::owned(cause.drawn_transition.clone()));
+                        item.transition = Some(record.backend_transition().map_or_else(
+                            || {
+                                CauseTransition::Native(TransitionIdentity::owned(
+                                    cause.drawn_transition.clone(),
+                                ))
+                            },
+                            |written| CauseTransition::Backend(written.clone()),
+                        ));
                         item.post_state_count = Some(cause.post_states);
                         item.post_states =
                             Some(cause.post_state_examples.iter().map(Into::into).collect());
@@ -1564,7 +1593,10 @@ impl OutcomeItem {
                     | UnavailabilityCause::PunctualInterval { .. } => {}
                     UnavailabilityCause::NotStochastic { state, identity } => {
                         item.state = Some(state.into());
-                        item.identity = Some(TransitionIdentity::owned(identity.clone()));
+                        item.identity = Some(record.backend_transition().map_or_else(
+                            || CauseTransition::Native(TransitionIdentity::owned(identity.clone())),
+                            |written| CauseTransition::Backend(written.clone()),
+                        ));
                     }
                     UnavailabilityCause::NotStochasticIdleTail { state } => {
                         item.state = Some(state.into());
@@ -1629,7 +1661,13 @@ impl OutcomeItem {
                 certification,
             } => {
                 if result == ItemLabel::Proved {
-                    (Some(basis.clone()), Some(*certification))
+                    (
+                        Some(record.backend_basis().map_or_else(
+                            || ProofBasisOutput::Native(Box::new(basis.clone())),
+                            |basis| ProofBasisOutput::Backend(basis.clone()),
+                        )),
+                        Some(*certification),
+                    )
                 } else {
                     (None, None)
                 }
@@ -1677,7 +1715,12 @@ impl OutcomeItem {
         // failure of the item, never a document with the member missing.
         let (verdict, result, cause, category) = match value {
             TerminalValue::Measured(measured_verdict) => {
-                match statistical_verdict_wire(measured_verdict) {
+                match record
+                    .backend_verdict()
+                    .map(|wire| Ok(VerdictOutput::Backend(wire.clone())))
+                    .unwrap_or_else(|| {
+                        statistical_verdict_wire(measured_verdict).map(VerdictOutput::Native)
+                    }) {
                     Ok(wire) => (Some(wire), result, cause, value.category()),
                     Err(_) => (
                         None,
@@ -1769,8 +1812,9 @@ impl OutcomeItem {
             _ => Self::from_terminal(record),
         };
         if item.label == ItemLabel::Refuted {
-            item.counterexample =
-                Some(counterexample.ok_or(OutcomeItemError::MissingCounterexample)?);
+            item.counterexample = Some(VerdictOutput::Native(
+                counterexample.ok_or(OutcomeItemError::MissingCounterexample)?,
+            ));
         }
         Ok(item)
     }
@@ -1810,7 +1854,7 @@ impl OutcomeItem {
     #[implements("FR-628-AC-4")]
     #[must_use]
     pub fn with_state_graph_instance(mut self, instance: Option<StateGraphInstance>) -> Self {
-        self.instance = instance;
+        self.instance = instance.map(VerdictOutput::Instance);
         self
     }
 
@@ -1822,8 +1866,22 @@ impl OutcomeItem {
         counterexample: Option<serde_json::Value>,
         evidence: Option<serde_json::Value>,
     ) -> Self {
-        self.counterexample = counterexample;
-        self.evidence = evidence;
+        self.counterexample = counterexample.map(VerdictOutput::Native);
+        self.evidence = evidence.map(VerdictOutput::Native);
+        self
+    }
+
+    /// Attach backend graph fields already converted by the actual runtime.
+    #[must_use]
+    pub fn with_backend_graph_output(
+        mut self,
+        instance: Option<crate::ReferenceOutput>,
+        counterexample: Option<crate::ReferenceOutput>,
+        evidence: Option<crate::ReferenceOutput>,
+    ) -> Self {
+        self.instance = instance.map(VerdictOutput::Backend);
+        self.counterexample = counterexample.map(VerdictOutput::Backend);
+        self.evidence = evidence.map(VerdictOutput::Backend);
         self
     }
 
@@ -1923,7 +1981,7 @@ impl OutcomeItem {
                 cause: clause_run_cause(report, clause).map(Box::new),
             },
             position: record.position,
-            counterexample: record.counterexample,
+            counterexample: record.counterexample.map(VerdictOutput::Native),
             decisive: record.decisive,
             witness: record.witness,
             evidence: None,
@@ -2109,7 +2167,13 @@ pub fn omitted_witnesses(verdict: &StatisticalVerdict) -> Vec<OmittedWitness> {
 #[implements("FSpec-FR-410-AC-10")]
 #[implements("FSpec-FR-410-AC-11")]
 #[implements("FSpec-FR-410-AC-3")]
-fn statistical_verdict_wire(
+/// The one statistical verdict writer used by native and backend outcomes.
+/// Runtime-bound backend conversion follows this native spelling while its
+/// original model declarations and resource owners are still available.
+///
+/// # Errors
+/// A present binding, estimate or witness lacking its declared wire spelling.
+pub fn statistical_verdict_wire(
     verdict: &StatisticalVerdict,
 ) -> Result<serde_json::Value, CounterexampleWireError> {
     let method = statistical_method_wire(verdict.basis.method);
@@ -4217,7 +4281,8 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::InvalidPackageName(_)
         | ReplayRefusal::ObservedTemporalRefusal(fsl_eval::temporal::TemporalRefusal::Fault(_))
         | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => None,
-        ReplayRefusal::Request(_)
+        ReplayRefusal::ConsumingUse { .. }
+        | ReplayRefusal::Request(_)
         | ReplayRefusal::Package(_)
         | ReplayRefusal::PackageWithIdentity { .. }
         | ReplayRefusal::PackageEvidence(_)
@@ -4734,7 +4799,9 @@ mod tests {
         .expect("canonical transition values");
         let mut item = ItemCause::kind("not-stochastic");
         item.state = Some((&state).into());
-        item.identity = Some(TransitionIdentity::owned(transition.clone()));
+        item.identity = Some(CauseTransition::Native(TransitionIdentity::owned(
+            transition.clone(),
+        )));
 
         let value = serde_json::to_value(item).expect("wire cause serializes");
         assert_eq!(value["kind"], "not-stochastic");
@@ -4758,8 +4825,12 @@ mod tests {
         )
         .expect("canonical transition values");
         let mut item = ItemCause::kind("not-markov");
-        item.identity = Some(TransitionIdentity::owned(transition.clone()));
-        item.transition = Some(TransitionIdentity::owned(transition.clone()));
+        item.identity = Some(CauseTransition::Native(TransitionIdentity::owned(
+            transition.clone(),
+        )));
+        item.transition = Some(CauseTransition::Native(TransitionIdentity::owned(
+            transition.clone(),
+        )));
 
         let value = serde_json::to_value(item).expect("wire cause serializes");
         assert_eq!(value["identity"]["operation"], "tick");

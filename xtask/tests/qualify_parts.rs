@@ -569,6 +569,37 @@ fn trace_at(source: &str, line_number: usize) -> Option<String> {
     Some(attribute)
 }
 
+/// Resolves one pinned item: a line number, or the name of a test function
+/// whose `#[trace]` attribute opens the lines above it. A name survives edits
+/// that shift lines.
+fn locate(source: &str, item: &str) -> Result<usize, String> {
+    if let Ok(line) = item.parse::<usize>() {
+        return Ok(line);
+    }
+    let declarations = [format!("fn {item}("), format!("fn {item}<")];
+    let mut found = source.lines().enumerate().filter(|(_, text)| {
+        let text = text.trim_start();
+        !text.starts_with("//") && declarations.iter().any(|d| text.contains(d.as_str()))
+    });
+    let (index, _) = found.next().ok_or("no such function")?;
+    if found.next().is_some() {
+        return Err("more than one such function".to_owned());
+    }
+    let lines: Vec<&str> = source.lines().collect();
+    (0..index)
+        .rev()
+        .take_while(|&at| {
+            let text = lines[at].trim_start();
+            !text.is_empty()
+                && (text.starts_with("#[")
+                    || text.starts_with("///")
+                    || !text.ends_with([';', '}', '{']))
+        })
+        .find(|&at| lines[at].trim_start().starts_with("#[trace("))
+        .map(|at| at + 1)
+        .ok_or_else(|| "no #[trace] attribute above the function".to_owned())
+}
+
 /// Whether `attribute` lists one of `criteria` as a whole tag.
 fn lists_any(attribute: &str, criteria: &[String]) -> bool {
     criteria
@@ -670,8 +701,8 @@ fn every_staged_successor_location_names_its_traced_test() {
                     let source = std::fs::read_to_string(&source_path)
                         .unwrap_or_else(|error| panic!("{}: {error}", source_path.display()));
                     for line in line_numbers.split(',') {
-                        let line = line.parse::<usize>().unwrap_or_else(|error| {
-                            panic!("invalid source location {token:?}: {error}")
+                        let line = locate(&source, line).unwrap_or_else(|why| {
+                            panic!("{}: bad location {token:?}: {why}", source_path.display())
                         });
                         let attribute = trace_at(&source, line).unwrap_or_else(|| {
                             panic!("{}:{line} opens no trace attribute", source_path.display())
@@ -921,5 +952,48 @@ fn a_scratch_build_reports_its_changed_root_package_version() {
         output.status.success() && stdout.contains(" 1 passed;"),
         "the scratch-version test runs and passes:\n{stdout}\n{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// FR-500-AC-2 (TC-1294): a location named by test function still resolves
+/// after lines are added above the test, and a name that is absent, repeated
+/// or untraced is refused.
+#[trace("TC-1294", "FR-500-AC-2")]
+#[test]
+fn a_location_named_by_function_survives_a_line_shift() {
+    // Assembled so that no scanner reads these fixtures as tags of this file.
+    let attribute = concat!("#[", "trace(\"FR-900-AC-1\")]");
+    let before = format!("{attribute}\n#[test]\nfn named() {{}}\n");
+    let after =
+        format!("// a new line\n// another\n\n/// doc\n{attribute}\n#[test]\nfn named() {{}}\n");
+    assert_eq!(locate(&before, "named"), Ok(1));
+    assert_eq!(locate(&after, "named"), Ok(5));
+    assert!(lists_any(
+        &trace_at(&after, locate(&after, "named").unwrap()).unwrap(),
+        &["FR-900-AC-1".to_owned()]
+    ));
+    assert_eq!(locate(&after, "7"), Ok(7), "a line number still works");
+    assert!(locate(&after, "missing").is_err());
+    let commented =
+        format!("// fn named(x) mentioned here\n{attribute}\n#[test]\nfn named() {{}}\n");
+    assert_eq!(
+        locate(&commented, "named"),
+        Ok(2),
+        "a comment is not a declaration"
+    );
+    let generic = format!("{attribute}\n#[test]\nfn named<T>() {{}}\n");
+    assert_eq!(
+        locate(&generic, "named"),
+        Ok(1),
+        "a generic function resolves"
+    );
+    let twice = format!("{before}{before}");
+    assert!(locate(&twice, "named").is_err());
+    let untraced = "fn bare() {}\n";
+    assert!(locate(untraced, "bare").is_err());
+    let neighbour = format!("{attribute}\n#[test]\nfn other() {{}}\n\nfn bare() {{}}\n");
+    assert!(
+        locate(&neighbour, "bare").is_err(),
+        "a blank line ends the search"
     );
 }

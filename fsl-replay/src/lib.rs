@@ -62,8 +62,12 @@ mod admitted;
 mod reference_budget;
 pub use reference_budget::NormalizationReferenceBudget;
 mod reference_codec;
+pub use outcome::statistical_verdict_wire;
 pub use reference_codec::admit_native_value_bytes;
-pub use reference_codec::{ReferenceCodec, ReferenceCodecError, ReferenceFailure, ReferenceScope};
+pub use reference_codec::{
+    with_model_output_context, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
+    ReferenceHelper, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind, ReferenceScope,
+};
 mod application;
 mod axes;
 pub mod backends;
@@ -220,11 +224,13 @@ pub use certificate::simulation::{
 };
 pub use certificate::smt::{
     check_refinement_smt_proof, check_smt_proof, ProofFormat, RefinementSmtCertificate,
-    RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck, SmtProofOutcome,
+    RefinementSmtRequest, RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck,
+    SmtProofOutcome,
 };
 pub use certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
 };
+pub use certificate::subject::{CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits};
 pub use certificate::task_product::{
     same_source_transition, TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling,
     TaskClosureEvidence, TaskClosureMethod, TaskDiagonalConstraint, TaskDiagonalOperator,
@@ -413,10 +419,10 @@ pub use model_check::replay::{
     StrongFairnessHint, TimedReplay,
 };
 pub use model_check::settle::{
-    settle_model_check, settle_model_check_over_stutter_closure, settle_protocol_check,
-    settle_smt_proof, settle_smt_proof_with_evidence, smt_query_digest, CertificateChecker,
-    Execution, ModelCheckRecord, RecordWarning, ResultLabel, SmtProofSettlement, Truth,
-    EXPLICIT_STATE, K_INDUCTION,
+    checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
+    settle_protocol_check, settle_smt_proof, settle_smt_proof_with_evidence, smt_query_digest,
+    subject_binding, subject_run_limits, CertificateChecker, Execution, ModelCheckRecord,
+    RecordWarning, ResultLabel, SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 pub use model_check::smt_query::{
     encode_smt_query, encode_temporal_smt_query, Refusal, SmtEncodingLimits, SmtEncodingRefusal,

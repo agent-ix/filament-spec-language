@@ -2276,7 +2276,11 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         assert_eq!(key.package(), "test/root");
         assert_eq!(
             key.path(),
-            [filament_exact::PathSegment::Text("R".to_owned())]
+            [
+                filament_exact::PathSegment::Text("relation".to_owned()),
+                filament_exact::PathSegment::Text("refinement".to_owned()),
+                filament_exact::PathSegment::Text("R".to_owned()),
+            ]
         );
         assert_eq!(key.ordinal(), 0);
     }

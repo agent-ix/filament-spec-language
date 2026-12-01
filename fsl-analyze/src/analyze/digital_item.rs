@@ -58,6 +58,7 @@ pub(super) fn digital_clause_item<'a>(
     let model = timed_model(package)?;
     clause_name(node).ok()?;
     let (binding, form, input) = (binding.clone(), form.clone(), analysis.model.clone());
+    let output_claim = key.clone();
     Some(
         AnalyzeItem::new(
             index,
@@ -161,7 +162,14 @@ pub(super) fn digital_clause_item<'a>(
                     .as_ref()
                     .and_then(|found| found.over_binding.as_ref())
                     .and_then(|instance| letters.instance_reference(instance));
-                EngineReport::Clause(Box::new(record), over, outcome.non_zeno)
+                super::reference_output::clause(
+                    &system,
+                    Box::new(record),
+                    over,
+                    outcome.non_zeno,
+                    Some(&output_claim),
+                    cancel,
+                )
             },
         )
         .claimed(key.clone()),

@@ -12,7 +12,7 @@ relationships:
 
 Analyze results write document-held node ids.
 
-Scope: FR-621-AC-16, FR-621-AC-17, FR-621-AC-27, FR-621-AC-28.
+Scope: FR-621-AC-16, FR-621-AC-17, FR-621-AC-27, FR-621-AC-28, FR-621-AC-30, FR-621-AC-31.
 
 ## Test Procedure
 
@@ -31,6 +31,6 @@ Tag the tests `#[trace("TC-3154", "FR-621-AC-16")]`, `#[trace("TC-3154", "FR-621
 - The checker accepts both `ratio` certificates as written and refuses each with a foreign part model as an identity mismatch.
 - The deeply nested identity is refused as an identity mismatch; the checker does not overflow its stack.
 - A premise item names its dependency in `package` and holds no nested node id object outside a certificate identity; an own-package item has no `package` member.
-- The over-limit run reports the typed `NotEmitted` graph cause or the strict reader refusal, never a result with an unheld node id.
+- The over-limit item reports the typed graph cause; a graph-free sibling retains its settlement and index, and neither writes an unheld node id. An unused configured temporal clause without a clock selection does not prevent independent analyze items, run requirement items or planner steps from settling. Document-held selections keep their original full graph's index scope and their duplicate and malformed-selection refusals.
 - The 10,000-node chain with the held id followed by the out-of-range index returns typed `Malformed` without overflowing the 512 KiB thread stack.
 - The source route compiles the 10,000-node chain and returns the same typed `Malformed` result without overflowing the 512 KiB thread stack.

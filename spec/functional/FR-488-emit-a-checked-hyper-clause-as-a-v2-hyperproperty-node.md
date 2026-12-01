@@ -122,6 +122,13 @@ they are today.
 
 ## Behavior
 
+For source analysis, FR-621's retained-emission identity table MAY resolve
+the exact assembled hyper claim occurrence when only an unrelated temporal
+clock selection is missing. It SHALL use the final canonical hyper root,
+never its body wrapper's occurrence, and SHALL retain wrong-kind, unknown
+and unavailable-root refusals. This supplies identity only; the byte-package
+reader, hyper forms and evaluation views retain strict admission.
+
 ### The node and its aggregate
 
 The emitter SHALL write the node's body as the aggregate of FSpec FR-402

@@ -166,7 +166,7 @@ pub(super) fn distributions(
         let steps = system
             .weighted_steps_with_budget(state, workload, identity, &mut admission, cancel)
             .map_err(|error| admission.expansion_refusal(error))?
-            .map_err(unsteppable)?;
+            .map_err(|stop| unsteppable(system, stop, cancel))?;
         if steps.iter().any(|step| {
             matches!(
                 step.transition,
@@ -209,11 +209,16 @@ pub(super) fn distributions(
 }
 
 /// A step the model owner could not take.
-pub(super) fn unsteppable(stop: Unsteppable) -> ProbabilityDocumentError {
+pub(super) fn unsteppable(
+    system: &ModelSystem<'_>,
+    stop: Unsteppable,
+    cancel: &Cancel,
+) -> ProbabilityDocumentError {
     ProbabilityDocumentError::Build(Box::new(match stop {
         Unsteppable::NotMarkov(cause) => ExactProbBuildIssue::NotMarkov(cause),
         Unsteppable::UndecidedSuccessor(_) => ExactProbBuildIssue::UndecidedSuccessor,
     }))
+    .retain_reference_output(system, cancel)
 }
 
 fn sizes() -> (usize, usize, usize) {

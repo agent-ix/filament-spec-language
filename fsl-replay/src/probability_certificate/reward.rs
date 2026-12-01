@@ -712,6 +712,7 @@ fn step_costs(
             Unsteppable::NotMarkov(cause) => crate::ExactProbBuildIssue::NotMarkov(cause),
             Unsteppable::UndecidedSuccessor(_) => crate::ExactProbBuildIssue::UndecidedSuccessor,
         }))
+        .retain_reference_output(system, cancel)
     };
     if let Some(workload) = workload {
         let mut admission =

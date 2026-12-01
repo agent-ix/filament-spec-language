@@ -2236,6 +2236,14 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             Err(EmitRefusal::ForeignDimensionOperand { .. }) => {
                 panic!("the fixture set declares no cross-package dimension equivalence")
             }
+            Err(
+                EmitRefusal::UseLocationLimit { .. }
+                | EmitRefusal::UseLocationAllocation { .. }
+                | EmitRefusal::UseLocationEntryAllocation { .. }
+                | EmitRefusal::UseLocationKeyAllocation { .. }
+                | EmitRefusal::UseLocationSizeOverflow { .. }
+                | EmitRefusal::UseLocationInvariant { .. },
+            ) => panic!("the fixture's consuming-use producer must remain available"),
             Err(EmitRefusal::Cancelled { .. }) => panic!("no handle was cancelled"),
             Err(EmitRefusal::StaleProtocolReference { .. }) => {
                 panic!("the fixture set holds no protocol reference")

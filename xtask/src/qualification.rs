@@ -1320,9 +1320,18 @@ mod tests {
     #[trace("TC-875", "FR-350-AC-1", "FR-350-AC-5", "FR-350-AC-11")]
     #[test]
     fn a_fifty_thousand_deep_oracle_returns_failed_and_releases_its_report() {
+        // The parity part is stubbed: the generated parity run needs more than
+        // 512 KiB of stack in a debug build and has no part in the oracle path.
+        let parity = |_corpus: &std::path::Path| {
+            Ok(crate::qualify::PartReport {
+                part: "parity",
+                result: crate::qualify::PartResult::Passed,
+                failures: Vec::new(),
+            })
+        };
         std::thread::Builder::new()
             .stack_size(512 * 1024)
-            .spawn(|| {
+            .spawn(move || {
                 let fspec = crate::published_fspec::directory("proposals/");
                 let mut nested = b"[".repeat(50_000);
                 nested.push(b'0');
@@ -1358,7 +1367,7 @@ mod tests {
                     let arguments = [
                         "--corpus".into(), corpus_root.as_os_str().to_owned(),
                     ];
-                    let execution = qualify(fspec.path(), &arguments)
+                    let execution = super::execute_with_parts_and_parity(fspec.path(), &arguments, None, Some(&parity))
                         .expect("a mismatching deep oracle settles rather than aborting");
                     assert_eq!(execution.outcome.code, 1);
                     let report = unique_json::read(execution.outcome.stdout.as_bytes()).unwrap();
@@ -1371,7 +1380,7 @@ mod tests {
                     let expected = &report["capabilities"][0]["vectors"][0]["expected"];
                     let retained = if refusal { &expected["details"]["deep"] } else { &expected["value"] };
                     assert!(json_equal(&oracle, retained), "the complete oracle is retained in the report");
-                    let repeated = qualify(fspec.path(), &arguments)
+                    let repeated = super::execute_with_parts_and_parity(fspec.path(), &arguments, None, Some(&parity))
                         .expect("the repeated complete qualification remains admitted");
                     assert_eq!(execution.outcome.stdout, repeated.outcome.stdout);
 
@@ -1384,7 +1393,7 @@ mod tests {
                         corpus_root.join("complete-v1.json"),
                         Deep::text_of(&corpus).unwrap(),
                     ).unwrap();
-                    let failure = match qualify(fspec.path(), &arguments) {
+                    let failure = match super::execute_with_parts_and_parity(fspec.path(), &arguments, None, Some(&parity)) {
                         Err(failure) => failure,
                         Ok(_) => panic!("an invalid deep oracle refuses before execution"),
                     };

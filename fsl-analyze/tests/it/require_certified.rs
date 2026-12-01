@@ -350,7 +350,7 @@ fn assurance_profile_transfer(
         "request": {
             "request_index": 0,
             "kind": "temporal-satisfaction",
-            "claim": {"node": {"ordinal": 0, "package": "analyze-unit", "path": ["Same"]},
+            "claim": {"node": {"ordinal": 0, "package": "analyze-unit", "path": ["relation", "refinement", "Same"]},
                 "occurrence": {"ordinal": 0, "role": "declaration"}},
             "extent": {"classification": "unbounded"},
             "temporal": {"fairness": [], "item_kind": "refinement", "subject": {

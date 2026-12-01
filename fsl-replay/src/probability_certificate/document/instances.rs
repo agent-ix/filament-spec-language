@@ -333,6 +333,7 @@ fn moves(
                     crate::ExactProbBuildIssue::UndecidedSuccessor
                 }
             }))
+            .retain_reference_output(system, cancel)
         })?;
     if steps
         .iter()

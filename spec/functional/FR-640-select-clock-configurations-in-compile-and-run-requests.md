@@ -82,6 +82,13 @@ computed over the package compiled with these rows.
 
 ## Behavior
 
+- For source analysis, executed verification steps and a source run carrying
+  `call.requirements`, FR-621's per-item graph availability applies. The clock
+  collector SHALL retain all available derived and configured selections and
+  defer an absent configured selection to its actual item or artifact demand.
+  It SHALL retain the validation of every supplied configuration and unused
+  member. Ordinary compile and replay retain the complete-selection refusal
+  rules below.
 - The command SHALL key a selection by clock name, not by clause name or source
   span. A clock name is the role the source writes; every declaration that writes
   the same clock name reads the same clock, so one configuration per clock name

@@ -59,7 +59,8 @@ fn settle_instance(
     let request = ProductClosureRequest {
         package: &world.package,
         clause: ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     fsl_replay::settle_existential(
@@ -1693,7 +1694,8 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
             let request = ProductClosureRequest {
                 package: &world.package,
                 clause: ProductClosureClause::Hyper(&world.clause),
-                subjects: &subjects,
+                subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+                limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
                 meter: UNLIMITED,
             };
             let method = StateGraphMethod {

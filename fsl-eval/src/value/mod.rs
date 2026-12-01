@@ -101,9 +101,9 @@ pub use expression::{
     HoldsBinders, InvalidQualifiedName, InvocationBinding, ObservationIdentity, OperationCharge,
     OperationLedger, PackageClosure, PackageTask, ProtocolReferenceOccurrence, ProtocolSlot,
     ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, QualifiedName, RuntimeValuePath,
-    Separation, SeparationStep, StopReport, SuppliedValue, TruncatedOperationLedger,
-    ValueInvariantEvaluation, ValueInvariantOutcome, ValueInvariantResult, ValuePathStep,
-    ValuePathSubject, WitnessClaim, BINDER_ACCOUNTING_VERSION,
+    Separation, SeparationStep, StopReport, SuppliedValue, TemporalUseFailure,
+    TruncatedOperationLedger, ValueInvariantEvaluation, ValueInvariantOutcome,
+    ValueInvariantResult, ValuePathStep, ValuePathSubject, WitnessClaim, BINDER_ACCOUNTING_VERSION,
 };
 pub use expression::{bare_evaluate_frame, PackageOperations, ProjectedReward};
 pub use expression::{
@@ -171,3 +171,7 @@ mod map_order_tests {
         assert!(map_entry(&held, &integer(11)).is_none());
     }
 }
+
+pub(crate) use expression::{evaluate_guard_at_claim, evaluate_holds_at_claim};
+
+pub use expression::evaluate_holds_traced_at_claim;

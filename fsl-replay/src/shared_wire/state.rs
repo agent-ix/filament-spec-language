@@ -35,6 +35,58 @@ pub struct StateLocus {
 }
 
 impl StateLocus {
+    pub(crate) fn value_with(
+        key: &StateKey,
+        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+    ) -> Result<Value, crate::ReferenceCodecError> {
+        let size = base64::encoded_len(key.as_bytes().len(), false)
+            .ok_or_else(|| resources.resource_overflow())?;
+        resources.resource_work(key.as_bytes().len())?;
+        let mut encoded = resources.resource_vec::<u8>(size)?;
+        encoded.resize(size, 0);
+        let written = URL_SAFE_NO_PAD
+            .encode_slice(key.as_bytes(), &mut encoded)
+            .expect("the base64 owner's encoded_len supplies the exact capacity");
+        resources.resource_poll()?;
+        encoded.truncate(written);
+        let text = String::from_utf8(encoded).expect("the base64 owner emits only ASCII");
+        let mut map = serde_json::Map::new();
+        resources.resource_put(&mut map, "key", Value::String(text))?;
+        Ok(Value::Object(map))
+    }
+
+    pub(crate) fn read_with<E: From<crate::ReferenceCodecError>>(
+        value: &Value,
+        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+        shape: impl Fn(WireDefect) -> E,
+    ) -> Result<Self, E> {
+        resources.resource_work(1)?;
+        if let Some(map) = value.as_object() {
+            for name in map.keys() {
+                resources.resource_work(name.len())?;
+            }
+        }
+        let map = closed_object(value, &Self::MEMBERS, &[]).map_err(&shape)?;
+        resources.resource_member("key", |resources| {
+            let text = member(map, "key")
+                .map_err(&shape)?
+                .as_str()
+                .ok_or_else(|| shape(WireDefect::new("/key", WireDefectKind::WrongKind)))?;
+            resources.resource_work(text.len())?;
+            let size = base64::decoded_len_estimate(text.len());
+            let mut decoded = resources.resource_vec::<u8>(size)?;
+            decoded.resize(size, 0);
+            let written = URL_SAFE_NO_PAD
+                .decode_slice(text, &mut decoded)
+                .map_err(|_| shape(WireDefect::new("/key", WireDefectKind::Invalid)))?;
+            resources.resource_poll()?;
+            decoded.truncate(written);
+            Ok(Self {
+                key: StateKey::from_canonical_bytes(decoded),
+            })
+        })
+    }
+
     /// The locus's members.
     pub const MEMBERS: [&'static str; 1] = ["key"];
 

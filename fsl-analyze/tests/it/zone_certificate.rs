@@ -29,6 +29,8 @@ use crate::zone_search::{
     check, claim, deadlock, lock, proved, quiet, rpc, Certificate, Outcome, INFINITE, SUBJECT,
 };
 
+mod forged_obligation;
+
 /// `NoLateReply` over `Rpc` with `T = 4 ms`, proved, with its certificate.
 fn no_late_reply() -> (crate::timed_world::World, Certificate) {
     let world = rpc(4);
@@ -1088,15 +1090,17 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
         }
     }
     let mut owned = std::collections::BTreeSet::new();
+    // Only certificate-owned definitions contribute member loci. References
+    // into identities and domain values retain their own closed vocabularies.
     for definition in [
         "ProbabilityCertificate",
+        "LegacyProbabilityCertificate",
         "ZoneCertificate",
         "CertificateIdentity",
         "DbmBound",
         "ComponentReason",
         "RefinementPart",
         "ProbabilityProductKey",
-        "LegacyProbabilityCertificate",
         "DelayLongRunCertificate",
         "DelayLongRunObjective",
         "DelayLongRunRealization",

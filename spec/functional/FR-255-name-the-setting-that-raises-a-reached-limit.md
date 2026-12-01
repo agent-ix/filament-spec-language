@@ -164,6 +164,8 @@ engine limits and the typed inspection operation's limit have their own table
 | `i2.work_units` | I2 v2 reader and native identity join | work budget | the v2 read limits' work; native-join budget work | 1000000 units |
 | `i2.native_join_storage` | I2 v2 reader native identity join | logical storage | `V2ReadLimits.storage`; native-join budget storage | 16777216 logical units |
 | `emit.output_bytes` | E4 emit | input bytes | `fsl_package::EmitLimits` output_bytes; `fsl_replay::spine::PackageLimits` output_bytes | 16777216 bytes |
+| `emit.use_location_work_units` | E4 consuming-use metadata producer | work budget | `EmitLimits` and spine `PackageLimits` producer work | 16777216 units |
+| `emit.use_location_storage` | E4 consuming-use metadata producer | logical storage | `EmitLimits` and spine `PackageLimits` producer storage | 16777216 logical units |
 | `export.output_bytes` | export | input bytes | the export limits' output_bytes: the bytes of the TLA+ or Lean target text (FR-1015) | 16777216 bytes |
 | `export.nodes` | export | node count | the export limits' nodes: the nodes of the dependency closures the mapper reads | 100000 nodes |
 | `export.work_units` | export | work budget | the export limits' work: one unit per node mapped and per region written | 16777216 units |
@@ -214,6 +216,23 @@ where the outer configuration supplies it: `PackageLimits::default()` of the
 compile lifecycle's E4 entry; no layer below that entry supplies one, and
 fixtures state explicit values. The bound is a `u64` allowance, used as given,
 from zero through `u64::MAX`.
+
+The independent `emit.use_location_work_units` and
+`emit.use_location_storage` settings bound construction of FR-531's
+consuming-use metadata and FR-621 graph-only identity indexes for one
+emission. Each has the published default
+16777216, resolved by the public limits/configuration boundary when omitted,
+including the compatibility `EmitLimits::new(output_bytes)` constructor.
+Both remain explicit finite fields in the limits passed to lower emit
+helpers, with zero used unchanged. One shared producer ledger covers every
+root and delegated ID/text/path operation. No read-back limit or earlier
+checking ledger supplies this allowance, and neither setting changes the
+output-byte limit. An operation that accepts `emit.output_bytes` for its E4
+work SHALL also accept these producer settings through the same limits and
+stage-limit mapping. Exhaustion is `stage_limit_exceeded` naming the actual
+producer setting, configured bound and attempted count. Physical allocation
+failure, checked-size overflow and original cancellation retain their
+distinct causes.
 
 The `export.*` settings bound one TLA+ or Lean export (FR-1015, FSpec FR-817).
 Their defaults are the compile lifecycle's: `export.output_bytes` takes
@@ -875,6 +894,7 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-47 | A protocol system whose replay retained bytes are bounded to 1 (`bound_replay_retained`), checked directly by `check_protocol_initial`, stops at its first closure path with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}` and stores none; a protocol system nobody bounded takes `model_check.max_transitions` 100000000 and `analysis.retained_bytes` 4294967296 for its replay, and the value-check `evaluate` and `replay` of one assignment take `max_cases` 1048576; a value evaluation that passes its case budget returns `CaseLimit`, which the backend-agreement recheck refuses as `resource_exhausted` naming `value_check.max_cases`. The `analysis.retained_bytes` allowance of one refinement item is one allowance for its check and for the replay of its counterexample (`replay_refinement_trace_retained` charges the item's allowance, not a fresh one): bounded one byte under what the two retain together, the check holds and the replay's closure stops at that bound. The assumption-witness replay charges its roots and each closure path it queues, by the formula of the step check's closure paths, and counts every successor an expansion yields against `max_transitions`; with a non-empty internal initial closure, an allowance of the root's bytes stops it at the first successor with `LimitReached{limit: retained_bytes, value: <that allowance>}`. | Test |
 | FR-255-AC-48 | `cargo xtask limit-literals` exits nonzero, listing the file, the kind and the counts, when a production file holds more findings of a kind than its row of `xtask/limit-literals.allow` allows, or fewer; and exits zero over the workspace at the allowlist. The failure prints each failing key's sites as `path:line: kind` and says to bound the site with the budget or to name an exception with a reason and ticket for review; it does not invite adding a row. Every row's reason names a ticket, and a baseline row (`baseline N at QSL-3573`) raised above N fails unless its reason names a ticket other than QSL-3573. | Test |
 | FR-255-AC-49 | `analyze`'s caller limits, and `monitor`'s beside routed items, accept the eleven `model_check.*` settings, `hybrid.max_solver_steps`, `hybrid.max_solver_time`, `certificate_check.max_certificate_edges`, `certificate_check.max_certificate_bytes`, `certificate_check.max_working_bytes` and the six `smt_encoding.*` settings, and list `expansion.max_candidates` among the accepted settings. Each accepted bound reaches the item that reads it: a `temporal-satisfaction` item over a model runs under a caller's `model_check.max_states` 1 and stops naming that limit and setting; a positive caller's `model_check.spill_memory_ceiling_bytes` reaches EN-1 and, when the ceiling prevents progress after spilling, stops as `limit_reached` with the exact byte bound; a hybrid item silent on `hybrid.limits` carries the caller's bounds, and a caller's `hybrid.*` bound of 0 or above 9007199254740991 refuses `invalid-request` naming the setting, with no bound changed to fit; a temporal item carries the caller's `smt_encoding.*` bounds as its encoding limits; a conformance check, the replay of its counterexample and that counterexample's subject use the caller's `model_check.max_live_instances`; a certificate checker runs under the caller's edge and byte bounds, and a probability item's document under its byte and working-byte bounds. An item that states the same bound itself is refused `invalid-request` naming the item and the setting before any item runs, over a source program and over a package selection alike; an item over a timed model that states `temporal.limits.max_states` states `zone_check.max_symbolic_states` and does not conflict with a caller's `model_check.max_states`. | Test (TC-721, TC-3245) |
+| FR-255-AC-50 | The settings operation, direct emission limits, spine package limits and replay stage-limit overrides accept emit.use_location_work_units and emit.use_location_storage, each with default 16777216 and explicit zero preserved. Each override changes only its named producer allowance. A producer denial names that setting with its configured bound and attempted count; independent output-byte and I2 read limits retain their own settings and counters. Neither lower helpers nor each new root creates a replacement allowance. | Test |
 
 ## Status
 

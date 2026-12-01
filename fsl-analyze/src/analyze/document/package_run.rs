@@ -545,7 +545,7 @@ fn settle_package_run_inner(
         .any(|named| !matches!(named, Named::Settled(_)));
     // The input is built only for an item that runs, so a request whose
     // items all settle by name settles as the source route's does.
-    let input = runnable
+    let mut input = runnable
         .then(|| {
             if source_object_probability {
                 PackageModelInput::of_source_objects(
@@ -576,6 +576,10 @@ fn settle_package_run_inner(
             );
         }
     }
+    let reference_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
+    let reference_identity = super::super::reference_output::identity_limits(&limits);
+    input = input
+        .map(|input| input.with_reference_budget(reference_budget.clone(), reference_identity));
     let needed: Vec<&str> = facts
         .values()
         .flat_map(super::composition_item::CompositionFacts::guarantee_packages)
@@ -601,6 +605,9 @@ fn settle_package_run_inner(
         .iter()
         .map(|component| {
             PackageModelInput::of(component.package, binding.packages, limits.normalization)
+                .map(|input| {
+                    input.with_reference_budget(reference_budget.clone(), reference_identity)
+                })
                 .map_err(input_refusal)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -1108,6 +1115,9 @@ fn settle_package_run_inner(
                     )
                     .into());
                 }
+                Err(super::super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
+                    return Err(AnalyzeDocumentError::ReferenceOutput(cause).into());
+                }
                 Err(super::super::simulation_item::SimulationFault::Fault) => {
                     return Err(AnalyzeDocumentError::Fault.into());
                 }
@@ -1122,6 +1132,7 @@ fn settle_package_run_inner(
             protocol_conformance,
             graphs: super::super::DocumentGraphs {
                 own: super::super::DocumentGraphs::of_bytes(package_bytes),
+                unavailable_nodes: BTreeMap::new(),
                 // FSpec FR-322: an item over a component package, and a
                 // composition's component slots, index the graph of the
                 // component's retained admitted bytes. Only a run that selects
@@ -2210,6 +2221,16 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             },
         )
         .map_err(|refusal| match refusal {
+            ClauseItemRefusal::Use(refusal) => {
+                PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(Box::new(
+                    fsl_replay::ReferenceOutputError::UseForm(Box::new(refusal)),
+                )))
+            }
+            ClauseItemRefusal::BudgetUnavailable => {
+                PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(Box::new(
+                    fsl_replay::ReferenceOutputError::BudgetUnavailable,
+                )))
+            }
             ClauseItemRefusal::Build(refusal) => PackageRunError::ClauseBuild {
                 node: fsl_semantics::check::wire_id::structural_id(claim.node()),
                 refusal,
@@ -2320,6 +2341,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// A Boolean value clause or an explicitly selected scalar record.
     /// Non-Boolean function names retain their declaration's inapplicable
     /// family; unsupported parameter shapes keep their typed refusal.
+    #[implements("FR-940-AC-13")]
     #[ix_trace_rs::string_edge]
     fn value(
         &self,
@@ -2442,32 +2464,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 }));
             }
         };
-        if let Some(parameter) = target.parameters().iter().find(|parameter| {
-            matches!(
-                parameter.domain(),
-                fsl_replay::value_check::ParameterDomain::Union(_)
-            )
-        }) {
-            let nodes = &self.package.package().resolved_graph().nodes;
-            let node = nodes
-                .iter()
-                .find(|node| {
-                    self.package.node_key(&node.node_id).as_ref() == Some(&parameter.node())
-                })
-                .and_then(|parameter| {
-                    nodes
-                        .iter()
-                        .find(|ty| ty.node_id == parameter.semantic_type)
-                })
-                .map(|ty| ty.node_id.clone());
-            return Err(PackageRunError::Pending(PendingPackageFamily {
-                request_index: None,
-                note: None,
-                family: PendingFamily::ModelForm(UnreadModelForm::Variant),
-                node,
-            }));
-        }
-        // Enum values use the admitted world's complete member identities.
+        // Union and enum domains use the admitted world's complete member
+        // identities and the source route's bounded value enumeration.
         if !target.parameters().iter().all(|parameter| {
             matches!(
                 parameter.domain(),
@@ -2475,13 +2473,13 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     | fsl_replay::value_check::ParameterDomain::Integers(_)
                     | fsl_replay::value_check::ParameterDomain::Unbounded
                     | fsl_replay::value_check::ParameterDomain::Values(_)
+                    | fsl_replay::value_check::ParameterDomain::Union(_)
             )
         }) {
             let shape = target
                 .parameters()
                 .iter()
                 .find_map(|parameter| match parameter.domain() {
-                    fsl_replay::value_check::ParameterDomain::Union(_) => Some("union".to_owned()),
                     fsl_replay::value_check::ParameterDomain::Unsupported(_) => {
                         let nodes = &self.package.package().resolved_graph().nodes;
                         nodes
@@ -4297,7 +4295,7 @@ impl<'a> WorkInputs<'_, 'a> {
             (expected, &negotiated.disposition)
         {
             if candidate.id().as_str() != expected {
-                built.work = Some(super::super::ItemWork::Engine(Box::new(move |_, _| {
+                built.work = Some(super::super::ItemWork::Engine(Box::new(move |_, _, _| {
                     super::super::EngineReport::Refused(super::super::Refusal::Unsupported(
                         fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                     ))

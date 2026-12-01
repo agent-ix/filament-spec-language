@@ -154,6 +154,15 @@ pub enum PackageReadRefusal {
 /// refusal, with its typed cause; none carries a partial result.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayRefusal {
+    /// Exact consuming-use projection failed; preserve the native replay result
+    /// or original refusal without publishing it as a completed verdict.
+    #[error("consuming-use source projection refused: {failure}")]
+    ConsumingUse {
+        /// The original typed projection failure.
+        failure: Box<fsl_package::occurrence_source::UseSourceRefusal>,
+        /// Replay's original result, retained for diagnosis.
+        original: Result<Box<crate::ModelTraceReplayResult>, Box<ReplayRefusal>>,
+    },
     /// FR-071: the request did not decode -- an unknown version, an input
     /// absent from the byte provision, or an encoding above the reader
     /// bound.
@@ -696,8 +705,12 @@ impl ReplayRefusal {
     /// The catalog code of this refusal: the request's, the recompile
     /// stage's or S6a admission's own where one refused, and the executor's
     /// otherwise.
+    #[implements("FR-531-AC-69")]
     pub fn code(&self) -> Code {
         match self {
+            Self::ConsumingUse { failure, .. } => {
+                Code::from_code(failure.catalog_code().code()).unwrap_or(Code::RuntimeInvariant)
+            }
             Self::Request(refusal) => refusal.code(),
             Self::Package(refusal) => refusal.code(),
             Self::PackageWithIdentity { refusal, .. } => refusal.code(),
@@ -801,8 +814,10 @@ impl ReplayRefusal {
 
     /// The catalog cause tag under [`Self::code`], where the refusing stage
     /// or request check names one.
+    #[implements("FR-531-AC-69")]
     pub fn cause(&self) -> Option<&str> {
         match self {
+            Self::ConsumingUse { failure, .. } => Some(failure.catalog_cause()),
             Self::Request(refusal) => refusal.cause(),
             Self::Package(refusal) | Self::PackageWithIdentity { refusal, .. } => {
                 if refusal.code() == Code::MissingImport {
@@ -901,8 +916,10 @@ impl ReplayRefusal {
     /// counterexample member. The member names are the wire's, so this is a
     /// string edge.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-531-AC-69")]
     pub fn pointer(&self) -> Option<Cow<'static, str>> {
         match self {
+            Self::ConsumingUse { .. } => Some(Cow::Borrowed("/checked_term_data/use_locations")),
             Self::Recompile {
                 pointer: Some(pointer),
                 ..

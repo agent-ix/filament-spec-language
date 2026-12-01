@@ -41,7 +41,13 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 #[cfg(feature = "std")]
 mod abstraction_bindings;
 #[cfg(feature = "std")]
+mod analysis_emission;
+#[cfg(feature = "std")]
 mod analysis_view;
+#[cfg(feature = "std")]
+pub use analysis_emission::{
+    AnalysisEmission, EmissionGraph, EmissionIdentity, EmissionIdentityKind,
+};
 #[cfg(feature = "std")]
 mod composition_context;
 #[cfg(feature = "std")]
@@ -75,6 +81,8 @@ pub use model_relation_form::{
     PackageModelRelationForm,
 };
 #[cfg(feature = "std")]
+pub use occurrence_source::{UseSourceCoordinate, UseSourceRefusal};
+#[cfg(feature = "std")]
 mod bare;
 #[cfg(feature = "std")]
 mod clock_authority;
@@ -90,6 +98,8 @@ mod bare_state_graph;
 mod bare_synthesis;
 #[cfg(feature = "std")]
 mod bare_term;
+#[cfg(feature = "std")]
+pub use bare_term::BareUseProjectionRefusal;
 #[cfg(feature = "std")]
 mod bare_terminal;
 #[cfg(feature = "std")]
@@ -202,7 +212,8 @@ pub use emit::write_operand_slots;
 #[cfg(feature = "std")]
 pub use emit::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
-    declaration_less_function_id, emit_checked, emit_checked_with_cancel,
+    declaration_less_function_id, emit_checked, emit_checked_for_analysis,
+    emit_checked_for_analysis_with_cancel, emit_checked_with_cancel,
     emit_checked_with_protocol_results,
     emit_checked_with_protocol_results_and_temporal_selections_and_cancel,
     emit_checked_with_temporal_selections, emit_checked_with_temporal_selections_and_cancel,
@@ -228,7 +239,8 @@ pub use evaluation_view::{
 pub use export::{export_bindings, BoundItem, ExportRefusal, UnboundElement};
 #[cfg(feature = "std")]
 pub use filament_contract_model::{
-    CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeKind, CheckedTerm, ValueForm,
+    CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeKind, CheckedTerm,
+    CheckedUseLocationSlot, ValueForm,
 };
 #[cfg(feature = "std")]
 pub use native_row::{NativeRowError, NativeRowErrorCode};

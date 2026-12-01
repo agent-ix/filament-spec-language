@@ -397,10 +397,13 @@ pub(super) fn run_in_scope(
             checker.replay_witness_with_work_scope(&item, &witness, &limits, cancel, Some(&work)),
             claim,
             &system,
-            &witness,
-            &[],
+            ReplayWitness {
+                witness: &witness,
+                scheduler: &[],
+            },
             &limits,
             subject,
+            cancel,
         );
     }
     if let Some(tamper) = tamper {
@@ -451,7 +454,15 @@ pub(super) fn run_in_scope(
             &work,
         )
     });
-    checked_report(checked, certificate, binding, None, subject)
+    checked_report_in(
+        checked,
+        certificate,
+        binding,
+        None,
+        subject,
+        &system,
+        cancel,
+    )
 }
 
 /// What an every-scheduler long-run solve reads (FR-411 "Long-run fractions").
@@ -646,7 +657,15 @@ fn every_scheduler(
                 candidate.work_scope(),
             )
         });
-        return checked_report(checked, certificate, claim_binding, None, subject);
+        return checked_report_in(
+            checked,
+            certificate,
+            claim_binding,
+            None,
+            subject,
+            system,
+            cancel,
+        );
     }
     let Some(policy) = policy else {
         return broken();
@@ -870,7 +889,18 @@ fn every_scheduler(
         cancel,
         Some(candidate.work_scope()),
     );
-    finish_replay(replayed, claim, system, &witness, &spelled, limits, subject)
+    finish_replay(
+        replayed,
+        claim,
+        system,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled,
+        },
+        limits,
+        subject,
+        cancel,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1060,10 +1090,13 @@ fn fair_randomized_refutation(
         ),
         claim,
         system,
-        &witness,
-        &spelled,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled,
+        },
         limits,
         subject,
+        cancel,
     )
 }
 
