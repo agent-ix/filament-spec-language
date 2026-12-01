@@ -1515,8 +1515,12 @@ fn physical_choices(
                         &frame.state,
                         budget,
                     )?);
+                    budget.retain(
+                        std::mem::size_of::<fsl_eval::simulation::model::NotMarkov>()
+                            .saturating_add(std::mem::size_of::<crate::ExactProbBuildIssue>()),
+                    )?;
                     return Err(Error::Build(Box::new(
-                        crate::ExactProbBuildIssue::NotMarkov(
+                        crate::ExactProbBuildIssue::NotMarkov(Box::new(
                             fsl_eval::simulation::model::NotMarkov {
                                 state,
                                 transition: action.identity.clone(),
@@ -1525,7 +1529,7 @@ fn physical_choices(
                                 post_states: 0,
                                 post_state_examples: Vec::new(),
                             },
-                        ),
+                        )),
                     )));
                 }
                 let pending = {

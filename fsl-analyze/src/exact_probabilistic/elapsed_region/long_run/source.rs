@@ -80,6 +80,12 @@ impl From<TimedStop> for Error {
     }
 }
 
+impl From<fsl_eval::simulation::ExpansionStop> for Error {
+    fn from(value: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::Timed(TimedStop::Expansion(value))
+    }
+}
+
 struct Law {
     identity: fsl_eval::simulation::model::ScheduledIdentity,
     selected: ModelTransition,

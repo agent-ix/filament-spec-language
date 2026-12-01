@@ -589,7 +589,7 @@ fn timed_model_form_for(parts: Vec<NodeRef<'_>>, general: bool) -> bool {
 /// The same complete General key boundary on borrowed canonical nodes. All
 /// recursively referenced keys use this caller's original admission.
 #[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
-pub(super) fn admit_general_node_with_scope(
+pub(in crate::probability_certificate) fn admit_general_node_with_scope(
     node: NodeRef<'_>,
     scope: &ModelKeyScope<'_>,
 ) -> Result<super::GeneralLongRunControl, fsl_eval::simulation::model::ModelKeyError> {
