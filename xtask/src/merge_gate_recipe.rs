@@ -3529,9 +3529,10 @@ fn integration_targets_for_exact_filter(
         if !workspace_root.join(&root).is_file() {
             continue;
         }
-        if modules_in_root(workspace_root, package, &target, &root)?
-            .into_iter()
-            .any(|(_, tests)| tests.iter().any(|test| test == filter))
+        if root_walk(workspace_root, &root)?
+            .tests
+            .iter()
+            .any(|test| test == filter)
         {
             targets.insert(target);
         }
