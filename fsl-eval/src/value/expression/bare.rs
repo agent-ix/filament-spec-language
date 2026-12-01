@@ -410,6 +410,7 @@ pub fn evaluate_bare_refinement_row_with_types(
     )
 }
 
+#[implements("FR-1048-AC-3", "FR-1048-AC-4", "FR-1048-AC-5")]
 fn evaluate_selected_protocol_slot_with(
     package: &BarePackage<'_>,
     slot: &BareSlot,
@@ -430,6 +431,7 @@ fn evaluate_selected_protocol_slot_with(
 
 /// Evaluate a checker-selected premise through the same machine and generated
 /// binder admission as package runtime expressions.
+#[implements("FR-1048-AC-4")]
 pub(crate) fn evaluate_generated_package_protocol_proof(
     package: &BarePackage<'_>,
     proof: &fsl_package::BareProtocolProof,
@@ -449,6 +451,7 @@ pub(crate) fn evaluate_generated_package_protocol_proof(
     )
 }
 
+#[implements("FR-1048-AC-3", "FR-1048-AC-4", "FR-1048-AC-5")]
 fn evaluate_protocol_projection_with(
     package: &BarePackage<'_>,
     binders: &[fsl_package::BareSource],

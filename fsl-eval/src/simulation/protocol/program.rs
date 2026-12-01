@@ -12,6 +12,7 @@
 //! Every walk keeps its own explicit order (tree order, or its reverse), so a
 //! control tree of any depth is read without recursion.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
@@ -465,6 +466,7 @@ fn refuse_unsupported(
     )
 }
 
+#[implements("FR-1048-AC-2")]
 fn refuse_unenumerable_records<'a>(
     model: &ModelSystem<'_>,
     mut records: impl Iterator<Item = &'a ValueType>,
@@ -476,6 +478,7 @@ fn refuse_unenumerable_records<'a>(
 }
 
 /// Each `compensate` template of `protocol` (FR-427).
+#[implements("FR-1048-AC-3")]
 fn templates<'p>(
     protocol: &'p CheckedProtocol,
     replicated: &[(usize, Replicated<'p>)],
@@ -532,6 +535,7 @@ fn templates<'p>(
 }
 
 /// Project admitted compensation facts and each stage's explicit binder frame.
+#[implements("FR-1048-AC-3", "FR-1048-AC-5")]
 pub(super) fn package_templates<'a>(
     package: &super::PackageProtocolProgram<'a>,
     admitted: &fsl_package::CheckedPackageV2,
@@ -737,6 +741,7 @@ pub(super) fn package_templates<'a>(
 
 /// The replicated roles of `protocol`, each with its index among the
 /// protocol's roles (ADR-027 RR-1, RR-4).
+#[implements("FR-1048-AC-5")]
 fn replicated_roles(
     protocol: &CheckedProtocol,
 ) -> Result<Vec<(usize, Replicated<'_>)>, ProtocolRefusal> {
@@ -781,6 +786,7 @@ fn replicated_roles(
 /// Resolve an admitted free parameter against the binders readable at its
 /// execution site. Canonical parameter nodes may be shared by disjoint
 /// scopes; ownership comes from control flow, rather than key order.
+#[implements("FR-1048-AC-1", "FR-1048-AC-2", "FR-1048-AC-4", "FR-1048-AC-8")]
 fn package_binder_scopes(
     package: &super::PackageProtocolProgram<'_>,
     controls: &BTreeMap<ProtocolNodeId, Control>,
@@ -867,6 +873,7 @@ fn package_binder_scopes(
 impl<'a> Program<'a> {
     /// The structure of `protocol`, or the refusal of a construct this
     /// system does not step.
+    #[implements("FR-1048-AC-3", "FR-1048-AC-5")]
     pub(super) fn new(
         model: &ModelSystem<'_>,
         protocol: &'a CheckedProtocol,
@@ -1356,6 +1363,16 @@ impl<'a> Program<'a> {
     /// package form. Package execution keeps expression slots out of the
     /// source `CheckedBody` fields; callers evaluate them through the package
     /// evaluator.
+    #[implements(
+        "FR-1048-AC-1",
+        "FR-1048-AC-2",
+        "FR-1048-AC-3",
+        "FR-1048-AC-4",
+        "FR-1048-AC-5",
+        "FR-1048-AC-6",
+        "FR-1048-AC-7",
+        "FR-1048-AC-8"
+    )]
     pub(super) fn new_package(
         model: &ModelSystem<'_>,
         package: &super::PackageProtocolProgram<'a>,

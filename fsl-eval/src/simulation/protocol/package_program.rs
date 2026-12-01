@@ -14,6 +14,7 @@ use fsl_package::protocol_view::{
     self, ChannelOrdering, ControlBody, ControlOperation, Delivery, Overflow, ParallelJoinPolicy,
     ProtocolExecutionView, ProtocolNodeId, QueueCapacity,
 };
+use ix_trace_rs::implements;
 
 use super::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
 use crate::simulation::model::{ModelCheckInput, ModelEvaluator, OperationRef, ProtocolDefinition};
@@ -419,6 +420,16 @@ impl<'a> PackageProtocolProgram<'a> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements(
+        "FR-1048-AC-1",
+        "FR-1048-AC-2",
+        "FR-1048-AC-3",
+        "FR-1048-AC-4",
+        "FR-1048-AC-5",
+        "FR-1048-AC-6",
+        "FR-1048-AC-7",
+        "FR-1048-AC-8"
+    )]
     fn from_form(
         input: &ModelCheckInput<'a>,
         form: ProtocolExecutionView<'a>,

@@ -229,11 +229,13 @@ pub struct BareProtocolProof {
 
 impl BareProtocolProof {
     /// The exact admitted binder inventory of this premise.
+    #[implements("FR-1048-AC-4")]
     pub fn sources(&self) -> &[BareSource] {
         self.expression.sources()
     }
 
     /// The checker-admitted value type, including the variant's ordering type.
+    #[implements("FR-1048-AC-4")]
     pub fn value_type(&self) -> &ValueType {
         &self.value_type
     }
@@ -309,6 +311,7 @@ fn names(node: &Node) -> Vec<&str> {
 /// site names come from `fsl_semantics::check::protocol_site`, the one
 /// registry the emitter writes them with.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1048-AC-1")]
 fn slot_term<'n>(
     node: &'n Node,
     op: ControlOperation,
@@ -503,6 +506,7 @@ struct Resolved<'p> {
 /// rank order of FR-533 rule 4: the `visible` entries, then a `repeat`'s
 /// guard.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1048-AC-4")]
 fn tied_order<'n>(
     node: &'n Node,
     op: ControlOperation,
@@ -530,6 +534,7 @@ fn tied_order<'n>(
     slots
 }
 
+#[implements("FR-1048-AC-4")]
 fn expression_term<'n>(
     node: &'n Node,
     op: ControlOperation,
@@ -788,6 +793,7 @@ impl<'p> BarePackage<'p> {
     ///
     /// # Errors
     /// Returns the original identity, typed projection or expression-origin refusal.
+    #[implements("FR-1048-AC-4")]
     pub fn select_protocol_proof(
         &self,
         repeat: &NodeKey,
@@ -812,6 +818,7 @@ impl<'p> BarePackage<'p> {
     ///
     /// # Errors
     /// Returns the original package projection refusal.
+    #[implements("FR-1048-AC-4")]
     pub fn project_protocol_proof(
         &self,
         proof: &BareProtocolProof,
@@ -819,6 +826,7 @@ impl<'p> BarePackage<'p> {
         self.project_protocol_slot(&proof.expression)
     }
 
+    #[implements("FR-1048-AC-1", "FR-1048-AC-4")]
     fn select_protocol_expression(
         &self,
         descriptor: &ProtocolSlotDescriptor,

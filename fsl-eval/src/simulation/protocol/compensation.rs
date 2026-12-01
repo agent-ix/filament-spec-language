@@ -86,6 +86,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// One template expression's value over `frame`, at the model state of
     /// `next`; template expressions read no model state (FR-381).
+    #[implements("FR-1048-AC-3")]
     fn decide_template(
         &self,
         template: &Template<'_>,
@@ -99,6 +100,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// The value of `body` over `frame` at the model state `model`, or the
     /// finding, named `owner`, of an undecided evaluation.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-1048-AC-3", "FR-1048-AC-5")]
     pub(super) fn decide_body(
         &self,
         owner: &str,
@@ -109,6 +111,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         self.decide_expression(owner, &Expression::Source(body), frame, model)
     }
 
+    #[implements("FR-1048-AC-3")]
     fn decide_expression(
         &self,
         owner: &str,
@@ -130,6 +133,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// A Boolean template expression's value: `None`, with the finding
     /// pushed, when it is undecided.
+    #[implements("FR-1048-AC-3")]
     fn holds(
         &self,
         template: &Template<'_>,
@@ -289,6 +293,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// becomes `activated`, and its compensation thread is created at its
     /// compensation attempt with the smallest ordinal no live compensation
     /// thread of the template holds (PS-2).
+    #[implements("FR-1048-AC-3")]
     fn activate(
         &self,
         next: &mut ProtocolState<M>,
@@ -587,6 +592,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// retry relation admits with `earlier` bound to the thread's attempt
     /// record and `later` to the step's record. At the first attempt the
     /// relation is not evaluated.
+    #[implements("FR-1048-AC-3")]
     fn attempt_records(
         &self,
         state: &ProtocolState<M>,
@@ -642,6 +648,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-12 and FSpec FR-730: the thread ends and is removed; when the
     /// predicate reads its binder, each recovery record gives one successor
     /// and the registration records the predicate's value over its captures.
+    #[implements("FR-1048-AC-3")]
     fn cend(
         &self,
         state: &ProtocolState<M>,

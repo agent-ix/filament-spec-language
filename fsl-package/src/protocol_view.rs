@@ -56,6 +56,7 @@ use filament_contract_model::{
     TemporalBinding,
 };
 use filament_semantic_value::protocol::LossSelector;
+use ix_trace_rs::implements;
 
 use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 
@@ -690,6 +691,7 @@ pub fn protocol_view<'p>(
 /// # Errors
 ///
 /// [`ViewRefusal`] as [`protocol_view`] or [`control_body`].
+#[implements("FR-1048-AC-2", "FR-1048-AC-4")]
 pub fn protocol_execution_view<'p>(
     package: &'p CheckedPackageV2,
     protocol: &CheckedNodeId,
@@ -795,6 +797,7 @@ pub fn protocol_execution_view<'p>(
 /// and physical topology. Structural labels have no package node, but each
 /// introduces one declaration immediately before its body. No source bytes
 /// or checked source representation participate in this projection.
+#[implements("FR-1048-AC-4")]
 fn declaration_ordinals(
     package: &CheckedPackageV2,
     view: &ProtocolView<'_>,
@@ -1814,6 +1817,7 @@ pub enum ControlBody<'n> {
 ///
 /// [`ViewRefusal`] as [`control_operation`], naming the member a control of
 /// that operation lacks or holds in another shape.
+#[implements("FR-1048-AC-2")]
 pub fn control_body(node: &CheckedSemanticNodeV2) -> Result<ControlBody<'_>, ViewRefusal> {
     Ok(match control_operation(node)? {
         ControlOperation::Sequence => ControlBody::Sequence {

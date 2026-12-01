@@ -10,6 +10,7 @@
 use filament_exact::ObjectReference;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
+use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Sink, Writer};
 
 use super::memory::{MemoryChoice, MemoryStepId};
@@ -283,6 +284,7 @@ pub struct BusinessEffectOccurrence {
 }
 
 impl BusinessEffectOccurrence {
+    #[implements("FR-1048-AC-2")]
     pub(crate) fn new(instance: u64, node: String, path: ThreadPath, ordinal: u64) -> Self {
         Self {
             instance,
@@ -298,6 +300,7 @@ impl BusinessEffectOccurrence {
     }
 
     /// The effect node's static declaration path.
+    #[implements("FR-1048-AC-2")]
     pub fn node(&self) -> &str {
         &self.node
     }
@@ -312,6 +315,7 @@ impl BusinessEffectOccurrence {
         self.ordinal
     }
 
+    #[implements("FR-1048-AC-2")]
     fn enc(&self) -> Enc {
         Enc::tagged(
             "business-effect-occurrence",

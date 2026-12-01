@@ -12,6 +12,7 @@
 //! a rest point, and the step that caused it is not taken.
 
 use fsl_semantics::source::{CheckedBody, ControlStep, ProtocolNodeId};
+use ix_trace_rs::implements;
 
 use super::identity::ThreadPath;
 use super::memory::MemoryModel;
@@ -69,6 +70,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// FR-730: inspect one decision for the active loop-proof item. The
     /// returned variant value is retained only when the guard takes the
     /// back edge; a false guard still closes a preceding back edge.
+    #[implements("FR-1048-AC-4")]
     fn loop_proof_decision(
         &self,
         instance: &mut Instance,

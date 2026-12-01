@@ -1042,6 +1042,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         clippy::too_many_arguments,
         reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
     )]
+    #[implements("FR-1048-AC-1", "FR-1048-AC-2")]
     fn event(
         &self,
         state: &ProtocolState<M>,
@@ -1651,6 +1652,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// FR-206: emit each checked call as a typed recommendation while
     /// keeping the model component untouched.
+    #[implements("FR-1048-AC-1")]
     fn recommend(
         &self,
         state: &ProtocolState<M>,

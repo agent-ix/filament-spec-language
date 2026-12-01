@@ -66,6 +66,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// captures]` at `model`, and its root thread settled from the start of
     /// `run`, started by `trigger` under `activation on each`.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-1048-AC-5")]
     pub(super) fn start(
         &self,
         ordinal: u64,
@@ -252,6 +253,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-14 and ST-15: every `spawn` and `retire` step of the protocol
     /// instance `ordinal`. An `until(p)` predicate that evaluates undecided
     /// pushes its finding and enables no `retire`.
+    #[implements("FR-1048-AC-5")]
     pub(super) fn role_steps(
         &self,
         state: &ProtocolState<M>,
@@ -334,6 +336,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// thread that can still reach the template's `effect` can register it,
     /// and a registration that has not closed has a compensation thread,
     /// running or yet to be activated, that reaches the attempt.
+    #[implements("FR-1048-AC-5")]
     pub(super) fn retire_scoped(&self, instance: &mut Instance) {
         for (index, role) in self.program.replicated.iter().enumerate() {
             if !matches!(role.lifetime, Lifetime::Scope) {
@@ -380,6 +383,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// the smallest ordinal no live instance holds (AE-2). At the instance
     /// bound none is expanded (AE-4). Whether the state is instance-limited:
     /// at the bound, with some `activate` enabled.
+    #[implements("FR-1048-AC-5")]
     pub(super) fn activate_steps(
         &self,
         state: &ProtocolState<M>,

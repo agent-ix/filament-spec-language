@@ -1145,6 +1145,7 @@ pub fn protocol_domains(
 /// enumerate (a `String` or `Text` field, say, which `classify_extent` takes
 /// as bounded) is as unbounded to the run as an `Integer`: every leaf that
 /// cannot be enumerated is a domain of the request, at its child-index path.
+#[implements("FR-1048-AC-3")]
 fn check_attempt_types(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
@@ -1165,6 +1166,7 @@ fn check_attempt_types(
     )
 }
 
+#[implements("FR-1048-AC-3")]
 fn check_attempt_domains<'a>(
     model: &ModelSystem<'_>,
     attempts: impl IntoIterator<Item = (&'a NodeKey, &'a ValueType)>,
@@ -1224,6 +1226,7 @@ pub fn check_protocol_bounds(
 ///
 /// # Errors
 /// Returns the same typed root and capacity refusals as [`check_protocol_bounds`].
+#[implements("FR-1048-AC-2", "FR-1048-AC-3", "FR-1048-AC-6")]
 pub fn check_package_protocol_bounds(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -2072,6 +2075,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// # Errors
     /// Refuses an unsupported proof form or a target without an admitted proof.
     #[implements("FR-125-AC-9", "FR-896-AC-7")]
+    #[implements("FR-1048-AC-4")]
     pub fn new_package_with_loop_proof(
         model: ModelSystem<'a>,
         subject: &'a ProtocolSubject<'a>,
@@ -3278,6 +3282,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Read a checker-owned admitted proof with the live binder frame and
     /// original observation provenance, through the shared value evaluator.
+    #[implements("FR-1048-AC-4")]
     fn evaluate_package_loop_value(
         &self,
         proof: &fsl_package::BareProtocolProof,
@@ -3327,6 +3332,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// Evaluate an ordinary stage expression using its admitted binder identities.
+    #[implements("FR-1048-AC-3", "FR-1048-AC-5")]
     fn evaluate_expression(
         &self,
         expression: &program::Expression<'_>,
@@ -3605,6 +3611,14 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Package live-frame and FIFO payload values without inferring their
     /// reference origins from population membership.
+    #[implements(
+        "FR-1048-AC-1",
+        "FR-1048-AC-2",
+        "FR-1048-AC-3",
+        "FR-1048-AC-4",
+        "FR-1048-AC-5",
+        "FR-1048-AC-8"
+    )]
     fn package_supplied_binders<'b>(
         &self,
         binders: impl IntoIterator<Item = (&'b fsl_package::CheckedNodeId, Option<Value>)>,
@@ -3631,6 +3645,14 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// Canonical parameter nodes can be shared by disjoint source scopes.
     /// The thread frame supplies the single live binding; absent sibling
     /// slots must not become duplicate caller supplies.
+    #[implements(
+        "FR-1048-AC-1",
+        "FR-1048-AC-2",
+        "FR-1048-AC-3",
+        "FR-1048-AC-4",
+        "FR-1048-AC-5",
+        "FR-1048-AC-8"
+    )]
     fn package_binders_for_reads<'b>(
         &self,
         binders: impl IntoIterator<Item = (&'b fsl_package::CheckedNodeId, Option<Value>)>,

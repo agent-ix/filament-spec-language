@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_exact::{Integer, NodeKey};
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use fsl_forms::{AnchorSite, JoinPolicy, Outstanding};
+use ix_trace_rs::implements;
 
 use super::super::{fault, Binder, Binders, Lowering, NodeRef};
 use super::{
@@ -128,6 +129,7 @@ impl Lowering<'_> {
     /// The control nodes of `protocol`'s `run` tree (FR-466 "Control
     /// layouts"), each declared at `P`, `run` and the names from the root
     /// down, with the root's key and the binders readable after it.
+    #[implements("FR-1048-AC-2")]
     pub(super) fn run_nodes(
         &mut self,
         protocol: &ProtocolInput<'_>,
@@ -279,6 +281,7 @@ impl Lowering<'_> {
 
     /// The operator of the control `node` and its arguments, in the order of
     /// FR-466 "Control layouts". `keys` holds every control keyed so far.
+    #[implements("FR-1048-AC-2")]
     fn control_arguments(
         &mut self,
         controls: &Controls<'_, '_>,
@@ -1162,6 +1165,7 @@ impl AwaitParts {
 impl Controls<'_, '_> {
     /// The index of the compensation template the event or `await` `node` is anchored
     /// at, if its anchor is a template rather than a control.
+    #[implements("FR-1048-AC-2")]
     fn template_of(&self, node: ProtocolNodeId) -> Option<usize> {
         let target = self.anchored.get(&node)?;
         let declaration = self.protocol.form.declarations.get(target.0)?;
@@ -1190,6 +1194,7 @@ impl Controls<'_, '_> {
     /// compensation anchor, the template's forward effect and commit
     /// control). A cycle is
     /// a fact S3 refused (FSpec FR-464 "Derived causal relation").
+    #[implements("FR-1048-AC-2")]
     fn build_order(&self) -> Result<Vec<ProtocolNodeId>, SemanticCheckRefusal> {
         let tree = &self.protocol.checked.controls;
         let unchecked = || fault(&self.protocol.location(), KeyFault::UncheckedProtocolFact);

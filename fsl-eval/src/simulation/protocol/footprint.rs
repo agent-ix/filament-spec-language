@@ -77,6 +77,7 @@
 //! read-modify-write that applies as a load keeps the read-modify-write's
 //! larger footprint.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use filament_checked::model::protocol::AccessClass;
@@ -917,6 +918,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// holds the commit's occurrence and the captures its retry relation
     /// reads; for a `cend`, its registration `reg(c, r)`, whose status it
     /// sets. Its recovery predicate reads no model state (FR-381).
+    #[implements("FR-1048-AC-3")]
     fn compensation_footprint(
         &self,
         state: &ProtocolState<M>,
@@ -1061,6 +1063,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// the ordinal and the bound and writes, the control of the root thread
     /// it creates, the membership its trigger records range over and the
     /// model locations its guard reads.
+    #[implements("FR-1048-AC-5")]
     fn activate_footprint(
         &self,
         state: &ProtocolState<M>,
@@ -1099,6 +1102,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// instance the step names: `role(r)` in both, and, for a `retire`, the
     /// model locations its `until(p)` predicate reads. Its settling may end
     /// the scope of another role.
+    #[implements("FR-1048-AC-5")]
     fn role_footprint(
         &self,
         state: &ProtocolState<M>,

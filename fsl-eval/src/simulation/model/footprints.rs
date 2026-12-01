@@ -9,6 +9,7 @@
 //! transition binds. Enforcement runs a step's clauses with a read log
 //! attached to their observations and compares the log with the footprint.
 
+use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -737,6 +738,7 @@ impl<'a> ModelSystem<'a> {
 
     /// The reads of a stage predicate whose binders range over the subject
     /// universe, without designating one binder as the fixed receiver.
+    #[implements("FR-1048-AC-5")]
     pub(crate) fn package_slot_reads(
         &self,
         name: &str,

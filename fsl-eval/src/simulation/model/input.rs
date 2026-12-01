@@ -3727,6 +3727,7 @@ impl ModelEvaluator for BarePackage<'_> {
         crate::value::evaluate_generated_package_protocol_slot(self, slot, supply, meter)
     }
 
+    #[implements("FR-1048-AC-4")]
     fn package_protocol_proof(
         &self,
         repeat: &CheckedNodeId,
@@ -3740,6 +3741,7 @@ impl ModelEvaluator for BarePackage<'_> {
         self.select_protocol_proof(&key, kind)
     }
 
+    #[implements("FR-1048-AC-4")]
     fn evaluate_package_protocol_proof(
         &self,
         proof: &fsl_package::BareProtocolProof,
@@ -3830,6 +3832,7 @@ impl ModelEvaluator for BarePackage<'_> {
         )
     }
 
+    #[implements("FR-1048-AC-5")]
     fn package_protocol_node_reads(
         &self,
         model: &StateModel,

@@ -490,6 +490,7 @@ pub fn settle_model_check_over_stutter_closure(
 ///
 /// [`replay_protocol_trace`]: crate::model_check::replay::replay_protocol_trace
 #[implements("FR-226-AC-13")]
+#[implements("FR-1048-AC-5")]
 pub fn settle_protocol_check(
     outcome: &ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,

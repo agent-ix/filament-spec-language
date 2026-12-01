@@ -50,6 +50,7 @@ pub(super) struct PendingRow<L = CheckedProtocolLocation> {
 /// Every `protocol_locations` row of the emitted protocols, in the
 /// (application, occurrence, `term_ordinal`) order FSpec FR-322-AC-291
 /// requires.
+#[implements("FR-1048-AC-4")]
 pub(super) fn checked_protocol_locations(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
