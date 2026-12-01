@@ -4473,14 +4473,16 @@ fn enumerate_region_deadline(
         // A race over given draws, when some enabled operation draws one; an
         // operation with a free delay is read by the region delay below.
         let given_actions = if matches!(watch, Watch::Residual { .. }) {
-            Some(digital_enabled_actions(
-                system,
-                timed,
-                &current.timed,
-                claim,
-                cancel,
-            )?)
-            .filter(|actions| {
+            // A race is conditioned on each identity's complete future
+            // window. A clock-disabled identity can become enabled at its
+            // drawn delay, so enumerate data-enabled identities here and
+            // check their clocks after delaying in region_given_race.
+            let actions = system
+                .actions_with_cancel(current.timed.discrete(), cancel)
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+            admit_workload(system, claim, &actions)?;
+            Some(actions).filter(|actions| {
                 actions
                     .iter()
                     .any(|action| discrete_delay(system, &action.identity.operation).is_some())

@@ -865,22 +865,24 @@ fn a_window_claim_over_more_clocks_than_the_walk_holds_settles_without_a_verdict
 fn a_drawn_delay_instant_is_not_a_predicate_position() {
     let delay = "delay M::Call::step ~ discrete { 3 ms: 1 };\n";
     for scheduler in ["under every scheduler", "under One"] {
-        let world = empty_window_world(scheduler, "", delay);
-        for (name, _, holds) in EMPTY_WINDOW {
-            let claim = format!("{name}{}", if holds { "Low" } else { "High" });
-            let record = settle(&world, &claim);
-            assert_eq!(
-                proved_value(&record),
-                ratio(i64::from(holds), 1),
-                "{scheduler}: {claim}: {record:#?}"
-            );
-            assert!(
-                accepted(&world, &claim, &document(&record)),
-                "{scheduler}: {claim}"
-            );
-            assert_opposite_window_value_rejected(&world, &claim, &record, holds);
+        for guard in ["", " and self.x >= 3 ms"] {
+            let world = empty_window_world(scheduler, guard, delay);
+            for (name, _, holds) in EMPTY_WINDOW {
+                let claim = format!("{name}{}", if holds { "Low" } else { "High" });
+                let record = settle(&world, &claim);
+                assert_eq!(
+                    proved_value(&record),
+                    ratio(i64::from(holds), 1),
+                    "{scheduler}: {guard}: {claim}: {record:#?}"
+                );
+                assert!(
+                    accepted(&world, &claim, &document(&record)),
+                    "{scheduler}: {guard}: {claim}"
+                );
+                assert_opposite_window_value_rejected(&world, &claim, &record, holds);
+            }
+            assert_window_refutations(&world);
         }
-        assert_window_refutations(&world);
     }
 }
 
