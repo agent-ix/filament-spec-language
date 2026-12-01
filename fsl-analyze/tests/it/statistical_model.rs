@@ -5500,6 +5500,8 @@ mod time_window_exact {
     const STEPS_5: &str =
         "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]";
 
+    mod time_window_f3;
+
     fn request(
         world: &crate::timed_world::World,
     ) -> fsl_analyze::exact_probabilistic::ProductRequest<'_> {
@@ -5541,6 +5543,15 @@ mod time_window_exact {
     }
 
     fn settle(world: &crate::timed_world::World) -> AnalyzeRecord {
+        eprintln!(
+            "checked claim: {:#?}",
+            world
+                .package
+                .graph()
+                .probabilistic_model()
+                .claim("Probe")
+                .expect("the claim checks")
+        );
         analyze(fsl_analyze::analyze::exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             request(world),

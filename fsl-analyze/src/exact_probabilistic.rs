@@ -27,6 +27,14 @@
 
 mod build;
 mod digital;
+
+/// Derive the timed context and scaled horizon for a finite timed measure.
+pub(crate) fn timed_measure_objective(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+) -> Result<(fsl_replay::TimedProbabilityObjective, u64), ProductRefusal> {
+    digital::timed_measure_objective(system, claim)
+}
 mod fair;
 mod fair_interval;
 mod finite_horizon;

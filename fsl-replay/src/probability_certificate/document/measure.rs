@@ -101,6 +101,8 @@ pub struct MeasureObjective {
     pub optimization: ProbabilityObjective,
     /// FR-201's fairness records, ascending.
     pub fairness: Vec<fairness::Record>,
+    /// Timed product context when this finite measure is over a timed subject.
+    pub timed: Option<TimedProbabilityObjective>,
 }
 
 /// FR-1051 C-2: assemble a finite-horizon measure document from members its
@@ -381,6 +383,7 @@ fn plan<'a>(
         },
         optimization,
         fairness,
+        timed: None,
     };
     let compared = || -> Result<_, ProbabilityDocumentError> {
         Ok((
@@ -1548,6 +1551,26 @@ fn read_wire(
             _ => return Err(ProbabilityDocumentError::ObjectiveMismatch),
         },
         fairness: fairness::read(&objective.fairness, limits, cancel, meter, storage)?,
+        timed: objective
+            .timed
+            .map(|timed| {
+                Ok::<_, ProbabilityDocumentError>(TimedProbabilityObjective {
+                    route: match timed.route.as_str() {
+                        "digital" => TimedProbabilityRoute::Digital,
+                        "region" => TimedProbabilityRoute::Region,
+                        _ => return Err(ProbabilityDocumentError::ObjectiveMismatch),
+                    },
+                    unit: fsl_foundation::node_wire::node_key_from_text(timed.unit.get())
+                        .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?,
+                    scale: timed.scale,
+                    form: match timed.form.as_str() {
+                        "time-window-measure" => TimedProbabilityForm::TimeWindowMeasure,
+                        _ => return Err(ProbabilityDocumentError::ObjectiveMismatch),
+                    },
+                    chain: None,
+                })
+            })
+            .transpose()?,
     };
     if wire.values.len() > limits.states || wire.ranking.len() > limits.states {
         return Err(exceeded(
@@ -3079,6 +3102,7 @@ mod partial_lower_tests {
                 level: Some(Rational::new(Integer::from(2_i64), Integer::from(5_i64)).unwrap()),
                 optimization: ProbabilityObjective::Minimum,
                 fairness: Vec::new(),
+                timed: None,
             },
             conditional: None,
         };
