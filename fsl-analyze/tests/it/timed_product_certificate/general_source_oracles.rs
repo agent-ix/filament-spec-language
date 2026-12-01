@@ -782,13 +782,13 @@ fn clock_predicate_general_rejects_a_positive_gain_from_unobserved_waiting() {
     let proof = general_proof(&world, "Upper", &ratio(0, 1));
     rejects_changed_bound(&world, "Upper", &proof);
     let lower = general_refutation(&world, "Lower");
+    let original = request(&world, "Lower");
     let typed = fsl_replay::read_general_long_run_probability_certificate(
         &serde_json::to_vec(&lower).expect("General document"),
-        fsl_replay::ProbabilityDocumentLimits {
-            states: 4096,
-            edges: 65_536,
-            ..limits()
-        },
+        fsl_replay::ProbabilityDocumentLimits::for_exact(
+            &original.limits,
+            original.subject.simulation.meter,
+        ),
         &Cancel::new(),
     )
     .expect("shared General certificate owner");
@@ -842,11 +842,11 @@ fn timer_return_general_certifies_unit_initial_envelope_through_observing_cover(
 
     let world = observation_core_prototype();
     let (proof, initial_key) = general_refutation_with_initial_key(&world, "Upper");
-    let document_limits = fsl_replay::ProbabilityDocumentLimits {
-        states: 4096,
-        edges: 65_536,
-        ..limits()
-    };
+    let original = request(&world, "Upper");
+    let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &original.limits,
+        original.subject.simulation.meter,
+    );
     let honest = read_general_long_run_probability_certificate(
         &serde_json::to_vec(&proof).expect("retained General envelope document"),
         document_limits,
