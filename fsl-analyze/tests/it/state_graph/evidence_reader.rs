@@ -245,3 +245,96 @@ fn the_remaining_validation_rules_refuse_before_replay() {
         }
     }
 }
+
+/// FSpec FR-393-AC-1, FR-170-AC-3: a path pair (`unique path`, the arm with two
+/// sequences and the predicate letters `X` and `Y`) reads back from its written
+/// document and replays.
+#[trace("FSpec-FR-393-AC-1", "FR-170-AC-3")]
+#[test]
+fn a_written_path_pair_reads_back_and_replays() {
+    let world = crate::graph_world::job_world(false, false);
+    let result = run(world.request(&["j"], vec![world.item("InOneWay")], no_samples()));
+    let [instance] = result.items[0].as_slice() else {
+        panic!("one job instance")
+    };
+    let StateGraphOutcome::PathPair {
+        stem,
+        first,
+        second,
+    } = &instance.outcome
+    else {
+        panic!("InOneWay returns a path pair")
+    };
+    let over = ModelInstance {
+        population: world.subject(&["j"], UNLIMITED).simulation.universes[0]
+            .population
+            .clone(),
+        key: "j".to_owned(),
+    };
+    let replayed = world
+        .replay_evidence(
+            world.claim("InOneWay"),
+            GraphEvidence::PathPair {
+                stem: stem.clone(),
+                first: first.clone(),
+                second: second.clone(),
+                over: vec![over],
+            },
+            &["j"],
+            ReplayLimits::default(),
+        )
+        .expect("the written path pair is read");
+    assert_eq!(replayed.settlement, GraphReplaySettlement::Reproduced);
+}
+
+/// FR-170-AC-11, FSpec FR-393-AC-4: a state-graph envelope that names a
+/// single-existential kind, and a claim other than the one the document
+/// serves, are refused before the evidence is read.
+#[trace("FR-170-AC-11", "FSpec-FR-393-AC-4")]
+#[test]
+fn a_state_graph_envelope_with_another_kind_or_claim_is_refused() {
+    use fsl_route::deadlock::ObligationKind;
+    let world = crate::graph_world::temporal_config_world();
+    let occurrence = world
+        .claim("ReachesTwo")
+        .occurrence()
+        .expect("a checked claim has an occurrence")
+        .clone();
+    let hyper = world
+        .package
+        .graph()
+        .hyper_clauses()
+        .iter()
+        .find(|clause| clause.name() == "HyperProgress")
+        .and_then(|clause| clause.assembled_occurrence())
+        .expect("the clause has an occurrence")
+        .clone();
+    let member = |result: Result<_, ReplayRefusal>| match result {
+        Err(ReplayRefusal::ModelGraphMismatch { member }) => member,
+        other => panic!("unexpected {other:?}"),
+    };
+    // The single-existential kind on a state-graph claim's occurrence.
+    assert_eq!(
+        member(world.replay_envelope(
+            &occurrence,
+            ObligationKind::Authored(occurrence.clone()),
+            &["a"],
+            b"{}".to_vec(),
+            &["a"],
+            ReplayLimits::default(),
+        )),
+        "obligation_identity"
+    );
+    // The state-graph kind naming another claim than the envelope's.
+    assert_eq!(
+        member(world.replay_envelope(
+            &occurrence,
+            ObligationKind::StateGraphAuthored(hyper),
+            &["a"],
+            b"{}".to_vec(),
+            &["a"],
+            ReplayLimits::default(),
+        )),
+        "obligation_identity"
+    );
+}
