@@ -177,7 +177,7 @@ tests (AC-8).
 | B-6 | Model stepping, frames and model keys | `fsl_eval::simulation::model` (`ModelSystem`, `TimedSystem`, their steps, guards, invariants, urgency and frame judgement, predicate reading, model and reference key encoding) | module, except S-5 and S-8 |
 | B-7 | Protocol stepping | `fsl_eval::simulation::protocol` (protocol stepping, memory models, capacities and bounds) | module, except S-9 |
 | B-8 | Predicate reading | `fsl_eval::model_subject` | module |
-| B-9 | Position automaton | the position automaton of `fsl_eval::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors) | the items the check's data records under B-9 |
+| B-9 | Position automaton and monitor key data | the position automaton of `fsl_eval::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors); the shared `AutomatonStateKey` and context data types, with only byte-buffer wrapping, reading and canonical encoding of already supplied context fields | the items the check's data records under B-9; no monitor, formula translation, context derivation or state-key derivation function |
 | B-10 | Declared route table and locked-run mapping | `fsl-eval`: the declaration of the route admission table (its rows and the names of the conditions each row tests, FSpec FR-421 "Closed and strict conditions") and of the mapping from a claim monitor kind and reading to the value of a locked run (FSpec FR-416 "How claims read a time-lock"), as data only. No function that tests a condition or reads a subject | data items only (constants, statics, type items) |
 | B-11 | Replay services | `request`, `bounds`, `limits`, `identity`, `execute`, `spine`, `application`, `model_check::identity`, `model_check::limits`, `spine_eval_api` | type items |
 | B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
@@ -304,18 +304,17 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   P-2's timed items (`digital_probability_product_key`,
   `digital_key_clocks`) are removed by QSL-3656, after QSL-3489 and
   QSL-3324; the region key builder left P-2 with QSL-3495. The EN-5 part of S-1 is removed by
-  QSL-3654. Every other S, P and O row is removed later,
+  QSL-3896, following QSL-3654's specification. Every other S, P and O row is removed later,
   each group by its own dated ticket.
-- S-1: the first QSL-3501 group deletes no S-1 entry. The EN-5 checker keeps
-  naming `QualifiedBoundedMonitor` (`::new`, `::for_observations`,
-  `::supports`), `QualifiedBoundedError`, `BoundedState`, `StateContext`,
-  `ContextActivation`, `ContextBinding` (`::instance`), `ContextRoot` and
-  `AutomatonStateKey` until QSL-3654. `AutomatonStateKey` is the shared
-  certificate data type and stays one type. No function or method recorded
-  under S-1 is named from `probability_certificate/**`, except
-  `QualifiedBoundedMonitor::new`, `::for_observations`, `::supports` and
-  `ContextBinding::instance`, allowed until QSL-3654; the check fails,
-  naming the item and site, for any other.
+- S-1: the EN-5 checker derives its bounded monitor, admission, ranks,
+  item context and complete state keys in checker code (QSL-3896). The
+  shared certificate key and context remain one data type each under B-9;
+  the checker calls no semantic method on those context values. The context
+  byte codec accepts the caller's fields unchanged (C-1); it derives no
+  occurrence, binding, profile or activation from a checked claim. No S-1
+  item may be named from `probability_certificate/**`; the check fails,
+  naming the item and site, for any such reference. Other checkers retain
+  only the S-1 entries and counts recorded for them.
 - The check's data SHALL record, for each exception entry, the number of
   call sites it covers, and the check SHALL fail, naming the entry, when a
   count rises. A count that no longer equals the measured sites fails the check, so a count that falls is lowered in the same change; an entry
