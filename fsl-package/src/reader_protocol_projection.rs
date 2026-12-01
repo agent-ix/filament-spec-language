@@ -5309,6 +5309,35 @@ fn project_literal_type(type_id: &CheckedNodeId, index: &WireIndex<'_>) -> Optio
     }
 }
 
+/// The reader route's reading of the type node `id` (the node's own exact
+/// type, then its declared type) and the literal route's reading of the same
+/// node as a literal's declared type, for tests that hold them against each
+/// other and against the hybrid route.
+#[cfg(test)]
+pub(crate) fn route_types_of(
+    admitted: &CheckedPackageV2,
+    emission: &crate::Emission,
+    identities: filament_contract_model::SelectedExactIdentities,
+    id: &CheckedNodeId,
+) -> RouteTypes {
+    let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let index = source_index(admitted, emission, identities, &mut budget)
+        .unwrap_or_else(|_| panic!("the projection index builds"));
+    RouteTypes {
+        node: node_value_type(&index.types(), id).ok(),
+        declared: declared_value_type(&index.types(), id).ok(),
+        literal: project_literal_type(id, &index),
+    }
+}
+
+/// What [`route_types_of`] read.
+#[cfg(test)]
+pub(crate) struct RouteTypes {
+    pub(crate) node: Option<ValueType>,
+    pub(crate) declared: Option<ValueType>,
+    pub(crate) literal: Option<ValueType>,
+}
+
 struct ReaderProjectedNode {
     kind: NodeKind<usize, CheckedLiteral>,
     value_type: ValueType,

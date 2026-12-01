@@ -116,26 +116,9 @@ fn shape<T>(found: Option<T>) -> Result<T, HybridReadError> {
 ///
 /// [`HybridReadError`].
 pub fn read_hybrids(package: &CheckedPackageV2, limit: u64) -> Result<HybridRead, HybridReadError> {
+    let reader = Reader::new(package, limit)?;
     let nodes = &package.resolved_graph().nodes;
     let kinds = package.node_kinds();
-    let positions: BTreeMap<&CheckedNodeId, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(position, node)| (&node.node_id, position))
-        .collect();
-    let reader = Reader {
-        package,
-        graph: super::wire_graph(package).map_err(|_| HybridReadError::Fault(SHAPE))?,
-        positions,
-        functions: nodes
-            .iter()
-            .zip(kinds)
-            .filter(|(_, kind)| matches!(kind, CheckedNodeKind::Function(_)))
-            .map(|(node, _)| &node.node_id)
-            .collect(),
-        limit,
-        used: std::cell::Cell::new(0),
-    };
     let mut models = Vec::new();
     let mut facts = Vec::new();
     for (node, kind) in nodes.iter().zip(kinds) {
@@ -218,6 +201,41 @@ struct Reader<'p> {
     functions: Vec<&'p CheckedNodeId>,
     limit: u64,
     used: std::cell::Cell<u64>,
+}
+
+impl<'p> Reader<'p> {
+    fn new(package: &'p CheckedPackageV2, limit: u64) -> Result<Self, HybridReadError> {
+        let nodes = &package.resolved_graph().nodes;
+        let kinds = package.node_kinds();
+        let positions: BTreeMap<&CheckedNodeId, usize> = nodes
+            .iter()
+            .enumerate()
+            .map(|(position, node)| (&node.node_id, position))
+            .collect();
+        Ok(Reader {
+            package,
+            graph: super::wire_graph(package).map_err(|_| HybridReadError::Fault(SHAPE))?,
+            positions,
+            functions: nodes
+                .iter()
+                .zip(kinds)
+                .filter(|(_, kind)| matches!(kind, CheckedNodeKind::Function(_)))
+                .map(|(node, _)| &node.node_id)
+                .collect(),
+            limit,
+            used: std::cell::Cell::new(0),
+        })
+    }
+}
+
+/// The hybrid route's reading of the type node `id` of `package`, for tests
+/// that hold it against the other route's.
+#[cfg(test)]
+pub(crate) fn value_type_of(
+    package: &CheckedPackageV2,
+    id: &CheckedNodeId,
+) -> Result<ValueType, HybridReadError> {
+    Reader::new(package, 100_000)?.value_type(id)
 }
 
 /// A term operation by its identity.
