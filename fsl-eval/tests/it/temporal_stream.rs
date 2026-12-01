@@ -294,6 +294,7 @@ fn since_and_triggered_stream_equal_the_batch_run() {
 /// A stream restored from its state form after two positions reads the rest
 /// of the trace to the outcome the uninterrupted stream gives.
 #[test]
+#[trace("FR-820-AC-3", "TC-2320")]
 fn a_stream_restored_from_its_state_form_reads_on_as_the_original() {
     for body in [
         "eventually[0,2] holds(c.level = 2)",

@@ -2,15 +2,16 @@
 //! The state form of a [`ClauseStream`]: canonical JSON bytes.
 //!
 //! A residual ([`Res`]) nests as deep as the formula does, so the state form
-//! is written as events from an explicit stack and read back from the
+//! is written as text from an explicit stack and read back from the
 //! reader's arena tree, never through a recursive serde path or a
 //! `serde_json::Value` (ADR-030 D-1.1, D-4.5). The JSON is the shape the
 //! derived serde encoding gave: externally tagged variants (`{"Not": ...}`),
-//! unit variants as strings, tuples as arrays, members by name.
+//! unit variants as strings, tuples as arrays, members by name in name
+//! order, counts as exact decimal integers of any `u64`.
 
 use std::collections::VecDeque;
 
-use quire_canonical::{Items, Limits, Node, NodeRef, Writer};
+use quire_canonical::{Items, Node, NodeRef};
 
 use super::{Carry, ClauseStream, Ended, Open, Res};
 use crate::temporal::engine::Tri;
@@ -30,64 +31,186 @@ const FIELDS: [&str; 11] = [
     "window_limit",
 ];
 
-type Written = Result<(), quire_canonical::Error>;
-
 /// One pending step of writing a residual.
 enum Step<'a> {
     Value(&'a Res),
-    EndObject,
-    EndArray,
+    Text(&'static str),
 }
 
-/// Write `root` as one JSON value, from an explicit stack.
-fn write_res(writer: &mut Writer<'_, Vec<u8>>, root: &Res) -> Written {
-    let mut steps = vec![Step::Value(root)];
-    while let Some(step) = steps.pop() {
-        match step {
-            Step::EndObject => writer.end_object()?,
-            Step::EndArray => writer.end_array()?,
-            Step::Value(res) => match res {
+/// The state form's text, written in member-name order (the order the
+/// derived encoding's map gave). Counts are decimal text, so a count of any
+/// `u64` is written exactly; every name and string is fixed ASCII.
+struct Out(Vec<u8>);
+
+impl Out {
+    fn text(&mut self, text: &str) {
+        self.0.extend_from_slice(text.as_bytes());
+    }
+
+    fn count(&mut self, value: u64) {
+        self.text(&value.to_string());
+    }
+
+    fn optional(&mut self, value: Option<u64>) {
+        match value {
+            Some(value) => self.count(value),
+            None => self.text("null"),
+        }
+    }
+
+    fn flag(&mut self, value: bool) {
+        self.text(if value { "true" } else { "false" });
+    }
+
+    /// `items` as an array, each written by `item`.
+    fn array<T>(&mut self, items: impl IntoIterator<Item = T>, mut item: impl FnMut(&mut Self, T)) {
+        self.text("[");
+        for (index, value) in items.into_iter().enumerate() {
+            if index > 0 {
+                self.text(",");
+            }
+            item(self, value);
+        }
+        self.text("]");
+    }
+
+    /// `root` as one JSON value, from an explicit stack.
+    fn res(&mut self, root: &Res) {
+        let mut steps = vec![Step::Value(root)];
+        while let Some(step) = steps.pop() {
+            let res = match step {
+                Step::Text(text) => {
+                    self.text(text);
+                    continue;
+                }
+                Step::Value(res) => res,
+            };
+            match res {
                 Res::Tri(value) => {
-                    writer.begin_object()?;
-                    writer.name("Tri")?;
-                    writer.string(tri_name(*value))?;
-                    writer.end_object()?;
+                    self.text("{\"Tri\":\"");
+                    self.text(tri_name(*value));
+                    self.text("\"}");
                 }
                 Res::Not(inner) => {
-                    writer.begin_object()?;
-                    writer.name("Not")?;
-                    steps.push(Step::EndObject);
+                    self.text("{\"Not\":");
+                    steps.push(Step::Text("}"));
                     steps.push(Step::Value(inner));
                 }
                 Res::And(parts) | Res::Or(parts) => {
-                    writer.begin_object()?;
-                    writer.name(if matches!(res, Res::And(_)) {
-                        "And"
+                    self.text(if matches!(res, Res::And(_)) {
+                        "{\"And\":["
                     } else {
-                        "Or"
-                    })?;
-                    writer.begin_array()?;
-                    steps.push(Step::EndObject);
-                    steps.push(Step::EndArray);
-                    steps.extend(parts.iter().rev().map(Step::Value));
+                        "{\"Or\":["
+                    });
+                    steps.push(Step::Text("]}"));
+                    for (index, part) in parts.iter().enumerate().rev() {
+                        steps.push(Step::Value(part));
+                        if index > 0 {
+                            steps.push(Step::Text(","));
+                        }
+                    }
                 }
                 Res::Scan { node, lower, upper } => {
-                    writer.begin_object()?;
-                    writer.name("Scan")?;
-                    writer.begin_object()?;
-                    writer.name("node")?;
-                    write_count(writer, *node as u64)?;
-                    writer.name("lower")?;
-                    write_count(writer, *lower)?;
-                    writer.name("upper")?;
-                    write_optional(writer, *upper)?;
-                    writer.end_object()?;
-                    writer.end_object()?;
+                    self.text("{\"Scan\":{\"lower\":");
+                    self.count(*lower);
+                    self.text(",\"node\":");
+                    self.count(*node as u64);
+                    self.text(",\"upper\":");
+                    self.optional(*upper);
+                    self.text("}}");
                 }
-            },
+            }
         }
     }
-    Ok(())
+
+    fn list<'a>(&mut self, cells: impl IntoIterator<Item = &'a Res>) {
+        self.array(cells, Self::res);
+    }
+
+    fn carry(&mut self, carry: &Carry) {
+        match carry {
+            Carry::None => self.text("\"None\""),
+            Carry::Window { witness, guard } => {
+                self.text("{\"Window\":{\"guard\":");
+                self.list(guard);
+                self.text(",\"witness\":");
+                self.list(witness);
+                self.text("}}");
+            }
+            Carry::Running {
+                witness,
+                guard,
+                value,
+            } => {
+                self.text("{\"Running\":{\"guard\":");
+                self.list(guard);
+                self.text(",\"value\":");
+                match value {
+                    Some(res) => self.res(res),
+                    None => self.text("null"),
+                }
+                self.text(",\"witness\":");
+                self.list(witness);
+                self.text("}}");
+            }
+        }
+    }
+
+    fn stream(&mut self, stream: &ClauseStream) {
+        self.text("{\"admitted\":");
+        self.flag(stream.admitted);
+        self.text(",\"carries\":");
+        self.array(&stream.carries, Self::carry);
+        self.text(",\"cells\":");
+        self.list(&stream.cells);
+        self.text(",\"failed\":");
+        self.flag(matches!(stream.ended, Some(Ended::Fault(_))));
+        self.text(",\"insufficient\":");
+        match &stream.insufficient {
+            Some(short) => {
+                self.text("[");
+                self.count(short.at.index());
+                self.text(",");
+                self.count(short.atom.index() as u64);
+                self.text(",");
+                self.count(short.data.count);
+                self.text(",");
+                self.count(short.data.min_count);
+                self.text("]");
+            }
+            None => self.text("null"),
+        }
+        self.text(",\"len\":");
+        self.count(stream.len);
+        self.text(",\"opens\":");
+        self.array(&stream.opens, |out, open| {
+            out.text("{\"first\":");
+            out.count(open.first);
+            out.text(",\"res\":");
+            out.res(&open.res);
+            out.text("}");
+        });
+        self.text(",\"stopped\":");
+        self.optional(stream.stopped);
+        self.text(",\"unknown\":");
+        self.flag(stream.unknown);
+        self.text(",\"violated\":");
+        self.optional(stream.violated);
+        self.text(",\"window_limit\":");
+        match &stream.ended {
+            Some(Ended::WindowLimit(limit)) => {
+                self.text("[");
+                self.count(limit.limit);
+                self.text(",");
+                self.count(limit.value);
+                self.text(",");
+                self.count(limit.position.index());
+                self.text("]");
+            }
+            _ => self.text("null"),
+        }
+        self.text("}");
+    }
 }
 
 fn tri_name(value: Tri) -> &'static str {
@@ -98,132 +221,12 @@ fn tri_name(value: Tri) -> &'static str {
     }
 }
 
-fn write_count(writer: &mut Writer<'_, Vec<u8>>, value: u64) -> Written {
-    writer.integer(i128::from(value))
-}
-
-fn write_optional(writer: &mut Writer<'_, Vec<u8>>, value: Option<u64>) -> Written {
-    match value {
-        Some(value) => write_count(writer, value),
-        None => writer.null(),
-    }
-}
-
-fn write_list<'a>(
-    writer: &mut Writer<'_, Vec<u8>>,
-    cells: impl IntoIterator<Item = &'a Res>,
-) -> Written {
-    writer.begin_array()?;
-    for res in cells {
-        write_res(writer, res)?;
-    }
-    writer.end_array()
-}
-
-fn write_carry(writer: &mut Writer<'_, Vec<u8>>, carry: &Carry) -> Written {
-    match carry {
-        Carry::None => writer.string("None"),
-        Carry::Window { witness, guard } => {
-            writer.begin_object()?;
-            writer.name("Window")?;
-            writer.begin_object()?;
-            writer.name("witness")?;
-            write_list(writer, witness)?;
-            writer.name("guard")?;
-            write_list(writer, guard)?;
-            writer.end_object()?;
-            writer.end_object()
-        }
-        Carry::Running {
-            witness,
-            guard,
-            value,
-        } => {
-            writer.begin_object()?;
-            writer.name("Running")?;
-            writer.begin_object()?;
-            writer.name("witness")?;
-            write_list(writer, witness)?;
-            writer.name("guard")?;
-            write_list(writer, guard)?;
-            writer.name("value")?;
-            match value {
-                Some(res) => write_res(writer, res)?,
-                None => writer.null()?,
-            }
-            writer.end_object()?;
-            writer.end_object()
-        }
-    }
-}
-
-fn write_stream(writer: &mut Writer<'_, Vec<u8>>, stream: &ClauseStream) -> Written {
-    writer.begin_object()?;
-    writer.name("cells")?;
-    write_list(writer, &stream.cells)?;
-    writer.name("carries")?;
-    writer.begin_array()?;
-    for carry in &stream.carries {
-        write_carry(writer, carry)?;
-    }
-    writer.end_array()?;
-    writer.name("len")?;
-    write_count(writer, stream.len)?;
-    writer.name("opens")?;
-    writer.begin_array()?;
-    for Open { first, res } in &stream.opens {
-        writer.begin_object()?;
-        writer.name("first")?;
-        write_count(writer, *first)?;
-        writer.name("res")?;
-        write_res(writer, res)?;
-        writer.end_object()?;
-    }
-    writer.end_array()?;
-    writer.name("violated")?;
-    write_optional(writer, stream.violated)?;
-    writer.name("unknown")?;
-    writer.bool(stream.unknown)?;
-    writer.name("admitted")?;
-    writer.bool(stream.admitted)?;
-    writer.name("stopped")?;
-    write_optional(writer, stream.stopped)?;
-    writer.name("insufficient")?;
-    match &stream.insufficient {
-        Some(short) => {
-            writer.begin_array()?;
-            write_count(writer, short.at.index())?;
-            write_count(writer, short.atom.index() as u64)?;
-            write_count(writer, short.data.count)?;
-            write_count(writer, short.data.min_count)?;
-            writer.end_array()?;
-        }
-        None => writer.null()?,
-    }
-    writer.name("window_limit")?;
-    match &stream.ended {
-        Some(Ended::WindowLimit(limit)) => {
-            writer.begin_array()?;
-            write_count(writer, limit.limit)?;
-            write_count(writer, limit.value)?;
-            write_count(writer, limit.position.index())?;
-            writer.end_array()?;
-        }
-        _ => writer.null()?,
-    }
-    writer.name("failed")?;
-    writer.bool(matches!(stream.ended, Some(Ended::Fault(_))))?;
-    writer.end_object()
-}
-
-/// The canonical bytes of `stream`'s state form; `None` when they cannot be
-/// written (a count past 2^53, or memory).
-pub(super) fn encode(stream: &ClauseStream) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    let mut writer = Writer::new(&mut bytes, Limits::new(u64::MAX));
-    write_stream(&mut writer, stream).ok()?;
-    writer.finish().ok()?;
-    Some(bytes)
+/// The bytes of `stream`'s state form: the JSON the derived serde encoding
+/// wrote, with members in name order and every count exact.
+pub(super) fn encode(stream: &ClauseStream) -> Vec<u8> {
+    let mut out = Out(Vec::new());
+    out.stream(stream);
+    out.0
 }
 
 /// The decoded state form, before it is checked against a clause.

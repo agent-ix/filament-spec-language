@@ -856,7 +856,7 @@ mod state;
 impl ClauseStream {
     /// The stream's state form, canonical JSON bytes read back by
     /// [`Self::from_state`]; `None` for a stream a window refusal ended,
-    /// which the state form does not carry, and for a count past 2^53. A
+    /// which the state form does not carry. A
     /// stop's undefined reading and refused condition are not written: the
     /// caller holds the position that stopped and reads it again
     /// ([`ClauseStream::reread_stop`]).
@@ -864,7 +864,7 @@ impl ClauseStream {
         if matches!(self.ended, Some(Ended::Window(_))) {
             return None;
         }
-        state::encode(self)
+        Some(state::encode(self))
     }
 
     /// The stream of `clause` [`Self::to_state`] wrote as `state`; `None` for
@@ -1059,6 +1059,8 @@ fn refusal(stop: Stop) -> TemporalRefusal {
 
 #[cfg(test)]
 mod tests {
+    use ix_trace_rs::trace;
+
     use super::*;
 
     /// A stream over the empty plan, holding `cells`; the state form reads
@@ -1201,6 +1203,7 @@ mod tests {
     }
 
     /// A state form of every shape reads back to the stream that wrote it.
+    #[trace("FR-820-AC-3", "TC-2320")]
     #[test]
     fn the_state_form_reads_back_to_the_stream_that_wrote_it() {
         let stream = full(40);
@@ -1254,5 +1257,40 @@ mod tests {
         ] {
             assert!(state::decode(bad.as_bytes()).is_none(), "{bad}");
         }
+    }
+
+    /// Counts above 2^53 are written exactly, as the derived encoding wrote
+    /// them, and read back.
+    #[trace("FR-820-AC-3", "TC-2320")]
+    #[test]
+    fn counts_above_two_to_the_53_are_written_exactly() {
+        let big = u64::MAX - 1;
+        let mut stream = holding(vec![Res::Scan {
+            node: 2,
+            lower: u64::MAX,
+            upper: Some(big),
+        }]);
+        stream.len = u64::MAX;
+        stream.violated = Some(big);
+        stream.opens = vec![Open {
+            first: 1 << 60,
+            res: Res::Tri(Tri::False),
+        }];
+        let state = stream.to_state().expect("a state");
+        assert_eq!(
+            String::from_utf8(state.clone()).expect("UTF-8"),
+            concat!(
+                r#"{"admitted":true,"carries":[],"cells":[{"Scan":{"lower":18446744073709551615,"#,
+                r#""node":2,"upper":18446744073709551614}}],"failed":false,"insufficient":null,"#,
+                r#""len":18446744073709551615,"opens":[{"first":1152921504606846976,"#,
+                r#""res":{"Tri":"False"}}],"stopped":null,"unknown":false,"#,
+                r#""violated":18446744073709551614,"window_limit":null}"#
+            )
+        );
+        let carried = state::decode(&state).expect("a state form");
+        assert_eq!(carried.cells, stream.cells);
+        assert_eq!(carried.len, u64::MAX);
+        assert_eq!(carried.violated, Some(big));
+        assert_eq!(carried.opens[0].first, 1 << 60);
     }
 }
