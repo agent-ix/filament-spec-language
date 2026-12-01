@@ -668,11 +668,7 @@ mod stack_safety {
     };
 
     /// The recursive form this module replaced, for ordinary inputs.
-    fn recursive_reference(
-        domain: &DomainPackage,
-        value_type: &ValueTypeRef,
-        multiplicity: Multiplicity,
-    ) -> Option<ValueType> {
+    fn recursive_reference(domain: &DomainPackage, value_type: &ValueTypeRef) -> Option<ValueType> {
         let value_type = match value_type {
             ValueTypeRef::Clock => fsl_semantics::model::clock_reference::reference_type(),
             ValueTypeRef::Resolved(value_type) => (**value_type).clone(),
@@ -681,7 +677,7 @@ mod stack_safety {
                 let record = domain.records.iter().find(|record| record.key() == key)?;
                 match record {
                     DomainPackageRecord::AliasType(alias) => {
-                        return recursive_reference(domain, &alias.target, multiplicity);
+                        return recursive_reference(domain, &alias.target);
                     }
                     DomainPackageRecord::ScalarType(scalar) => match &scalar.domain {
                         ScalarValueDomain::Integer { lower, upper } => ValueType::Int(
@@ -689,11 +685,7 @@ mod stack_safety {
                                 .ok()?,
                         ),
                         ScalarValueDomain::Native(native) => {
-                            return recursive_reference(
-                                domain,
-                                &ValueTypeRef::Native(*native),
-                                multiplicity,
-                            );
+                            return recursive_reference(domain, &ValueTypeRef::Native(*native));
                         }
                         _ => return None,
                     },
@@ -731,7 +723,7 @@ mod stack_safety {
         ] {
             assert_eq!(
                 model_field_type(&domain, &start, ONE),
-                recursive_reference(&domain, &start, ONE),
+                recursive_reference(&domain, &start),
                 "{start:?}"
             );
         }

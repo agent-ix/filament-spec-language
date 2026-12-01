@@ -936,7 +936,7 @@ mod stack_safety {
     #[test]
     fn statement_term_matches_the_recursive_form() {
         let ids = StructuralIds::default();
-        let text = node_id(&ids, &key(0));
+        let text = node_id(&ids, key(0));
         let renamed = [(key(10), key(11))];
         // Emitted: every node the statement names; missing: ordinal 3.
         for ordinals in [vec![0, 1, 2, 3, 11], vec![0, 1, 2, 11], vec![0, 1], vec![]] {
@@ -965,7 +965,7 @@ mod stack_safety {
     fn statement_term_writes_a_deep_statement_on_a_small_stack() {
         on_small_stack(|| {
             let ids = StructuralIds::default();
-            let text = node_id(&ids, &key(0));
+            let text = node_id(&ids, key(0));
             let nodes = emitted_nodes(&ids, &[0]);
             let statement = (0..DEPTH).fold(Statement::Text("x".to_owned()), |inner, _| {
                 Statement::Aggregate(vec![("n", inner)])

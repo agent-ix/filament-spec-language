@@ -4953,8 +4953,8 @@ fn rewrite_source_keys_in_clock_place(
     ) -> Result<(), EmitRefusal> {
         // Each pending term carries the row's declaring type and the name of
         // the binding it is the value of, as the recursive form passed them.
-        let mut pending: Vec<(&mut CheckedTerm, Option<Rc<str>>, Option<&str>)> =
-            vec![(root, None, None)];
+        type Pending<'a> = (&'a mut CheckedTerm, Option<Rc<str>>, Option<&'a str>);
+        let mut pending: Vec<Pending<'_>> = vec![(root, None, None)];
         while let Some((term, declaring, binding)) = pending.pop() {
             match term {
                 CheckedTerm::Literal {
