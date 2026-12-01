@@ -926,6 +926,7 @@ impl<'p> BarePackage<'p> {
     /// # Errors
     ///
     /// [`BareSelectionFailure`], the first unsupported projection.
+    #[implements("FR-940-AC-6")]
     pub fn project_protocol_slot(
         &self,
         slot: &BareSlot,
@@ -938,7 +939,8 @@ impl<'p> BarePackage<'p> {
             self.exact_type_projections(),
             self.dependency_views(),
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(SlotSelectionFailure::Fault)?
+        .with_populations(self);
         let binders: Vec<NodeKey> = slot
             .sources()
             .iter()
