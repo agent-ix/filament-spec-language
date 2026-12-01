@@ -462,6 +462,7 @@ pub fn push_timed_binding(operands: &mut Vec<filament_exact::PathSegment>, name:
 /// takes none (FSpec FR-322 "Clause nodes"); any other timed node keeps the
 /// ordinal the checker minted. The checker predicts, and the package writer
 /// writes, a timed node's key with this one rule.
+#[implements("FR-254-AC-14")]
 #[must_use]
 pub fn timed_node_ordinal(semantic_form: &str, minted: u64) -> u64 {
     if semantic_form == "clock_constraint" {

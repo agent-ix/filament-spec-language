@@ -564,6 +564,7 @@ fn a_two_part_disjunction_keys_its_claim_as_the_package_does() {
 /// second and both clocks of a two-clock model, two comparisons and two bounds
 /// on one clock, two comparisons on each of two clocks, and a disjunction over
 /// both clocks.
+#[trace("FR-254-AC-17")]
 #[test]
 fn every_clock_claim_shape_keys_its_claim_as_the_package_does() {
     let one = document();
