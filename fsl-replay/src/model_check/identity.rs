@@ -21,9 +21,9 @@ use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
     emit_checked_for_analysis_with_cancel, read_import_view, resolve_clause_root,
-    resolve_hyper_root, resolve_state_graph_root, AdmittedPackages, CheckedPackage,
-    CheckedPackageV2, ClauseRootUnresolved, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
-    V2ReadLimits, AnalysisEmission, EmissionGraph, EmissionIdentity, EmissionIdentityKind,
+    resolve_hyper_root, resolve_state_graph_root, AdmittedPackages, AnalysisEmission,
+    CheckedPackage, CheckedPackageV2, ClauseRootUnresolved, EmissionGraph, EmissionIdentity,
+    EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection, V2ReadLimits,
 };
 use fsl_semantics::check::{
     CheckedHyperClause, CheckedStateGraphClaim, CheckedTemporalClause, TemporalClauseNode,
@@ -197,10 +197,12 @@ impl ClauseIdentity {
         }
         let read = read()?;
         let root = match read.lookup(EmissionIdentityKind::Temporal, &triple)? {
-            RootLookup::Retained(identity) => return Ok(Self {
-                occurrence: triple,
-                over: identity.over().cloned(),
-            }),
+            RootLookup::Retained(identity) => {
+                return Ok(Self {
+                    occurrence: triple,
+                    over: identity.over().cloned(),
+                })
+            }
             RootLookup::Admitted(package) => resolve_clause_root(package, &triple)?,
         };
         Ok(Self {
@@ -234,13 +236,19 @@ impl IdentityRead<'_> {
     ) -> Result<RootLookup<'_>, ClauseRootRefusal> {
         match self {
             Self::Held(package) => Ok(RootLookup::Admitted(package)),
-            Self::Own(admitted, library) => admitted.package(library).map(RootLookup::Admitted).ok_or_else(|| {
-                ClauseRootRefusal::Package("the read recorded no package".to_owned())
-            }),
+            Self::Own(admitted, library) => admitted
+                .package(library)
+                .map(RootLookup::Admitted)
+                .ok_or_else(|| {
+                    ClauseRootRefusal::Package("the read recorded no package".to_owned())
+                }),
             Self::Retained(graph) => {
-                let identity = graph.identity(kind, occurrence)
+                let identity = graph
+                    .identity(kind, occurrence)
                     .map_err(|refusal| ClauseRootRefusal::Package(refusal.to_string()))?
-                    .ok_or_else(|| ClauseRootUnresolved { root: occurrence.clone() })?;
+                    .ok_or_else(|| ClauseRootUnresolved {
+                        root: occurrence.clone(),
+                    })?;
                 Ok(RootLookup::Retained(identity))
             }
         }
@@ -296,9 +304,15 @@ fn read_back<'a>(
         emit,
     ) {
         AnalysisEmission::Complete(emission) => emission,
-        AnalysisEmission::GraphOnly { graph, .. } => return Ok(IdentityRead::Retained(Box::new(graph))),
-        AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => return Err(ClauseRootRefusal::Cancelled(cause)),
-        AnalysisEmission::Refused(other) => return Err(ClauseRootRefusal::Package(other.to_string())),
+        AnalysisEmission::GraphOnly { graph, .. } => {
+            return Ok(IdentityRead::Retained(Box::new(graph)))
+        }
+        AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
+            return Err(ClauseRootRefusal::Cancelled(cause))
+        }
+        AnalysisEmission::Refused(other) => {
+            return Err(ClauseRootRefusal::Package(other.to_string()))
+        }
     };
     let library = LibraryName::new(emission.package().name())
         .map_err(|refusal| ClauseRootRefusal::Package(format!("{refusal:?}")))?;
@@ -425,12 +439,14 @@ impl StateGraphIdentity {
             })?;
         let read = read()?;
         let root = match read.lookup(EmissionIdentityKind::StateGraph, triple)? {
-            RootLookup::Retained(identity) => return Ok(Self {
-                occurrence: triple.clone(),
-                over: identity.over().cloned(),
-            }),
+            RootLookup::Retained(identity) => {
+                return Ok(Self {
+                    occurrence: triple.clone(),
+                    over: identity.over().cloned(),
+                })
+            }
             RootLookup::Admitted(package) => resolve_state_graph_root(package, triple)
-            .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))??,
+                .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))??,
         };
         Ok(Self {
             occurrence: root.occurrence().clone(),

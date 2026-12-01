@@ -645,27 +645,58 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
                 available += 1;
             }
             Err(refusal) => {
-                assert!(matches!(refusal, crate::EmitRefusal::MissingTemporalClockSelection { .. }));
+                assert!(matches!(
+                    refusal,
+                    crate::EmitRefusal::MissingTemporalClockSelection { .. }
+                ));
                 unavailable += 1;
             }
             Ok(None) => panic!("an exact emitted temporal declaration must be found"),
         }
-        assert!(partial.identity(crate::EmissionIdentityKind::StateGraph, root.occurrence()).unwrap().is_none());
+        assert!(partial
+            .identity(crate::EmissionIdentityKind::StateGraph, root.occurrence())
+            .unwrap()
+            .is_none());
     }
     assert_eq!((available, unavailable), (1, 2));
     let roots = crate::state_graph_roots(&admitted).expect("state-graph roots");
     assert_eq!(roots.len(), 1);
     for root in roots {
-        let identity = partial.identity(crate::EmissionIdentityKind::StateGraph, root.occurrence()).unwrap().expect("retained state-graph root");
+        let identity = partial
+            .identity(crate::EmissionIdentityKind::StateGraph, root.occurrence())
+            .unwrap()
+            .expect("retained state-graph root");
         assert_eq!(identity.over(), root.over());
-        let unknown = filament_semantic_value::provenance::OccurrenceKey::new(root.occurrence().node().clone(), Origin::new(filament_exact::Role::new("claim"), u64::MAX));
-        assert!(partial.identity(crate::EmissionIdentityKind::StateGraph, &unknown).unwrap().is_none());
-        let wrong_role = filament_semantic_value::provenance::OccurrenceKey::new(root.occurrence().node().clone(), Origin::new(filament_exact::Role::new("expression"), 0));
-        assert!(partial.identity(crate::EmissionIdentityKind::StateGraph, &wrong_role).unwrap().is_none());
+        let unknown = filament_semantic_value::provenance::OccurrenceKey::new(
+            root.occurrence().node().clone(),
+            Origin::new(filament_exact::Role::new("claim"), u64::MAX),
+        );
+        assert!(partial
+            .identity(crate::EmissionIdentityKind::StateGraph, &unknown)
+            .unwrap()
+            .is_none());
+        let wrong_role = filament_semantic_value::provenance::OccurrenceKey::new(
+            root.occurrence().node().clone(),
+            Origin::new(filament_exact::Role::new("expression"), 0),
+        );
+        assert!(partial
+            .identity(crate::EmissionIdentityKind::StateGraph, &wrong_role)
+            .unwrap()
+            .is_none());
     }
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    assert!(matches!(crate::emit_checked_for_analysis_with_cancel(&package, &[], &cancel, crate::EmitLimits::fixture()), crate::AnalysisEmission::Refused(crate::EmitRefusal::Cancelled { cause: filament_exact::CancelCause::Requested })));
+    assert!(matches!(
+        crate::emit_checked_for_analysis_with_cancel(
+            &package,
+            &[],
+            &cancel,
+            crate::EmitLimits::fixture()
+        ),
+        crate::AnalysisEmission::Refused(crate::EmitRefusal::Cancelled {
+            cause: filament_exact::CancelCause::Requested
+        })
+    ));
     assert!(matches!(
         crate::emit_checked_for_analysis(&package, &[], crate::EmitLimits::new(1)),
         crate::AnalysisEmission::Refused(crate::EmitRefusal::OutputLimit(_))

@@ -196,12 +196,21 @@ pub(crate) fn emitted_identity(
     if !is_state_graph(node) {
         return Ok(None);
     }
-    let Some(occurrence) = node.occurrences.iter().find(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim) else {
+    let Some(occurrence) = node
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim)
+    else {
         return Ok(None);
     };
     let id = graph.keys().get(holder).ok_or(NODE_ID_FAULT)?;
-    let root = root_reading(node, id, occurrence.ordinal, &|id| graph.key_in_row(holder, id))?;
-    Ok(Some(crate::EmissionIdentity::new(crate::EmissionIdentityKind::StateGraph, root.over().cloned())))
+    let root = root_reading(node, id, occurrence.ordinal, &|id| {
+        graph.key_in_row(holder, id)
+    })?;
+    Ok(Some(crate::EmissionIdentity::new(
+        crate::EmissionIdentityKind::StateGraph,
+        root.over().cloned(),
+    )))
 }
 
 /// Every declaration of every state-graph claim of `package`: one

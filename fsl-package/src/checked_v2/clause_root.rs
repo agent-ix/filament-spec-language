@@ -111,7 +111,10 @@ pub(crate) fn emitted_identity(
     let over = over_target(node)
         .map(|target| graph.key_in_row(holder, target).map_err(|_| NODE_ID_FAULT))
         .transpose()?;
-    Ok(Some(crate::EmissionIdentity::new(crate::EmissionIdentityKind::Temporal, over)))
+    Ok(Some(crate::EmissionIdentity::new(
+        crate::EmissionIdentityKind::Temporal,
+        over,
+    )))
 }
 
 /// The clause root of `node`'s `claim` occurrence `occurrence`.

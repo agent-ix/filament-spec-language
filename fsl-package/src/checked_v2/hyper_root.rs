@@ -101,7 +101,9 @@ pub(crate) fn emitted_wrapper(
     if !is_hyper(node) {
         return Ok(None);
     }
-    body_id(node).map(|body| graph.key_in_row(holder, body).map_err(|_| NODE_ID_FAULT)).transpose()
+    body_id(node)
+        .map(|body| graph.key_in_row(holder, body).map_err(|_| NODE_ID_FAULT))
+        .transpose()
 }
 
 #[implements("FR-621-AC-31")]

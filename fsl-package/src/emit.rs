@@ -9117,7 +9117,10 @@ fn emit_package_nodes(
                 final_unavailable.insert(key, cause);
             }
             retained.graph = Some(crate::EmissionGraph::from_emitted_nodes(
-                wire, final_unavailable, &nodes, cancel,
+                wire,
+                final_unavailable,
+                &nodes,
+                cancel,
             )?);
         }
         return Err(refusal);

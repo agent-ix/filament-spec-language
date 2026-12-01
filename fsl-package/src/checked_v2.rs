@@ -47,12 +47,14 @@ mod terminal;
 pub(crate) mod tests;
 mod timed_model;
 
-pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
 pub(crate) use clause_root::emitted_identity as emitted_clause_identity;
+pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
 pub(crate) use hybrid::{decimal_range_type, float_rounding_type};
 pub use hybrid::{read_hybrids, HybridRead, HybridReadError, ReadHybridClaim, ReadHybridModel};
+pub(crate) use hyper_root::{
+    emitted_identity as emitted_hyper_identity, emitted_wrapper as emitted_hyper_wrapper,
+};
 pub use hyper_root::{hyper_roots, resolve_hyper_root, HyperRoot, HyperRootUnresolved};
-pub(crate) use hyper_root::{emitted_identity as emitted_hyper_identity, emitted_wrapper as emitted_hyper_wrapper};
 pub use schedulability_root::{
     resolve_schedulability_root, schedulability_roots, SchedulabilityRoot,
 };

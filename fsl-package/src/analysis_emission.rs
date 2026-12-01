@@ -91,35 +91,57 @@ impl EmissionGraph {
         for (holder, node) in nodes.iter().enumerate() {
             poll()?;
             if let Some(wrapper) = crate::checked_v2::emitted_hyper_wrapper(&graph, holder, node)
-                .map_err(|_| EmitRefusal::SourceMapInvariant)? {
+                .map_err(|_| EmitRefusal::SourceMapInvariant)?
+            {
                 wrappers.insert(wrapper);
             }
         }
         let mut identities = BTreeMap::new();
         for (holder, node) in nodes.iter().enumerate() {
             poll()?;
-            let key = graph.keys().get(holder).ok_or(EmitRefusal::SourceMapInvariant)?;
+            let key = graph
+                .keys()
+                .get(holder)
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
             if wrappers.contains(key) {
                 continue;
             }
-            let identity = if let Some(identity) = crate::checked_v2::emitted_clause_identity(&graph, holder, node)
-                .map_err(|_| EmitRefusal::SourceMapInvariant)? {
+            let identity = if let Some(identity) =
+                crate::checked_v2::emitted_clause_identity(&graph, holder, node)
+                    .map_err(|_| EmitRefusal::SourceMapInvariant)?
+            {
                 Some(identity)
-            } else if let Some(identity) = crate::checked_v2::emitted_state_graph_identity(&graph, holder, node)
-                .map_err(|_| EmitRefusal::SourceMapInvariant)? {
+            } else if let Some(identity) =
+                crate::checked_v2::emitted_state_graph_identity(&graph, holder, node)
+                    .map_err(|_| EmitRefusal::SourceMapInvariant)?
+            {
                 Some(identity)
             } else {
                 crate::checked_v2::emitted_hyper_identity(node)
             };
             let Some(identity) = identity else { continue };
-            for occurrence in node.occurrences.iter().filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim) {
-                let occurrence = OccurrenceKey::new(key.clone(), Origin::new(Role::new(crate::checked_v2::role_spelling(&occurrence.role)), occurrence.ordinal));
+            for occurrence in node
+                .occurrences
+                .iter()
+                .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim)
+            {
+                let occurrence = OccurrenceKey::new(
+                    key.clone(),
+                    Origin::new(
+                        Role::new(crate::checked_v2::role_spelling(&occurrence.role)),
+                        occurrence.ordinal,
+                    ),
+                );
                 if identities.insert(occurrence, identity.clone()).is_some() {
                     return Err(EmitRefusal::SourceMapInvariant);
                 }
             }
         }
-        Ok(Self { graph, unavailable, identities })
+        Ok(Self {
+            graph,
+            unavailable,
+            identities,
+        })
     }
 
     /// Resolve an exact available declaration without supplying an evaluation view.
@@ -132,7 +154,11 @@ impl EmissionGraph {
         kind: EmissionIdentityKind,
         occurrence: &OccurrenceKey,
     ) -> Result<Option<&EmissionIdentity>, &EmitRefusal> {
-        let Some(identity) = self.identities.get(occurrence).filter(|identity| identity.kind == kind) else {
+        let Some(identity) = self
+            .identities
+            .get(occurrence)
+            .filter(|identity| identity.kind == kind)
+        else {
             return Ok(None);
         };
         if let Some(refusal) = self.unavailable.get(occurrence.node()) {
