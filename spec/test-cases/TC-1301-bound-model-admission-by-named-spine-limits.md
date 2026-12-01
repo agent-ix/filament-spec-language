@@ -16,16 +16,18 @@ that nesting depth is no limit. Scope: FR-506-AC-1 to FR-506-AC-8.
 
 ## Test Procedure
 
-Fixture `L0`: domain package with types `A` (field `a`) and `B` (field `b`),
-object `Gauge` with operation `adjust` (parameter `p`, a result, `modifies
-[Gauge/g]`, `creates [A]`, `deletes [B]`). Its declared types, fields,
-operations, parameters, results and frame entries are 2 + 2 + 1 + 1 + 1 + 3 =
-10 plus object `Gauge` and field `g` = 12.
+Fixture `L0`: domain package with types `VersionNumber` and `ConfigVersion`,
+the `config_history` population, and `ConfigVersion` fields `versionNumber`
+and `parent`. Its `attemptUpdate` operation has parameter `p`, a result, and
+`modifies`, `creates` and `deletes` frame entries. The three top-level
+declaration records (two types and one population), two fields and one
+operation total 6; the parameter, result and frame entries are nested and add
+no charges.
 
 | Row | Setting and input | Expected |
 | --- | --- | --- |
-| 1 | `model.declaration_records` 12, L0 | admitted |
-| 2 | `model.declaration_records` 11, L0 | `resource_exhausted` at `model.declaration_records`, no declaration published |
+| 1 | `model.declaration_records` 6, L0 | admitted |
+| 2 | `model.declaration_records` 5, L0 | `resource_exhausted` at `model.declaration_records`, no declaration published |
 | 3 | `model.declaration_records` 0, L0 | `resource_exhausted` |
 | 4 | defaults; field maximum 10000; option of sequence maximum 10000; unused declaration maximum 10000 | all admitted |
 | 5 | defaults; the three of row 4 at 10001, one package each | each `resource_exhausted` naming `model.sequence_maximum`, 10000, 10001 (unused one included), `resource_exhausted`/`intake-limit-exceeded`, exit 22 |
