@@ -563,6 +563,39 @@ fn until_preserves_a_false_left_observation_before_same_time_right_target() {
     assert_opposite_window_value_rejected(&world, "OrderedUntil", &record, false);
 }
 
+/// Both identities draw 1 ms. Delivering first satisfies until; dropping
+/// first falsifies its left operand. Only the minimum tie is weighted, so
+/// Deliver's weight 3 against Drop's weight 1 gives probability 3/4.
+#[trace("FR-204-AC-29", "FR-204-AC-47", "FR-921-AC-5")]
+#[test]
+fn a_drawn_window_tie_uses_workload_weights_for_operation_order() {
+    let package_document =
+        timed_world::document(&["x"], &[("drop", &["late"]), ("deliver", &["inflight"])]);
+    let body = format!(
+        "{}\
+         pre Drop using v on M::Call::drop {{ self.late }}\n\
+         post Dropped using v on M::Call::drop {{ self.late = false }}\n\
+         pre Deliver using v on M::Call::deliver {{ not self.inflight }}\n\
+         post Delivered using v on M::Call::deliver {{ self.inflight = true }}\n\
+         delay M::Call::drop ~ discrete {{ 1 ms: 1 }};\n\
+         delay M::Call::deliver ~ discrete {{ 1 ms: 1 }};\n\
+         time invariant ClockWindow when {{ true }} {{ self.x <= 4 ms }}\n\
+         workload Skew on M {{ weight Call::drop = 1; weight Call::deliver = 3; }}\n\
+         probabilistic WeightedUntil using ev on M over (c: M::Call) under Skew on origin \
+         {{ probability >= 0.75 [ holds(c.late) until[1 ms, 4 ms] holds(c.inflight) ] }}\n",
+        timed_world::DENSE,
+    );
+    let world = timed_world::world_holding(
+        &package_document,
+        super::PROFILES,
+        &body,
+        &json!({ "late": { "boolean": true }, "inflight": { "boolean": false } }),
+    );
+    let record = settle(&world, "WeightedUntil");
+    assert_eq!(proved_value(&record), ratio(3, 4), "{record:#?}");
+    assert!(accepted(&world, "WeightedUntil", &document(&record)));
+}
+
 #[trace("FR-186-AC-7")]
 #[test]
 fn timed_eventually_latches_initial_hit_before_immediate_time_lock() {
