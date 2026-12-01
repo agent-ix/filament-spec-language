@@ -30,7 +30,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
     let public_source = temp_path.join("public_path.rs");
     std::fs::write(
         &public_source,
-        "use fsl_semantics::CheckedGraph as PublicGraph;\npub fn public_path(_: Option<PublicGraph>) {}\n",
+        "use fsl_semantics::{CheckedBody as PublicBody, CheckedGraph as PublicGraph};\npub fn public_path(_: Option<(PublicGraph, PublicBody)>) {}\n",
     )
     .expect("public-path source");
     let public_output = Command::new("rustc")
