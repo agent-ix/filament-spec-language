@@ -9,7 +9,7 @@ use crate::litmus::{sb_unit, NO_BOTH_ZERO};
 
 /// Preserving safety/liveness and deadlock requests name the unoffered
 /// reduction; intervals are refused by the preservation table first.
-#[trace("FR-159-AC-2", "FR-159-AC-3", "FR-162-AC-1", "FR-940-AC-6")]
+#[trace("FR-159-AC-2", "FR-159-AC-3", "FR-159-AC-4", "FR-162-AC-1", "FR-940-AC-6")]
 #[test]
 fn public_protocol_reduction_prechecks_match_on_source_and_package() {
     for (name, formula, bounded, deadlock, expected_label, expected_form) in [
@@ -31,7 +31,7 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         ),
         (
             "interval",
-            "always[0,1] holds(k.r1 <= 3)",
+            "always (holds(k.r1 = 0) implies eventually[0,1] holds(k.r1 = 1))",
             false,
             false,
             "inconclusive",
@@ -53,8 +53,22 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
             "unsupported",
             None,
         ),
-        ("unoffered-before-constraint", "always holds(k.r1 <= 3)", false, false, "unsupported", None),
-        ("nonpreserving-before-constraint", "always[0,1] holds(k.r1 <= 3)", true, false, "inconclusive", Some("bounded-mltl")),
+        (
+            "unoffered-before-constraint",
+            "always holds(k.r1 <= 3)",
+            false,
+            false,
+            "unsupported",
+            None,
+        ),
+        (
+            "nonpreserving-before-constraint",
+            "always[0,1] holds(k.r1 <= 3)",
+            true,
+            false,
+            "inconclusive",
+            Some("bounded-mltl"),
+        ),
     ] {
         let ws = Workspace::new(&format!("protocol-precheck-{name}"));
         let clause = format!("temporal Selection using t0 over (k: M::Core) clock \"model-steps\" on origin {{ {formula} }}\n");
@@ -107,6 +121,13 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         // The package request has only its admitted handoff, not source text.
         std::fs::remove_file(ws.path("program.fsl")).expect("source removed");
         let package = analyze(&package_path);
+        assert_eq!(
+            package.item(0)["record"],
+            source.item(0)["record"],
+            "{name}: source={} package={}",
+            source.document(),
+            package.document()
+        );
         for run in [&source, &package] {
             let item = run.item(0);
             assert_eq!(label(&item), expected_label, "{name}: {}", run.document());
@@ -130,13 +151,7 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
                 );
                 assert_eq!(run.exit, 21, "{item}");
             }
-            assert_eq!(
-                item["exploration"],
-                json!({
-                    "states": "0", "transitions": "0", "automaton_states": "0",
-                }),
-                "the precheck expands no state: {item}"
-            );
+            assert!(item["exploration"].is_null(), "the precheck expands no state: {item}");
             assert!(item["counterexample"].is_null(), "{item}");
         }
         assert_eq!(package.item(0), source.item(0), "{name}");

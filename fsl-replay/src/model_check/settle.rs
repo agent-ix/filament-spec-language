@@ -688,6 +688,7 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
     Some(UnavailabilityCause::WeakAccessShape { failures })
 }
 
+#[implements("FR-159-AC-3", "FR-159-AC-4")]
 fn settle<T: SubjectTransition>(
     outcome: &ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
