@@ -1357,13 +1357,15 @@ impl<'c> Form<'c> {
                     });
                 }
                 // Every other form rooted at an interval operator, or at an
-                // `and` or `or` that the route admitted as a combination of
-                // windows, is a window formula; a root that is not one has no
+                // `and`, `or`, `not` or `implies` that the route admitted as a
+                // combination of windows, is a window formula; a root that is not one has no
                 // timed reading here.
                 if !matches!(
                     root,
                     FormulaNode::And(..)
                         | FormulaNode::Or(..)
+                        | FormulaNode::Not(..)
+                        | FormulaNode::Implies(..)
                         | FormulaNode::Unary {
                             operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
                             interval: Some(CheckedInterval::Timed(_)),
