@@ -2,7 +2,7 @@
 //! The package-bound boundary between native and backend reference identities.
 
 use crate::shared_wire::{identity_digits, identity_octets, TransitionIdentity};
-use crate::written_operation::WrittenOperation;
+use crate::written_operation::{OperationIdentities, WrittenOperation};
 use filament_exact::{
     Cancel, EffectiveId, IdentityCopyError, IntegerDecimalBudget, ObjectId, ObjectReference,
 };
@@ -1402,12 +1402,25 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             .checked_mul(64)
             .ok_or_else(|| scope.stopped(ModelKeyError::SizeOverflow))?;
         scope.reserve(validation_bytes)?;
-        ModelTransition::new(operation, receiver, arguments, limits).map_err(|source| {
-            ReferenceCodecError::Transition {
-                source,
-                pointer: std::mem::take(&mut scope.path),
-            }
-        })
+        let transition =
+            ModelTransition::new(operation, receiver, arguments, limits).map_err(|source| {
+                ReferenceCodecError::Transition {
+                    source,
+                    pointer: std::mem::take(&mut scope.path),
+                }
+            })?;
+        // FR-120-AC-40: a codec over a model owns the package's operations, so
+        // a node URI is restored to its declaration identity here. A codec over
+        // a call has no operations and reads the name as written.
+        let ReferenceRuntime::Model(system) = &self.runtime else {
+            return Ok(transition);
+        };
+        OperationIdentities::from_identity_texts(system.operation_identity_texts())
+            .restore(transition)
+            .map_err(|_| {
+                scope.path.push_str("/operation");
+                scope.fail(ReferenceFailure::MalformedWire)
+            })
     }
 
     /// Encode every reference in a native transition without changing it.
@@ -2510,7 +2523,11 @@ mod tests {
         let encoded = codec
             .encode_transition(&transition, &mut budget, &cancel, 64)
             .unwrap();
-        assert_eq!(encoded["operation"], transition.operation());
+        // FR-120-AC-40: the codec writes the operation node URI.
+        assert_eq!(
+            encoded["operation"],
+            "ix://example/config-version/ConfigVersion/attemptUpdate"
+        );
         assert_eq!(
             codec
                 .restore_transition(
@@ -2561,12 +2578,21 @@ mod tests {
                 quire_canonical::Limits::new(100000),
             )
         };
-        for name in ["tick", "true", "false", "null", "1", "[1]", "ix://a/b/C/d"] {
+        for name in ["tick", "true", "false", "null", "1", "[1]"] {
             assert_eq!(
                 restore_written(json!(name)).unwrap().operation(),
                 format!("\"{name}\"")
             );
         }
+        // FR-120-AC-40: the codec of a model owns its package, so a URI no
+        // operation of the package has is refused.
+        assert!(matches!(
+            restore_written(json!("ix://a/b/C/d")),
+            Err(super::ReferenceCodecError::Refused {
+                reason: super::ReferenceFailure::MalformedWire,
+                ..
+            })
+        ));
         for other in [
             json!({"name": "tick"}),
             json!(""),
