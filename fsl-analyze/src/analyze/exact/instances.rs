@@ -30,6 +30,7 @@ use super::{
     "FR-875-AC-9",
     "FR-875-AC-10"
 )]
+#[implements("FR-204-AC-46")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -59,6 +60,26 @@ pub(super) fn run(
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
     };
+    if matches!(
+        &claim.form,
+        fsl_semantics::check::ProbForm::LongRunFraction {
+            weight: Some(fsl_semantics::check::Weighting::Delay),
+            ..
+        }
+    ) {
+        return match super::on_each::on_each_has_instance(&system, claim, cancel) {
+            Ok(super::on_each::OnEachInstances::NoInitialState) => {
+                EngineReport::Exact(Box::new(ExactReport::NoInitialState))
+            }
+            Ok(super::on_each::OnEachInstances::NoInstance) => {
+                EngineReport::Exact(Box::new(ExactReport::NoInstance))
+            }
+            Ok(super::on_each::OnEachInstances::Some) => {
+                super::reset_long_run::unavailable(subject)
+            }
+            Err(error) => failure(error, &limits, subject),
+        };
+    }
     let checker = match checker {
         Some(Ok(checker)) => checker,
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),

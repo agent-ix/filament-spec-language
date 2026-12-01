@@ -31,6 +31,7 @@ mod partial_document;
 mod proof_document;
 mod proof_mdp;
 mod region_walk;
+mod reset_long_run;
 mod reward_admission;
 mod subject_shape;
 mod subsystem;
@@ -506,6 +507,7 @@ fn not_yet() -> EngineReport {
 
 /// How a failed unbounded solve settles: a reached limit names itself, any
 /// other fault is the engine's.
+#[implements("FR-203-AC-28", "FR-203-AC-29", "FR-204-AC-45")]
 fn unbounded_failure(
     error: UnboundedError,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -526,6 +528,9 @@ fn unbounded_failure(
             },
             subject,
         ),
+        UnboundedError::Accounting(error) => {
+            document_failure(ProbabilityDocumentError::Accounting(error), subject)
+        }
         UnboundedError::WorkLimit => settled(
             &ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::EvaluationMeter {
@@ -2158,13 +2163,14 @@ fn run_timed_mean(
     "FR-877-AC-6",
     "FR-940-AC-39"
 )]
+#[implements("FR-204-AC-45")]
 fn region_not_built(
     request: &ProductRequest<'_>,
     cancel: &Cancel,
 ) -> Result<Option<bool>, Box<EngineReport>> {
-    // A long-run fraction keeps its own typed outcome (FR-186-AC-15: the
-    // delay-weighted guard stays `unsupported` from `long_run`), so the
-    // region route does not override it.
+    // Long-run fractions own their source-specific routing. In particular,
+    // the reset-position delay-ratio owner must inspect its original-source
+    // premises before either computing a value or requiring the general MDP.
     if matches!(request.claim.form, ProbForm::LongRunFraction { .. })
         || matches!(
             request.claim.form,
@@ -2260,6 +2266,7 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
     "FR-203-AC-32",
     "FR-203-AC-33"
 )]
+#[implements("FR-204-AC-41", "FR-204-AC-45")]
 #[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn run(
     mut request: ProductRequest<'_>,
@@ -2272,7 +2279,16 @@ fn run(
     // claim predicate at a timed state's clocks, so none is read as discrete.
     // FR-125 instancing precedes every form check (FR-203 "Initial states
     // and instances"), these two included.
-    if request.claim.reads_clock() && !matches!(request.claim.form, ProbForm::MeanTime { .. }) {
+    if request.claim.reads_clock()
+        && !matches!(
+            &request.claim.form,
+            ProbForm::MeanTime { .. }
+                | ProbForm::LongRunFraction {
+                    weight: Some(fsl_semantics::check::Weighting::Delay),
+                    ..
+                }
+        )
+    {
         return instancing_stop(&request, cancel).unwrap_or_else(not_yet);
     }
     // The one reading of the route, and so of the time-lock search, per claim.
@@ -2346,6 +2362,15 @@ fn run(
         return run_timed(request, cancel, region, tamper, tamper_witness);
     }
     if matches!(request.claim.form, ProbForm::LongRunFraction { .. }) {
+        if matches!(
+            &request.claim.form,
+            ProbForm::LongRunFraction {
+                weight: Some(fsl_semantics::check::Weighting::Delay),
+                ..
+            }
+        ) {
+            return reset_long_run::run(request, cancel, tamper, tamper_witness);
+        }
         return long_run::run(request, cancel, tamper, tamper_witness);
     }
     let work = WorkScope::new(request.subject.simulation.meter);
@@ -3540,6 +3565,7 @@ fn acyclic_subject(
         .map_err(|error| Box::new(document_failure(error, subject)))
 }
 
+#[implements("FSpec-FR-331-AC-46", "FR-338-AC-12")]
 fn checked_report(
     checked: Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError>,
     certificate: ExactProbabilityCertificate,
@@ -3657,6 +3683,9 @@ fn checked_report_with_claim(
 
 fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>) -> EngineReport {
     match error {
+        ProbabilityDocumentError::Subject(error) => {
+            build_refusal(ProductRefusal::Admission(*error), subject)
+        }
         ProbabilityDocumentError::Cancelled(cause) => {
             settled(&ExactProbBuildIssue::Cancelled(cause), subject)
         }
@@ -5329,6 +5358,9 @@ fn finish_replay(
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
+        Err(ProbabilityWitnessError::Subject(error)) => {
+            build_refusal(ProductRefusal::Admission(*error), subject)
+        }
         Err(ProbabilityWitnessError::Build(issue)) => settled(&issue, subject),
         Err(ProbabilityWitnessError::CertificateRejected(rejection)) => checked_report(
             Ok(ExactProbabilityCertificateCheck::Rejected(rejection)),
@@ -6058,6 +6090,51 @@ mod threshold_tests {
     use super::*;
     use fsl_replay::{ProbabilityCertificateRejection, TerminalValue};
     use ix_trace_rs::trace;
+
+    /// New timed metadata members retain their native malformed-member locus
+    /// through engine settlement, with no exact value or refutation token.
+    #[trace("FSpec-FR-331-AC-46", "FR-338-AC-12", "FR-920-AC-7")]
+    #[test]
+    fn reset_metadata_rejections_retain_the_closed_native_member() {
+        let meter = fsl_replay::AccountingLimits::default().0;
+        let subject = SubjectLimits {
+            expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+            meter: &meter,
+        };
+        for (name, member) in [
+            ("reading", fsl_replay::CertificateMember::Reading),
+            ("anchors", fsl_replay::CertificateMember::Anchors),
+            ("scope", fsl_replay::CertificateMember::Scope),
+        ] {
+            let report = checked_report(
+                Ok(ExactProbabilityCertificateCheck::Rejected(
+                    ProbabilityCertificateRejection {
+                        rule: ProbabilityCertificateRule::Malformed,
+                        at: ProbabilityCertificateLocus::Member(name),
+                    },
+                )),
+                ExactProbabilityCertificate { values: Vec::new() },
+                None,
+                None,
+                subject,
+            );
+            let EngineReport::Exact(report) = report else {
+                panic!("{name} must retain a typed certificate rejection");
+            };
+            let (terminal, evidence, counterexample) =
+                (*report).settle(RequestIndex::new(0), BackendId::new("en-5"));
+            assert_eq!(
+                terminal.value(),
+                &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+                    rule: CertificateRule::Malformed,
+                    at: CertificateLocus::CertificateMember(member),
+                }),
+                "{name}"
+            );
+            assert!(terminal.exact_certificate_document().is_none());
+            assert!(evidence.is_none() && counterexample.is_none());
+        }
+    }
 
     #[trace("TC-1197", "FR-201-AC-6", "FR-203-AC-3")]
     #[test]

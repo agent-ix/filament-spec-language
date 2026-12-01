@@ -21,10 +21,15 @@ use super::causes::{
     NamedPopulationIncomplete, NavigationRefusal, ObjectFieldIllTyped, OnlyNotOneCause,
     ProtocolClauseSnapshot, UnsupportedConstruct,
 };
+use super::consequent::{
+    ConsequentObservation, ConsequentObservationRefusal, ConsequentState, ContextEntry,
+    OccurrenceParts,
+};
 use super::protocol_slot::charges::{BinderCharges, ChargeRouting, Owner, Owners};
 use super::s6a::separation::{
-    locatable, occurrence_at, ComparisonReport, InvocationBinding, Provenance, RuntimeValuePath,
-    Separation, SeparationStep, StopReport, Trail, ValuePathStep, ValuePathSubject, WitnessClaim,
+    locatable, occurrence_at, occurrence_at_ref, ComparisonReport, InvocationBinding, Provenance,
+    RuntimeValuePath, Separation, SeparationStep, StopReport, Trail, ValuePathStep,
+    ValuePathSubject, WitnessClaim,
 };
 use super::slot_admission;
 use crate::simulation::model::{ReferenceBinding, ReferenceBindings};
@@ -788,6 +793,8 @@ fn ordering_composition<'a, N: NodeSource<'a>>(node: N) -> bool {
 
 enum Task<'a, N> {
     Eval(N),
+    ObserveSkipped(N),
+    EndObservationContext(Option<usize>),
     Apply(N),
     /// Apply a division operator against the bounded consumer domain of a
     /// direct `Coerce` wrapper, so the kernel refuses before retaining it.
@@ -1843,6 +1850,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             // one, never once per task.
             let located: N = match &task {
                 Task::Eval(node)
+                | Task::ObserveSkipped(node)
                 | Task::Apply(node)
                 | Task::ApplyDivisionInDomain(node, _)
                 | Task::Branch(node)
@@ -1856,9 +1864,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 Task::Iterate(iteration) => iteration.node,
                 Task::IterateSeq(iteration) => iteration.node,
                 Task::DispatchGuard(guard) => guard.node,
-                Task::Bind(_) | Task::Return | Task::RestoreAnchor(_) | Task::RestorePackage(_) => {
-                    root
-                }
+                Task::Bind(_)
+                | Task::Return
+                | Task::RestoreAnchor(_)
+                | Task::RestorePackage(_)
+                | Task::EndObservationContext(_) => root,
             };
             let applied = matches!(
                 &task,
@@ -2673,9 +2683,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Ok(())
     }
 
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
     fn step(&mut self, task: Task<'a, N>) -> Result<(), Halt> {
         match task {
             Task::Eval(node) => self.eval(node),
+            Task::ObserveSkipped(node) => {
+                self.observe_skipped(node);
+                Ok(())
+            }
+            Task::EndObservationContext(previous) => {
+                if let Some(observation) = self.consequent_observer() {
+                    observation.current = previous;
+                }
+                Ok(())
+            }
             Task::Apply(node) => self.apply(node),
             Task::ApplyDivisionInDomain(node, domain) => {
                 self.apply_division_in_domain(node, domain)
@@ -2691,6 +2712,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 };
                 let condition = self.pop_boolean()?;
                 self.decide(node, condition);
+                if condition {
+                    if self.observation_task() {
+                        self.tasks.push(Task::ObserveSkipped(node.at(*otherwise)));
+                    }
+                } else {
+                    self.observe_skipped(node.at(*then));
+                }
                 let taken = if condition { then } else { otherwise };
                 self.tasks.push(Task::Eval(node.at(*taken)));
                 Ok(())
@@ -2715,6 +2743,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 };
                 match skipped {
                     Some(result) => {
+                        self.observe_skipped(node.at(*right));
                         let result = retain_boolean(result, self.meter)?;
                         self.push_value(Value::Boolean(result), false);
                     }
@@ -2816,6 +2845,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 )?;
                 self.tasks.push(Task::ObserveApplication(node));
                 self.tasks.push(Task::Return);
+                let site = self.observation_site(node);
+                self.observe_body(site, callable.body, None);
                 self.tasks.push(Task::Eval(callable.body));
                 Ok(())
             }
@@ -2941,7 +2972,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     #[implements("FR-1040-AC-10")]
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
     fn eval(&mut self, node: N) -> Result<(), Halt> {
+        if matches!(node.kind(), NodeKind::Case { .. }) {
+            if let Some(observation) = self.consequent_observer() {
+                observation.fail(ConsequentObservationRefusal::Decision);
+            }
+        }
+        self.observe_implication(node, None);
         match node.kind() {
             NodeKind::Coerce(operand, domain)
                 if matches!(node.at(*operand).kind(), NodeKind::IntegerDivision { .. }) =>
@@ -4069,6 +4107,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.tasks.push(Task::RestoreAnchor(self.anchor));
                 self.anchor = Anchor::Post;
                 self.tasks.push(Task::Return);
+                let site = self.observation_site(node);
+                self.observe_body(site, callable.body, None);
                 self.tasks.push(Task::Eval(callable.body));
                 return Ok(());
             }
@@ -4114,6 +4154,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     next_charge,
                     true,
                 )?;
+                let observed_site = self.observation_site(node);
                 let previous = self.enter(PackageContext {
                     world: World::Checked {
                         scope: library.evaluator_scope(),
@@ -4129,6 +4170,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.tasks.push(Task::RestoreAnchor(self.anchor));
                 self.anchor = Anchor::Post;
                 self.tasks.push(Task::Return);
+                self.observe_body(observed_site, callable.body, None);
                 self.tasks.push(Task::Eval(callable.body));
                 return Ok(());
             }
@@ -4565,6 +4607,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             owners: full_owners,
                             reference_origins: full_origins,
                         })));
+                        let site = self.observation_site(node);
+                        self.observe_body(site, callable.body, None);
                         self.tasks.push(Task::Eval(callable.body));
                         return Ok(());
                     }
@@ -4588,6 +4632,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         )?;
                         self.tasks.push(Task::ObserveApplication(node));
                         self.tasks.push(Task::Return);
+                        let site = self.observation_site(node);
+                        self.observe_body(site, callable.body, None);
                         self.tasks.push(Task::Eval(callable.body));
                         return Ok(());
                     }
@@ -4951,6 +4997,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// FR-139: bind the next integer and evaluate the element, charging one
     /// work unit per element; the sequence is empty when `high < low`.
+    #[implements("FR-107-AC-21")]
     fn iterate_seq(&mut self, mut iteration: Box<SeqIteration<N>>) -> Result<(), Halt> {
         let node = iteration.node;
         let NodeKind::Seq { slot, body, .. } = node.kind() else {
@@ -4974,7 +5021,18 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         *self.slot(*slot)? = Some(Value::Integer(bound));
         iteration.owner = self.step_owner();
         self.set_slot_owner(*slot, iteration.source_owner)?;
+        // `results` contains exactly the earlier body results after step().
+        let index = u64::try_from(iteration.state.results.len());
         self.tasks.push(Task::IterateSeq(iteration));
+        let site = self.observation_site(node);
+        match index {
+            Ok(index) => self.observe_body(site, node.at(*body), Some(index)),
+            Err(_) => {
+                if let Some(observation) = self.consequent_observer() {
+                    observation.fail(ConsequentObservationRefusal::Limit);
+                }
+            }
+        }
         self.tasks.push(Task::Eval(node.at(*body)));
         Ok(())
     }
@@ -5522,6 +5580,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }))
     }
 
+    #[implements("FR-107-AC-21")]
     fn iterate(&mut self, mut iteration: Box<Iteration<N>>) -> Result<(), Halt> {
         let node = iteration.node;
         let spec = match Self::iteration_spec(node) {
@@ -5623,19 +5682,145 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             _ => return Err(invariant("iteration-node-invalid")),
         };
         self.tasks.push(Task::Iterate(iteration));
+        let site = self.observation_site(node);
+        match u64::try_from(position) {
+            Ok(index) => self.observe_body(site, node.at(*body), Some(index)),
+            Err(_) => {
+                if let Some(observation) = self.consequent_observer() {
+                    observation.fail(ConsequentObservationRefusal::Limit);
+                }
+            }
+        }
         self.tasks.push(Task::Eval(node.at(*body)));
         Ok(())
     }
 
     /// FR-265: record `value` as the decision of the `and`, `or`,
     /// `implies` or `if` at `node`, on the claim's own level.
+    #[implements("FR-107-AC-21", "FR-265-AC-10")]
     fn decide(&mut self, node: N, value: bool) {
+        if matches!(
+            node.kind(),
+            NodeKind::Connective(Connective::Implies, ConnectiveOrigin::Authored, ..)
+        ) {
+            if let Some(observation) = self.consequent_observer() {
+                observation.decide(value);
+            }
+        }
         if self.on_claim_level() {
             if let Some(trail) = self.trail.as_mut() {
                 if let Some(location) = node.location() {
                     trail.decide(location, value);
                 }
             }
+        }
+    }
+
+    #[implements("FR-107-AC-23")]
+    fn consequent_observer(&mut self) -> Option<&mut ConsequentObservation> {
+        self.trail.as_mut()?.consequents.as_mut()
+    }
+
+    #[implements("FR-107-AC-22", "FR-107-AC-23")]
+    fn observation_site(&self, node: N) -> Option<OccurrenceParts<'a>> {
+        if !self.trail.as_ref()?.consequents.as_ref()?.active() {
+            return None;
+        }
+        node.occurrence_ref()
+            .map(|key| (key.node(), key.origin()))
+            .or_else(|| occurrence_at_ref(self.world.graph()?, node.location()?, None))
+    }
+
+    #[implements("FR-107-AC-23")]
+    fn observation_task(&mut self) -> bool {
+        self.consequent_observer()
+            .is_some_and(|observation| observation.admit(std::mem::size_of::<Task<'a, N>>(), 1))
+    }
+
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    fn observe_body(&mut self, site: Option<OccurrenceParts<'a>>, body: N, index: Option<u64>) {
+        if !self.observation_task() {
+            return;
+        }
+        let kind = match index {
+            Some(index) => Some(ContextEntry::Element(index)),
+            None => self.observation_site(body).map(ContextEntry::Call),
+        };
+        let Some(observation) = self.consequent_observer() else {
+            return;
+        };
+        let (Some(site), Some(kind)) = (site, kind) else {
+            observation.fail(ConsequentObservationRefusal::Attribution);
+            return;
+        };
+        let previous = observation.enter(site, kind);
+        if observation.active() {
+            self.tasks.push(Task::EndObservationContext(previous));
+        }
+    }
+
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
+    fn observe_implication(&mut self, node: N, state: Option<ConsequentState>) {
+        let NodeKind::Connective(Connective::Implies, ConnectiveOrigin::Authored, _, consequent) =
+            node.kind()
+        else {
+            return;
+        };
+        let implication = self.observation_site(node);
+        let consequent = self.observation_site(node.at(*consequent));
+        let Some(observation) = self.consequent_observer() else {
+            return;
+        };
+        if !observation.active() {
+            return;
+        }
+        match (implication, consequent) {
+            (Some(implication), Some(consequent)) => {
+                observation.implication(implication, consequent, state)
+            }
+            _ => observation.fail(ConsequentObservationRefusal::Attribution),
+        }
+    }
+
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
+    fn observe_skipped(&mut self, root: N) {
+        let Some(observation) = self.consequent_observer() else {
+            return;
+        };
+        if !observation.admit(0, 1) {
+            return;
+        }
+        let mut pending = Vec::new();
+        if observation.reserve_output(&mut pending).is_err() {
+            return;
+        }
+        pending.push(root);
+        while let Some(node) = pending.pop() {
+            if !self
+                .consequent_observer()
+                .is_some_and(|observation| observation.admit(0, 1))
+            {
+                return;
+            }
+            self.observe_implication(node, Some(ConsequentState::NotReached));
+            let start = pending.len();
+            let Some(observation) = self.consequent_observer() else {
+                return;
+            };
+            if node
+                .try_for_each_child(&mut |child| {
+                    if !observation.admit(0, 1) {
+                        return Err(());
+                    }
+                    observation.reserve_output(&mut pending).map_err(|_| ())?;
+                    pending.push(child);
+                    Ok(())
+                })
+                .is_err()
+            {
+                return;
+            }
+            pending[start..].reverse();
         }
     }
 
@@ -6200,6 +6385,98 @@ mod tests {
         PopulationDocument, PopulationMember,
     };
     use ix_trace_rs::trace;
+
+    #[trace("FR-107-AC-23")]
+    #[test]
+    fn observed_unlocated_body_refuses_attribution_without_changing_native_evaluation() {
+        use super::super::ConsequentObservationLimits;
+        use fsl_semantics::check::CheckedBody;
+        let package = fsl_package::CheckedPackage::link(
+            {
+                let mut declarations = PackageDeclarations::new(
+                    fsl_semantics::check::fixture_source(),
+                    "fixture".to_owned(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                );
+                declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
+                    [crate::test_ids::declared_type()],
+                    [],
+                )
+                .unwrap();
+                declarations
+            }
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &crate::value::S6aRewardEvaluator,
+            )
+            .unwrap(),
+        );
+        let body = CheckedBody::from_nodes(vec![
+            (
+                NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+                ValueType::Boolean,
+            ),
+            (
+                NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+                ValueType::Boolean,
+            ),
+            (
+                NodeKind::Connective(
+                    Connective::Implies,
+                    ConnectiveOrigin::Authored,
+                    CheckedBody::id_at(0),
+                    CheckedBody::id_at(1),
+                ),
+                ValueType::Boolean,
+            ),
+        ]);
+        let evaluator_body = body.evaluator_view();
+        let run = |limits: Option<ConsequentObservationLimits>| {
+            let objects = ObjectEnvironment::default();
+            let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+            let mut trail = Trail::new(
+                super::super::s6a::separation::ObservationIdentity {
+                    authority: "test".to_owned(),
+                    identity: "current".to_owned(),
+                },
+                None,
+            );
+            trail.consequents = limits.map(ConsequentObservation::new);
+            let (evaluation, trail) = Machine::new(
+                package.graph().evaluator_scope(),
+                package.graph(),
+                &objects,
+                &mut meter,
+                &[],
+            )
+            .with_trail(trail)
+            .run_traced(evaluator_body.root(), 0, Vec::new())
+            .unwrap();
+            (evaluation, trail, meter)
+        };
+        let (ordinary, ordinary_trail, ordinary_meter) = run(None);
+        let (observed, observed_trail, observed_meter) = run(Some(ConsequentObservationLimits {
+            retained_bytes: 10_000,
+            work_units: 10_000,
+        }));
+        for evaluation in [ordinary, observed] {
+            assert!(matches!(
+                evaluation.outcome,
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+            ));
+        }
+        assert_eq!(
+            ordinary_meter.admitted_charges(),
+            observed_meter.admitted_charges()
+        );
+        assert_eq!(ordinary_trail.decision(body.root().location()), Some(true));
+        assert_eq!(observed_trail.decision(body.root().location()), Some(true));
+        assert_eq!(
+            observed_trail.consequents.as_ref().unwrap().events(),
+            Err(ConsequentObservationRefusal::Attribution)
+        );
+    }
 
     // `TypeForm`'s span carries no identity (ADR-011 §2.2 row E2).
     const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };

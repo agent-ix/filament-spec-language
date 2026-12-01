@@ -408,7 +408,7 @@ fn an_event_position_single_existential_run_that_a_limit_stops_is_not_trapped() 
 /// `wrong-role-mapping` by `over_model` and by the alias path alike; a universe
 /// of another selected model's population is refused by `over_model` and
 /// skipped by the alias path, where one clause ranges over both models.
-#[trace("TC-2243", "FR-173-AC-6")]
+#[trace("TC-2243", "FR-173-AC-6", "FR-921-AC-29")]
 #[test]
 fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skipped() {
     use fsl_analyze::model_check::{alias_provisions, alias_system};
@@ -447,6 +447,47 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
     // The alias path skips the other model's universe: both aliases admit.
     assert!(alias_of(&subject.simulation, "V").is_ok());
     assert!(alias_of(&subject.simulation, "N").is_ok());
+    for alias in ["V", "N"] {
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        use fsl_eval::simulation::TransitionSystem;
+
+        let provisions = alias_provisions(&subject.simulation, &world.clause);
+        let slot = world
+            .clause
+            .aliases()
+            .iter()
+            .position(|candidate| candidate.as_str() == alias)
+            .expect("the clause's alias");
+        let original = alias_system(&subject.simulation, provisions[slot].as_ref(), alias)
+            .expect("the selected subject admits its full multi-model snapshot");
+        let worker = original
+            .scoped_probability_worker(
+                filament_exact::WorkScope::new(subject.simulation.meter),
+                &Cancel::new(),
+            )
+            .expect("the scoped worker preserves authenticated other-model snapshot handling");
+        assert_eq!(worker.populations().len(), original.populations().len());
+        for (actual, expected) in worker.populations().iter().zip(original.populations()) {
+            assert_eq!(actual.key, expected.key);
+            assert_eq!(actual.member_types, expected.member_types);
+            assert_eq!(actual.symmetric, expected.symmetric);
+        }
+        let keys = |system: &ModelSystem<'_>| {
+            system
+                .initial()
+                .iter()
+                .map(|state| {
+                    system
+                        .state_key(state, IdentityLimits::default())
+                        .expect("canonical initial state")
+                        .0
+                })
+                .collect::<Vec<_>>()
+        };
+        let initial = keys(&original);
+        assert!(!initial.is_empty(), "the real snapshot has a selected root");
+        assert_eq!(keys(&worker), initial, "selected subject {alias}");
+    }
     // `over_model` keeps the refusal for it.
     let text = refused(subject.simulation.clone(), None);
     assert!(text.contains("wrong-role-mapping"), "{text}");

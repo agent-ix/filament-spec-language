@@ -31,6 +31,7 @@ mod elapsed_region;
 mod region_idle;
 mod region_successor;
 mod region_walks;
+mod reset_long_run;
 mod tie_elapsed;
 mod window_witness;
 mod witness_delays;
@@ -259,6 +260,32 @@ pub(crate) fn is_refuted(record: &AnalyzeRecord) -> bool {
         record.terminal().map(|terminal| terminal.value()),
         Some(TerminalValue::Refuted)
     )
+}
+
+/// The exact initial value in an independently replayed reset-ratio subsystem.
+fn refuted_ratio_value(record: &AnalyzeRecord) -> Rational {
+    let replayed = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("an independently replayed refutation");
+    // Subsystem coverage is the whole probability space; its ratio is a
+    // separate value row and is not the path-set probability mass.
+    assert_eq!(replayed.mass(), Some(&ratio(1, 1)));
+    let evidence = replayed.found.evidence();
+    let document = fsl_replay::read_reset_long_run_probability_certificate(
+        evidence.subsystem.as_ref().expect("subsystem").as_bytes(),
+        limits(),
+        &Cancel::new(),
+    )
+    .expect("the reproduced typed certificate");
+    document
+        .certificate
+        .values
+        .iter()
+        .find(|row| row.state == evidence.initial_key)
+        .expect("the checked actual initial row")
+        .value
+        .clone()
 }
 
 /// The `timed-product/v1` document a proof retains.

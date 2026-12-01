@@ -75,6 +75,7 @@ impl<'a> ClauseState<'a> {
     /// The compiled run the state's own reads go through.
     pub(super) fn compiled<'b>(&'b self, provision: &'b DocumentProvision) -> CompiledRun<'b> {
         CompiledRun {
+            consequent_limits: None,
             packages: self.open.packages,
             model_limits: self.open.limits.model,
             provisions: Provisions {

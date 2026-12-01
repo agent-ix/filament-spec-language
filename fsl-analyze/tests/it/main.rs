@@ -86,6 +86,9 @@ mod relation_claims;
 mod relation_claims_support;
 mod resource_exhausted_exit;
 mod shared_wire_conformance;
+mod state_space_oracle;
+#[path = "../support/state_space_oracle.rs"]
+mod state_space_oracle_support;
 mod statistical_witness_replay;
 mod statistical_witness_support;
 mod timed_oracle;
