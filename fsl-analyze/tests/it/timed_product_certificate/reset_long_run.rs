@@ -436,7 +436,7 @@ fn an_available_flow_to_lock_changes_the_minimum_but_not_the_maximum() {
     }
 }
 
-#[trace("FR-921-AC-24", "FR-921-AC-28", "FR-920-AC-8")]
+#[trace("FR-921-AC-24", "FR-921-AC-28", "FR-920-AC-8", "FSpec-FR-331-AC-46")]
 #[test]
 fn reset_ratio_checker_rejects_objective_bias_and_anchor_tampering() {
     let world = two_phase(
@@ -449,7 +449,15 @@ fn reset_ratio_checker_rejects_objective_bias_and_anchor_tampering() {
     let mut variants = Vec::new();
     let mut wrong = honest.clone();
     wrong["objective"]["timed"]["reading"] = json!("limsup");
-    variants.push(wrong);
+    assert!(matches!(
+        check(&world, "Lower", &wrong),
+        Ok(ExactProbabilityCertificateCheck::Rejected(
+            fsl_replay::ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::Malformed,
+                at: fsl_replay::ProbabilityCertificateLocus::Member("reading"),
+            }
+        ))
+    ));
     let mut wrong = honest.clone();
     wrong["components"][0]["gain"] = json!({"numerator":"0","denominator":"1"});
     variants.push(wrong);
@@ -458,7 +466,15 @@ fn reset_ratio_checker_rejects_objective_bias_and_anchor_tampering() {
     variants.push(wrong);
     let mut wrong = honest.clone();
     wrong["realization"]["anchors"] = json!([]);
-    variants.push(wrong);
+    assert!(matches!(
+        check(&world, "Lower", &wrong),
+        Ok(ExactProbabilityCertificateCheck::Rejected(
+            fsl_replay::ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::Malformed,
+                at: fsl_replay::ProbabilityCertificateLocus::Member("anchors"),
+            }
+        ))
+    ));
     let mut wrong = honest.clone();
     wrong["realization"]["anchors"][0]["anchor"] = json!({"numerator":"1","denominator":"1"});
     variants.push(wrong);
