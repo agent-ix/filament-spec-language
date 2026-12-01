@@ -38,7 +38,7 @@ use super::{
 /// Evaluate one package capture with the model activation's observation and
 /// original native ledger, using the same model-read policy as holds and guards.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-337-AC-11")]
+#[implements("FR-337-AC-11", "FR-531-AC-69")]
 pub(crate) fn evaluate_model_capture(
     package: &BarePackage<'_>,
     clause: &NodeKey,

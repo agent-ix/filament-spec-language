@@ -553,7 +553,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
 
 /// Package activation captures retain the source route's reads, observations,
 /// failures and semantic charges, including compacted trigger/capture slots.
-#[trace("FR-337-AC-11", "FR-337-AC-12", "FR-337-AC-14", "FR-940-AC-6")]
+#[trace("FR-337-AC-11", "FR-337-AC-12", "FR-337-AC-14", "FR-940-AC-6", "FR-531-AC-69")]
 #[test]
 fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
     use fsl_eval::simulation::model::PackageModelInput;
@@ -577,7 +577,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             ModelNormalizationLimits::default()).expect("the package model input")
             .with_reference_budget(native_budget.clone(),
                 filament_semantic_value::identity_limits::IdentityLimits::default());
-        let mut bytes = source.clone();
+        let mut bytes = world.subject(&["c"], UNLIMITED);
         bytes.simulation.input = input.input();
         assert!(bytes.simulation.source_package().is_none());
         let source_system = ModelSystem::new(source.simulation.clone()).expect("source system");
@@ -618,15 +618,18 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         assert!(after_capture.work > before_capture.work,
             "capture projection charges the retained invocation ledger");
         for reduced in [false, true] {
-            let run = |subject, clause, letters| check_model(ModelCheckRequest {
-                workers: 1, temporal_clock_selections: &[], subject,
+            let run = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>, clause, letters| check_model(ModelCheckRequest {
+                workers: 1, temporal_clock_selections: &[],
+                subject: fsl_eval::model_subject::ModelSubject {
+                    simulation: simulation.clone(), proof_bounds: Vec::new(),
+                },
                 item: ModelCheckItem::Clause { clause, letters }, max_depth: None,
                 limits: ModelCheckLimits::default(), smt_encoding: Default::default(),
                 smt_run: Default::default(), reductions: fsl_route::reductions::Reductions {
                     partial_order: reduced, ..Default::default() },
             }, &Cancel::new());
-            let expected = run(source.clone(), node.clause(), &source_letters);
-            let actual = run(bytes.clone(), &clause, &bytes_letters);
+            let expected = run(&source.simulation, node.clause(), &source_letters);
+            let actual = run(&bytes.simulation, &clause, &bytes_letters);
             assert_eq!(format!("{actual:?}"), format!("{expected:?}"),
                 "{activation} {captures} reduced={reduced}");
             if formula.contains("n)") {

@@ -1560,7 +1560,6 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     /// Evaluate a package capture at a model activation, retaining absent-key
     /// provenance, reference bindings and the consuming claim's original ledger.
     #[allow(clippy::too_many_arguments)]
-    #[implements("FR-337-AC-11")]
     fn evaluate_model_capture(
         &self,
         clause: &NodeKey,
