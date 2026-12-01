@@ -657,9 +657,9 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         {
             let mut budget = native_budget.lock().expect("native budget");
             let remaining = budget.work_limit() - budget.consumed().work;
-            budget.accounted_charge(fsl_package::NativeJoinChargeKind::Work,
-                u128::from(remaining), fsl_package::NativeJoinLocus {
-                    source: fsl_package::NativeJoinLocusSource::Package,
+            budget.accounted_charge(filament_contract_model::NativeJoinChargeKind::Work,
+                u128::from(remaining), filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "capture-budget-control",
                 }).expect("consume the remaining invocation work");
         }
