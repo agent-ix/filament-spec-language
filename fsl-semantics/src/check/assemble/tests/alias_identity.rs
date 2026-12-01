@@ -358,7 +358,7 @@ fn source_objects_of_several_units_resolve_their_operations() {
 
 /// FR-135-AC-12: a refinement's abstract and concrete aliases resolve in
 /// the source unit that declares it, even when another unit binds the same
-/// spellings to the opposite packages.
+/// spelling to a different package.
 #[trace("FR-135-AC-12")]
 #[test]
 fn refinement_rows_keep_the_declaring_units_model_package_identities() {
