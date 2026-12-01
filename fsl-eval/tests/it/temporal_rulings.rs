@@ -1211,8 +1211,8 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
          profile v = \"filament.value.complete/v1\";\n\
          profile t = \"{PROFILE}\";\n\
          record Counter {{ level: Int[0, 9]; }}\n\
-         temporal First using t over (c: Counter) clock \"stamp-clock\" on origin {{ eventually[0, 2] holds(true) }}\n\
-         temporal Second using t over (c: Counter) clock \"stamp-clock\" on origin {{ eventually[0, 2] holds(true) }}\n"
+         temporal First using t over (c: Counter) clock \"stamp-clock\" on origin {{ eventually[0, 2] holds(c.level > 0) }}\n\
+         temporal Second using t over (c: Counter) clock \"stamp-clock\" on origin {{ eventually[0, 2] holds(c.level > 0) }}\n"
     );
     let parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
@@ -1271,7 +1271,10 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
     // in step with the two renamed ordinals.
     let mut wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("the package is JSON");
-    let declaration = wire["temporal_bindings"][0]["declaration"].clone();
+    // The wire spells one node identity per table (`node` indexes in the
+    // binding rows, `operand` indexes in the graph), so the twin clause is
+    // found by its identity path, never by comparing raw JSON spellings.
+    let is_clause = |id: &serde_json::Value| id["path"][1] == "temporal_clause";
     let renumber = |ordinal: &serde_json::Value| match ordinal.as_u64() {
         Some(0) => serde_json::Value::from(7),
         Some(1) => serde_json::Value::from(3),
@@ -1281,7 +1284,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         .as_array_mut()
         .expect("semantic nodes")
     {
-        if node["node_id"] == declaration {
+        if node["semantic_form"] == "temporal_clause" && is_clause(&node["node_id"]) {
             for occurrence in node["occurrences"]
                 .as_array_mut()
                 .expect("claim occurrences")
@@ -1291,7 +1294,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         }
     }
     for entry in wire["source_map"].as_array_mut().expect("source map") {
-        if entry["node_id"] == declaration && entry["role"] == "claim" {
+        if is_clause(&entry["node_id"]) && entry["role"] == "claim" {
             entry["ordinal"] = renumber(&entry["ordinal"]);
         }
     }
@@ -1309,7 +1312,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         let clause_rows: Vec<_> = rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| row["claim"]["node"] == declaration)
+            .filter(|(_, row)| is_clause(&row["claim"]["node"]))
             .map(|(index, _)| index)
             .collect();
         for &index in &clause_rows {
@@ -1374,7 +1377,11 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
     );
 
     let base = env("on origin", "eventually[0, 2] holds(p)");
-    let p = base.atom("p");
+    // Package atom indices number the package graph's atoms, not the source
+    // clause's formula nodes, so the request's atom is the subject's own.
+    let p = (0..16_u64)
+        .find(|atom| subject.facts.formula().has_atom(*atom))
+        .expect("the package clause has one atom");
     let binding = |unit: &str| fsl_eval::temporal::evidence::TraceBinding {
         profile: base.binding.profile.clone(),
         clock_name: base.binding.clock_name.clone(),
@@ -1395,15 +1402,16 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
     };
     for (ordinal, expected, wrong) in [(3, "us", "ms"), (7, "ms", "us")] {
         let request = asked_for(ordinal, expected);
+        let admitted = evaluate_temporal_evidence(
+            &crate::temporal_activation::producer(),
+            &subject,
+            &request,
+            &mut unlimited(),
+        )
+        .map(|issued| issued.result().clone());
         assert!(
-            evaluate_temporal_evidence(
-                &crate::temporal_activation::producer(),
-                &subject,
-                &request,
-                &mut unlimited(),
-            )
-            .is_ok(),
-            "ordinal {ordinal} authenticates {expected}"
+            admitted.is_ok(),
+            "ordinal {ordinal} authenticates {expected}: {admitted:?}"
         );
         let request = asked_for(ordinal, wrong);
         expect_refusal(
