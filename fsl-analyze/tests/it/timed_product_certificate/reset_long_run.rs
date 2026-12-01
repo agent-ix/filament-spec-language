@@ -913,6 +913,72 @@ fn observed_reset_membership_excludes_an_unread_fully_reset_clock() {
     }
 }
 
+// The true phase lasts (1, 3] ms and the false phase lasts exactly 1 ms.
+// The extra ages and their presence do not affect either guard or phase post,
+// so the original initial lower envelope is inf(t / (t + 1)) = 1/2.
+fn assert_general_lower_half(world: &World, name: &str, fixture: &str) {
+    let record = settle(world, name);
+    assert_eq!(proved_value(&record), ratio(1, 2), "{fixture}");
+    let proof = document(&record);
+    assert_eq!(proof["objective"]["timed"]["route"], "region", "{fixture}");
+    assert_eq!(
+        proof["objective"]["timed"]["projection"], "region-corner-envelope/v1",
+        "{fixture}"
+    );
+    assert!(
+        accepted(world, name, &proof),
+        "{fixture}: independent General acceptance"
+    );
+
+    // Supply a well-formed restricted-R candidate with this exact claim
+    // identity. The independent source premise scan must reject it before
+    // any transported numerical rows can establish an R reduction.
+    let reference = two_phase(
+        &["x"],
+        &[],
+        "",
+        &claim(name, "on origin", ">= rational(1, 2)"),
+    );
+    let reference = document(&settle(&reference, name));
+    let cancel = Cancel::new();
+    let mut restricted = fsl_replay::read_reset_long_run_probability_certificate(
+        &serde_json::to_vec(&reference).unwrap(),
+        limits(),
+        &cancel,
+    )
+    .expect("the reference has an honest restricted-R document");
+    restricted.certificate.identity = claim_identity(
+        world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(name)
+            .expect("the original claim"),
+    )
+    .expect("the original claim identity");
+    for projection in [
+        fsl_replay::ResetLongRunProjection::Reset,
+        fsl_replay::ResetLongRunProjection::ObservedReset,
+    ] {
+        restricted.projection = projection;
+        let bytes = fsl_replay::write_reset_long_run_probability_certificate(
+            &restricted,
+            limits(),
+            &cancel,
+        )
+        .expect("a closed restricted-R candidate");
+        let candidate = serde_json::from_slice(&bytes).expect("the native R writer emits JSON");
+        let checked = check(world, name, &candidate);
+        assert!(
+            matches!(checked.as_ref(), Err(ProbabilityDocumentError::Build(issue))
+                if matches!(issue.as_ref(), fsl_replay::ExactProbBuildIssue::RegionNotBuilt(
+                    fsl_eval::simulation::model::RegionCause::DelayWeightedFraction))),
+            "{fixture}: {projection:?} must require General, got {:?}",
+            checked.as_ref().err()
+        );
+    }
+}
+
 #[trace("FR-204-AC-48", "FR-921-AC-30", "FSpec-FR-725-AC-10")]
 #[test]
 fn an_observed_surviving_clock_still_requires_the_general_route() {
@@ -922,7 +988,7 @@ fn an_observed_surviving_clock_still_requires_the_general_route() {
         "pre ObserveY using v on M::Call::up { self.y >= 0 ms }",
         &claim("Observed", "on origin", ">= rational(1, 2)"),
     );
-    incomplete(&settle(&world, "Observed"));
+    assert_general_lower_half(&world, "Observed", "observed surviving y");
 }
 
 #[trace("FR-204-AC-45", "FR-921-AC-30")]
@@ -967,8 +1033,11 @@ fn unestablished_presence_and_aggregate_masks_keep_the_general_route() {
         body,
         &json!({"ts":{"sequence":[timer]}}),
     );
-    for world in [optional, aggregate] {
-        incomplete(&settle(&world, "Lower"));
+    for (fixture, world) in [
+        ("optional v", optional),
+        ("aggregate timer clock", aggregate),
+    ] {
+        assert_general_lower_half(&world, "Lower", fixture);
     }
 }
 
