@@ -564,6 +564,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
 fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use fsl_semantics::check::footprint::{FootprintObject, SymbolicLocation};
 
     for (activation, captures, formula, undefined) in [
         ("on origin", "capture n: Int[0, 3] = c.value; ", "always holds(true)", false),
@@ -599,7 +600,12 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             .expect("package letters");
         assert_eq!(bytes_letters.captured_read(), source_letters.captured_read());
         let expected_reads = source_letters.activation_reads().expect("source reads");
-        assert!(!expected_reads.is_empty(), "initializer reads Counter::value");
+        assert_eq!(expected_reads, std::collections::BTreeSet::from([
+            SymbolicLocation::Field {
+                object: FootprintObject::Receiver,
+                field: world.domain.key("Counter/value"),
+            },
+        ]), "initializer and earlier capture reads use the over receiver");
         assert_eq!(bytes_letters.activation_reads().expect("package reads"), expected_reads,
             "{activation} {captures}");
         let instance = ModelInstance { population: world.domain.key(world.domain.population),
