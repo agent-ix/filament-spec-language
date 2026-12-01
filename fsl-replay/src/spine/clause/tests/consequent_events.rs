@@ -294,7 +294,10 @@ fn run_observed(body: &str) -> ClauseRunReport {
         report.witness, ordinary.witness,
         "observation changes no witness: {body}"
     );
-    assert_eq!(report.package_id, ordinary.package_id);
+    assert_eq!(
+        report.binding.as_ref().map(|binding| &binding.package_id),
+        ordinary.binding.as_ref().map(|binding| &binding.package_id)
+    );
     let request = request_with_body(body, chain);
     let text = unit_and_packages().0.replace(NO_CYCLE_BODY, body);
     let compiled = compose(
@@ -632,6 +635,15 @@ fn observed_source_and_admitted_package_share_native_recording() {
     assert_eq!(
         native_meter.admitted_charges(),
         ordinary_meter.admitted_charges()
+    );
+    let work = native_meter.consumed(filament_exact::LimitKind::WorkUnits);
+    let mut short_meter = Meter::new(default_accounting(work - 1));
+    let short = package
+        .evaluate_clause_observed(&name, &observations, &mut short_meter, observation_limits())
+        .expect("native stopped evaluation");
+    assert!(
+        short.consequent_observation().unwrap().events().is_err(),
+        "a non-Boolean native stop never advertises a complete stream"
     );
 }
 

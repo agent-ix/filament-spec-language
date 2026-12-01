@@ -1371,13 +1371,12 @@ pub struct ClauseRunUsage {
 /// state observed in the native clause evaluation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConsequentSourceEvent {
-    /// Native owning occurrence when expanded observation was requested.
+    /// Native owning occurrence when expanded observation supplies the stream.
     pub occurrence: Option<OccurrenceKey>,
     /// This actual body visit, sharing the evaluation's parent arena.
     pub context: Option<ConsequentContextRef>,
-    /// The stable zero-based ordinal of this consequent in the pre-order
-    /// walk of the checked clause body. It equals the event's position in
-    /// the stream and does not depend on the evaluated values.
+    /// The zero-based stream position. Legacy static streams have
+    /// value-independent ordinals; expanded streams follow actual body visits.
     pub index: usize,
     /// The source region of the implication expression, which identifies
     /// the generated activation site.
@@ -1395,8 +1394,7 @@ pub enum ConsequentEventRefusal {
     /// The caller's separate observation byte/work allowance was exhausted.
     ObservationLimit,
     /// A reachable implication sits under a quantifier, comprehension,
-    /// fold or sequence binder, whose per-element decisions the evaluator
-    /// does not record.
+    /// fold or sequence binder in the ordinary, unobserved entry.
     UnderBinder,
     /// The clause body calls or dispatches to a function whose body the
     /// events do not enumerate.
@@ -1433,8 +1431,8 @@ pub enum ConsequentSourceEvents {
     /// were derived.
     #[default]
     Unavailable,
-    /// Every implication consequent of the completed Boolean clause, in
-    /// pre-order of the checked body; empty when the body has none.
+    /// Complete static or expanded preorder events of the Boolean clause;
+    /// empty when its evaluated bodies contain no implication occurrences.
     Produced(Vec<ConsequentSourceEvent>),
     /// The completed clause's events cannot be known from its evaluation.
     Refused(ConsequentEventRefusal),
@@ -3224,6 +3222,7 @@ fn observed_source_events(
 }
 
 #[implements("FR-109-AC-16", "FR-109-AC-17")]
+#[ix_trace_rs::string_edge]
 fn observed_region(
     graph: &CheckedGraph,
     occurrence: &OccurrenceKey,

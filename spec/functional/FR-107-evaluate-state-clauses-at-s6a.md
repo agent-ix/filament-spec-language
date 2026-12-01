@@ -87,6 +87,9 @@ implications in a skipped operand only from an actual enclosing native
 short-circuit or conditional decision. Output order SHALL be static preorder
 within each evaluated body, with actual element visits and selected bodies
 expanded at their sites. It SHALL NOT evaluate expressions again.
+An evaluated `case` remains outside this Boolean-decision observation: the
+observer SHALL return a typed missing-decision refusal rather than omit its
+unselected implication branches from a purported complete stream.
 
 The observation has its own allowance, separate from semantic accounting.
 Before each context/event/pending-observation record is retained it SHALL
@@ -94,8 +97,8 @@ admit its logical owned bytes: Rust array capacity (including unused slots)
 plus copied identity-role and source-reference bytes; shared admitted backing
 is counted only by its retained handle. Bounded operand traversal SHALL use
 the existing nonallocating checked/reader child visitor, stopping before an
-unadmitted edge. Before
-each native observation action and each skipped-subtree node/edge is visited
+unadmitted edge. Before each native observation action and each
+skipped-subtree node/edge is visited
 it SHALL admit one observation work unit. Cumulative admitted bytes bound
 both retained and temporary observation data; released bytes are not refunded.
 Event conversion SHALL draw on the same remaining byte/work allowance.

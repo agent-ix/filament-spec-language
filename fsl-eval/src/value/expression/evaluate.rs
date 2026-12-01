@@ -2973,6 +2973,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     #[implements("FR-1040-AC-10")]
     #[implements("FR-107-AC-21", "FR-107-AC-23")]
     fn eval(&mut self, node: N) -> Result<(), Halt> {
+        if matches!(node.kind(), NodeKind::Case { .. }) {
+            if let Some(observation) = self.consequent_observer() {
+                observation.fail(ConsequentObservationRefusal::Decision);
+            }
+        }
         self.observe_implication(node, None);
         match node.kind() {
             NodeKind::Coerce(operand, domain)
@@ -6380,6 +6385,98 @@ mod tests {
         PopulationDocument, PopulationMember,
     };
     use ix_trace_rs::trace;
+
+    #[trace("FR-107-AC-23")]
+    #[test]
+    fn observed_unlocated_body_refuses_attribution_without_changing_native_evaluation() {
+        use super::super::ConsequentObservationLimits;
+        use fsl_semantics::check::CheckedBody;
+        let package = fsl_package::CheckedPackage::link(
+            {
+                let mut declarations = PackageDeclarations::new(
+                    fsl_semantics::check::fixture_source(),
+                    "fixture".to_owned(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                );
+                declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
+                    [crate::test_ids::declared_type()],
+                    [],
+                )
+                .unwrap();
+                declarations
+            }
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &crate::value::S6aRewardEvaluator,
+            )
+            .unwrap(),
+        );
+        let body = CheckedBody::from_nodes(vec![
+            (
+                NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+                ValueType::Boolean,
+            ),
+            (
+                NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+                ValueType::Boolean,
+            ),
+            (
+                NodeKind::Connective(
+                    Connective::Implies,
+                    ConnectiveOrigin::Authored,
+                    CheckedBody::id_at(0),
+                    CheckedBody::id_at(1),
+                ),
+                ValueType::Boolean,
+            ),
+        ]);
+        let evaluator_body = body.evaluator_view();
+        let run = |limits: Option<ConsequentObservationLimits>| {
+            let objects = ObjectEnvironment::default();
+            let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+            let mut trail = Trail::new(
+                super::super::s6a::separation::ObservationIdentity {
+                    authority: "test".to_owned(),
+                    identity: "current".to_owned(),
+                },
+                None,
+            );
+            trail.consequents = limits.map(ConsequentObservation::new);
+            let (evaluation, trail) = Machine::new(
+                package.graph().evaluator_scope(),
+                package.graph(),
+                &objects,
+                &mut meter,
+                &[],
+            )
+            .with_trail(trail)
+            .run_traced(evaluator_body.root(), 0, Vec::new())
+            .unwrap();
+            (evaluation, trail, meter)
+        };
+        let (ordinary, ordinary_trail, ordinary_meter) = run(None);
+        let (observed, observed_trail, observed_meter) = run(Some(ConsequentObservationLimits {
+            retained_bytes: 10_000,
+            work_units: 10_000,
+        }));
+        for evaluation in [ordinary, observed] {
+            assert!(matches!(
+                evaluation.outcome,
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+            ));
+        }
+        assert_eq!(
+            ordinary_meter.admitted_charges(),
+            observed_meter.admitted_charges()
+        );
+        assert_eq!(ordinary_trail.decision(body.root().location()), Some(true));
+        assert_eq!(observed_trail.decision(body.root().location()), Some(true));
+        assert_eq!(
+            observed_trail.consequents.as_ref().unwrap().events(),
+            Err(ConsequentObservationRefusal::Attribution)
+        );
+    }
 
     // `TypeForm`'s span carries no identity (ADR-011 §2.2 row E2).
     const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };

@@ -102,11 +102,22 @@ impl ClauseEvaluation {
     pub fn take_consequent_observation(&mut self) -> Option<super::super::ConsequentObservation> {
         self.trail.consequents.take()
     }
+    #[implements("FR-107-AC-23")]
     pub(crate) fn new(
         evaluation: Evaluation,
-        trail: Trail,
+        mut trail: Trail,
         receiver_path: Option<RuntimeValuePath>,
     ) -> Self {
+        if let Some(observation) = trail.consequents.as_mut() {
+            if !matches!(
+                &evaluation.outcome,
+                filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+                    Value::Boolean(_)
+                ))
+            ) {
+                observation.fail(super::super::ConsequentObservationRefusal::Decision);
+            }
+        }
         Self {
             evaluation,
             trail,
