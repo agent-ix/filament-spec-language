@@ -156,8 +156,8 @@ pub fn deadlock_model_item<'a>(
     };
     let certificate = CertificateRequest {
         temporal_clock_selections: &[],
-        subject: subject(&binding),
-        item: ModelCheckItem::DeadlockFreedom,
+        subject: super::checked_model_subject(&subject(&binding))?,
+        item: fsl_replay::CheckItem::DeadlockFreedom,
         smt_encoding: form.smt_encoding.unwrap_or_default(),
     };
     let replay: Box<CounterexampleReplayFn<'a>> =
@@ -219,6 +219,7 @@ fn replay_derived(
 /// declarations against the admitted package's model selections.
 pub struct PackageDeadlockSubject<'a> {
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
+    owner: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
     claim: OccurrenceKey,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
@@ -243,6 +244,7 @@ impl<'a> PackageDeadlockSubject<'a> {
     ) -> Self {
         Self {
             input: package.input(),
+            owner: package,
             claim: claim.clone(),
             binding,
             limits,
@@ -274,8 +276,13 @@ impl<'a> PackageDeadlockSubject<'a> {
         };
         let certificate = CertificateRequest {
             temporal_clock_selections: &[],
-            subject: subject(),
-            item: ModelCheckItem::DeadlockFreedom,
+            subject: fsl_replay::CheckedSubject {
+                package: fsl_replay::SubjectPackage::Package(self.owner),
+                binding: self.binding.clone(),
+                limits: super::subject_run_limits(&self.simulation()),
+                proof_bounds: self.form.proof_bounds.clone(),
+            },
+            item: fsl_replay::CheckItem::DeadlockFreedom,
             smt_encoding: self.form.smt_encoding.unwrap_or_default(),
         };
         ModelItem {

@@ -860,11 +860,12 @@ pub fn derived_model_item<'a>(
     let over = |subject: &fsl_eval::model_subject::ModelSubject<'_>| {
         SubjectIdentity::of(subject) == obligation.subject
     };
+    let checked = crate::model_check::smt::certificate_model_subject(&item.certificate.subject);
     if !matches!(item.request.item, ModelCheckItem::DeadlockFreedom)
-        || !matches!(item.certificate.item, ModelCheckItem::DeadlockFreedom)
+        || !matches!(item.certificate.item, fsl_replay::CheckItem::DeadlockFreedom)
         || obligation.kind != ObligationKind::DeadlockFreedom
         || !over(&item.request.subject)
-        || !over(&item.certificate.subject)
+        || !over(&checked)
     {
         return Err(DerivedItemMismatch::OtherItem {
             index,
@@ -873,7 +874,7 @@ pub fn derived_model_item<'a>(
     }
     let packages = [
         joined(&item.request.subject.simulation.input, derived)?,
-        joined(&item.certificate.subject.simulation.input, derived)?,
+        joined(&checked.simulation.input, derived)?,
     ];
     join_anchor(derived, packages.clone())?;
     let expected = join_terminals(derived, packages)?;

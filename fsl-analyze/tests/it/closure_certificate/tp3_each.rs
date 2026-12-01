@@ -534,18 +534,21 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
     );
     // The same clause under another name is declared by a package of its
     // own, not by the request's.
-    let (_, other) = package_with_activated_clause(
+    // The checker names the clause by its claim occurrence (FR-1051 "No
+    // producer objects"), and the request's package lists none there.
+    let (other_package, _) = package_with_activated_clause(
         &world.documents.document,
         &world.body,
         "Other",
         EACH,
         PRIOR_ZERO,
     );
-    let foreign = ModelCheckItem::Clause {
-        clause: &other,
-        letters: &*each.letters,
-    };
-    let request = each.request_with(&world, foreign, UNLIMITED);
+    let foreign = fsl_replay::node_occurrence(&other_package.graph().temporal_clauses()[0]);
+    let request = each.request_with(
+        &world,
+        fsl_replay::CheckItem::Clause { claim: &foreign },
+        UNLIMITED,
+    );
     match check_closure(
         &request,
         &full,
@@ -553,8 +556,8 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
         &Cancel::new(),
     ) {
         Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Undeclared {
-            name,
-        }))) => assert_eq!(name, "Other"),
+            ..
+        }))) => {}
         other => panic!("expected the clause-root-unresolved refusal, got {other:?}"),
     }
     let record = settle_model_check(

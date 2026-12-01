@@ -13,7 +13,7 @@ use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::{CaptureReading, UndefinedCause};
 use fsl_replay::{
-    check_closure, replay_model_trace, CertificateRequest, CertificateRule, CounterexampleKind,
+    check_closure, replay_model_trace, CertificateRule, CounterexampleKind,
     DisagreementCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,
     ModelTraceSubject, ModelTraceValue, ReplayLimits, SmtEncodingLimits, TemporalCertificateCheck,
     TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
@@ -432,15 +432,17 @@ fn the_closure_checker_reads_the_captures_and_rejects_an_undefined_one() {
         let node = &world.package.graph().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("the clause has letters");
         check_closure(
-            &CertificateRequest {
-                temporal_clock_selections: &[],
-                subject: world.subject(&["c"], UNLIMITED),
-                item: ModelCheckItem::Clause {
+            &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+&world.subject(&["c"], UNLIMITED),
+&[],
+&ModelCheckItem::Clause {
                     clause: node.clause(),
                     letters: &letters,
                 },
-                smt_encoding: SmtEncodingLimits::default(),
-            },
+Some(&fsl_replay::node_occurrence(node)),
+SmtEncodingLimits::default(),
+)
+.expect("the certificate request names the subject's package and clause"),
             certificate,
             &ModelCheckLimits::default(),
             &Cancel::new(),

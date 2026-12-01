@@ -634,7 +634,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
                 "certificate/closure.rs",
                 &["fsl-replay/src/certificate/closure.rs"],
             ),
-            ("certificate/smt.rs", &["fsl-replay/src/certificate/smt.rs"]),
         ],
     ),
     row(
@@ -692,7 +691,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
                 "certificate/closure.rs",
                 &["fsl-replay/src/certificate/closure.rs"],
             ),
-            ("certificate/smt.rs", &["fsl-replay/src/certificate/smt.rs"]),
             (
                 "certificate/zone_certificate.rs",
                 &["fsl-replay/src/certificate/zone_certificate.rs"],

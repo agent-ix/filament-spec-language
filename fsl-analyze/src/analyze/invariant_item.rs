@@ -83,8 +83,11 @@ pub(super) fn invariant_item<'a>(
     };
     let certificate = CertificateRequest {
         temporal_clock_selections: &[],
-        subject: subject(binding),
-        item,
+        subject: super::checked_model_subject(&subject(binding))?,
+        item: fsl_replay::CheckItem::Invariant {
+            node: clause.node(),
+            claim: clause.claim(),
+        },
         smt_encoding: form.smt_encoding.unwrap_or_default(),
     };
     let replay_binding = binding.clone();
@@ -139,6 +142,7 @@ pub(super) fn invariant_item<'a>(
 /// provision.
 pub struct PackageInvariantSubject<'a> {
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
+    owner: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
     clause: &'a fsl_eval::simulation::model::StateClauseEntry,
     claim: OccurrenceKey,
     binding: SubjectBinding<'a>,
@@ -180,6 +184,7 @@ impl<'a> PackageInvariantSubject<'a> {
             .filter(|clause| clause.invariant)?;
         Some(Self {
             input: inputs.input.input(),
+            owner: inputs.input,
             clause,
             claim: claim.clone(),
             binding: inputs.binding,
@@ -232,8 +237,16 @@ impl<'a> PackageInvariantSubject<'a> {
         };
         let certificate = CertificateRequest {
             temporal_clock_selections: &[],
-            subject: subject(),
-            item: ModelCheckItem::Invariant { clause },
+            subject: fsl_replay::CheckedSubject {
+                package: fsl_replay::SubjectPackage::Package(self.owner),
+                binding: self.binding.clone(),
+                limits: super::subject_run_limits(&self.simulation()),
+                proof_bounds: self.form.proof_bounds.clone(),
+            },
+            item: fsl_replay::CheckItem::Invariant {
+                node: &self.clause.identity,
+                claim: &self.clause.claim,
+            },
             smt_encoding: self.form.smt_encoding.unwrap_or_default(),
         };
         let claim = self.claim.clone();

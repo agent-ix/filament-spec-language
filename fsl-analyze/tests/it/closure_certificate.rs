@@ -18,6 +18,7 @@
 
 use filament_exact::{Cancel, CancelCause, ObjectReference, ScalarLimits};
 use filament_semantic_value::checking::CheckMode;
+use fsl_analyze::analyze::checked_model_subject;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::automaton::{
     translate, Letter, Monitor, SafetyState, SafetyStates, SafetyTranslation, StateContext,
@@ -30,7 +31,7 @@ use fsl_package::CheckedPackage;
 use fsl_package::EmitLimits;
 use fsl_replay::{
     check_closure, settle_model_check, CertificateLocus, CertificateRejection, CertificateRequest,
-    CertificateRule, Certification, ClauseIdentity, ClauseRootRefusal, ClosureCertificate,
+    CertificateRule, Certification, CheckItem, ClauseIdentity, ClauseRootRefusal, ClosureCertificate,
     ClosureRefusal, Execution, IncompleteCause, InconclusiveCause, ItemRefusal, ModelCheckItem,
     ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ProductStateRef, ProofBasis,
     ProofCertificate, ReachedLimit, ResultLabel, SettlementBasis, TemporalCertificateCheck,
@@ -152,25 +153,41 @@ impl World {
         item: ModelCheckItem<'w>,
         meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
-        self.request_in(&self.package, item, meter)
+        self.request_in(&self.package, item, None, meter)
     }
 
-    /// [`World::request`] over `package`, the world's with a clause declared.
+    /// [`World::request`] over `package`, the world's with a clause declared:
+    /// a derived or invariant `item`, or a clause item named by `claim`, its
+    /// clause's claim occurrence (FR-1051 "No producer objects").
     fn request_in<'w>(
         &'w self,
         package: &'w CheckedPackage,
         item: ModelCheckItem<'w>,
+        claim: Option<&'w filament_semantic_value::provenance::OccurrenceKey>,
+        meter: ScalarLimits,
+    ) -> CertificateRequest<'w> {
+        let item =
+            ModelCheckRequest::check_item(&item, claim).expect("a clause item names its claim");
+        self.request_for(package, item, meter)
+    }
+
+    /// [`World::request_in`] for the checker's `item`.
+    fn request_for<'w>(
+        &'w self,
+        package: &'w CheckedPackage,
+        item: CheckItem<'w>,
         meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
         CertificateRequest {
             temporal_clock_selections: &[],
-            subject: subject(
+            subject: checked_model_subject(&subject(
                 package,
                 &self.documents,
                 self.initial.clone(),
                 &self.keys,
                 meter,
-            ),
+            ))
+            .expect("the subject names its package"),
             item,
             smt_encoding: fsl_replay::SmtEncodingLimits::default(),
         }
@@ -178,9 +195,14 @@ impl World {
 
     fn system(&self) -> ModelSystem<'_> {
         ModelSystem::new(
-            self.request(ModelCheckItem::DeadlockFreedom, UNLIMITED)
-                .subject
-                .simulation,
+            subject(
+                &self.package,
+                &self.documents,
+                self.initial.clone(),
+                &self.keys,
+                UNLIMITED,
+            )
+            .simulation,
         )
         .expect("the subject admits")
     }
@@ -294,17 +316,23 @@ impl Invariant {
     }
 
     fn request<'w>(&'w self, world: &'w World, meter: ScalarLimits) -> CertificateRequest<'w> {
-        self.request_with(world, self.item(), meter)
+        world.request_for(
+            &self.package,
+            CheckItem::Clause {
+                claim: self.identity.occurrence(),
+            },
+            meter,
+        )
     }
 
-    /// A request for `item` over this clause's package.
+    /// A request for the checker's `item` over this clause's package.
     pub(crate) fn request_with<'w>(
         &'w self,
         world: &'w World,
-        item: ModelCheckItem<'w>,
+        item: CheckItem<'w>,
         meter: ScalarLimits,
     ) -> CertificateRequest<'w> {
-        world.request_in(&self.package, item, meter)
+        world.request_for(&self.package, item, meter)
     }
 
     fn run(&self, world: &World) -> ModelCheckOutcome {
@@ -724,7 +752,9 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
     );
 
     // A clause the request's package does not declare.
-    let (_, mut others) = package_with_clauses(
+    // The checker names the clause by its claim occurrence (FR-1051 "No
+    // producer objects"), and the request's package lists none there.
+    let (other_package, mut others) = package_with_clauses(
         &world.documents.document,
         &world.body,
         &[("Other", "", "always holds(c.value <= 3)")],
@@ -734,7 +764,12 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
         clause: &other,
         letters: &*invariant.letters,
     };
-    let request = invariant.request_with(&world, foreign, UNLIMITED);
+    let foreign_occurrence =
+        fsl_replay::node_occurrence(&other_package.graph().temporal_clauses()[0]);
+    let foreign_claim = CheckItem::Clause {
+        claim: &foreign_occurrence,
+    };
+    let request = world.request_for(&invariant.package, foreign_claim, UNLIMITED);
     let unresolved = ClauseRootRefusal::Undeclared {
         name: "Other".to_owned(),
     };
@@ -744,16 +779,22 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
         &ModelCheckLimits::default(),
         &Cancel::new(),
     ) {
-        Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(refusal))) => {
-            assert_eq!(refusal, unresolved);
-        }
+        Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Undeclared {
+            ..
+        }))) => {}
         other => panic!("expected the clause-root-unresolved refusal, got {other:?}"),
     }
     let refused = check_model(
         ModelCheckRequest {
             workers: 1,
             temporal_clock_selections: &[],
-            subject: request.subject,
+            subject: subject(
+                &invariant.package,
+                &world.documents,
+                world.initial.clone(),
+                &world.keys,
+                UNLIMITED,
+            ),
             item: foreign,
             max_depth: None,
             limits: ModelCheckLimits::default(),
@@ -768,7 +809,7 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
         "{refused:?}"
     );
 
-    let request = invariant.request_with(&world, foreign, UNLIMITED);
+    let request = world.request_for(&invariant.package, foreign_claim, UNLIMITED);
     let record = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),
@@ -1038,20 +1079,26 @@ fn a_tp3_clause_is_monitored_only_under_a_stated_subject_kind() {
         "always (holds(c.value <= 1) or once[1,1] holds(c.value <= 1))",
         |v| Some(v <= 1),
     );
-    let request = claim.request(&world, UNLIMITED);
+    let model_subject = subject(
+        &claim.package,
+        &world.documents,
+        world.initial.clone(),
+        &world.keys,
+        UNLIMITED,
+    );
     let system = world.system();
     let item = claim.item();
     let cancel = Cancel::new();
     for kind in [SubjectKind::Ordinary, SubjectKind::Protocol] {
         let instances = item
-            .instances_for(&request.subject, &system, &[], &cancel, kind, 64)
+            .instances_for(&model_subject, &system, &[], &cancel, kind, 64)
             .expect("a stated subject kind translates");
         assert!(
             matches!(instances[0].translation, Translation::Monitored(_)),
             "{kind:?}"
         );
     }
-    let refused = item.instances(&request.subject, &system, &[], &cancel);
+    let refused = item.instances(&model_subject, &system, &[], &cancel);
     assert!(
         matches!(
             refused,
@@ -1339,11 +1386,7 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
     let outcome = invariant.run(&world);
     let request = invariant.request(&world, UNLIMITED);
     let clock_selections = tcb_01_event_position_selection(
-        request
-            .subject
-            .simulation
-            .source_package()
-            .expect("a source-route subject"),
+        &invariant.package,
     );
     let settle = |cancel: &Cancel| {
         settle_model_check(
@@ -1364,11 +1407,7 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
     };
     let emission = counted(&|cancel| {
         fsl_package::emit_checked_with_temporal_selections_and_cancel(
-            request
-                .subject
-                .simulation
-                .source_package()
-                .expect("a source-route subject"),
+            &invariant.package,
             &clock_selections,
             cancel,
             EmitLimits::fixture(),
@@ -1533,7 +1572,7 @@ fn a_clause_with_no_instance_settles_inconclusive_never_proved_or_refuted() {
             stats,
         } if stats.product_states == 0
     ));
-    let request = world.request(invariant.item(), UNLIMITED);
+    let request = invariant.request(&world, UNLIMITED);
     let record = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),

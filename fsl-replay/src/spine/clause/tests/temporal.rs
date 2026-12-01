@@ -5614,7 +5614,10 @@ fn closure_path_reemits_in(library: &str) {
         check_closure, CertificateRequest, ClosureCertificate, ClosureRefusal,
     };
     use crate::model_check::identity::ClauseRootRefusal;
-    use crate::model_check::item::{ItemRefusal, ModelCheckItem};
+    use crate::certificate::subject::{
+        CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+    };
+    use crate::model_check::item::{CheckItem, ItemRefusal};
 
     let MixedUnitClock {
         checked,
@@ -5627,13 +5630,31 @@ fn closure_path_reemits_in(library: &str) {
         panic!("one clause");
     };
     let snapshots = std::collections::BTreeMap::new();
+    let simulation = reemit_subject(package, &packages, &snapshots).simulation;
+    let claim = crate::model_check::identity::node_occurrence(node);
     let request = |selections| CertificateRequest {
-        subject: reemit_subject(package, &packages, &snapshots),
-        temporal_clock_selections: selections,
-        item: ModelCheckItem::Clause {
-            clause: node.clause(),
-            letters: &NoLetters,
+        subject: CheckedSubject {
+            package: SubjectPackage::Source {
+                package,
+                read: None,
+            },
+            binding: SubjectBinding {
+                packages: simulation.packages,
+                snapshots: simulation.snapshots,
+                initial: simulation.initial.clone(),
+                universes: simulation.universes.clone(),
+            },
+            limits: SubjectRunLimits {
+                normalization: simulation.normalization,
+                observation: simulation.observation,
+                expansion: simulation.expansion,
+                meter: simulation.meter,
+                emit: simulation.emit,
+            },
+            proof_bounds: Vec::new(),
         },
+        temporal_clock_selections: selections,
+        item: CheckItem::Clause { claim: &claim },
         smt_encoding: fsl_eval::smt::SmtEncodingLimits::default(),
     };
     let certificate = ClosureCertificate { states: Vec::new() };

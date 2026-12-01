@@ -32,8 +32,7 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_eval::temporal::{AtomReading, LetterStop, TemporalPosition};
 use fsl_replay::{
-    replay_model_trace_with_temporal_selections, settle_model_check, CertificateRequest,
-    CounterexampleKind, DisagreementCause, IncompleteCause, ModelCheckItem, ModelCheckLimit,
+    replay_model_trace_with_temporal_selections, settle_model_check, CounterexampleKind, DisagreementCause, IncompleteCause, ModelCheckItem, ModelCheckLimit,
     ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceSettlement, ModelTraceSubject,
     ModelTraceValue, ReachedLimit, ReplayLimits, SmtEncodingLimits, TemporalCounterexample,
     TerminalValue, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
@@ -273,6 +272,11 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         ],
     );
     let letters = CountingLetters::new(&world.clauses[0]);
+    let claim = fsl_analyze::model_check::ModelCheckRequest::clause_claim(
+        &world.subject(&["a", "b"], UNLIMITED),
+        &world.clauses[0],
+    )
+    .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let item = ModelItem {
         request: ModelCheckRequest {
@@ -290,15 +294,17 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             reductions: Default::default(),
         },
         stutter_closure: false,
-        certificate: CertificateRequest {
-            temporal_clock_selections: &temporal_clock_selections,
-            subject: world.subject(&["a", "b"], UNLIMITED),
-            item: ModelCheckItem::Clause {
+        certificate: fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+&world.subject(&["a", "b"], UNLIMITED),
+&temporal_clock_selections,
+&ModelCheckItem::Clause {
                 clause: &world.clauses[0],
                 letters: &letters,
             },
-            smt_encoding: Default::default(),
-        },
+Some(&claim),
+Default::default(),
+)
+.expect("the certificate request names the subject's package and clause"),
         engines: Default::default(),
         replay: Box::new(|_| panic!("a budget-stopped run has no counterexample")),
     };
@@ -1564,16 +1570,23 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
         panic!("a safety clause holds with a closure: {certificate:?}");
     };
     assert!(!certificate.states.is_empty(), "{certificate:?}");
+    let claim = fsl_analyze::model_check::ModelCheckRequest::clause_claim(
+        &world.subject(&["c"], UNLIMITED),
+        &world.clauses[0],
+    )
+    .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
-    let request = CertificateRequest {
-        temporal_clock_selections: &temporal_clock_selections,
-        subject: world.subject(&["c"], UNLIMITED),
-        item: ModelCheckItem::Clause {
+    let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+&world.subject(&["c"], UNLIMITED),
+&temporal_clock_selections,
+&ModelCheckItem::Clause {
             clause: &world.clauses[0],
             letters: &letters,
         },
-        smt_encoding: SmtEncodingLimits::default(),
-    };
+Some(&claim),
+SmtEncodingLimits::default(),
+)
+.expect("the certificate request names the subject's package and clause");
     let record = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),

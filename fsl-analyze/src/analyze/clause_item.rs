@@ -250,6 +250,11 @@ impl<'a> ClauseSubject<'a> {
                     clause: subject.node.clause(),
                     letters: &letters,
                 };
+                let Some(certificate_subject) = super::checked_model_subject(&subject.model_subject())
+                else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
+                let certificate_claim = fsl_replay::node_occurrence(subject.node);
                 let report = settle_model_item(
                     ModelItem {
                         request: ModelCheckRequest {
@@ -281,8 +286,10 @@ impl<'a> ClauseSubject<'a> {
                         stutter_closure,
                         certificate: CertificateRequest {
                             temporal_clock_selections: &subject.selections,
-                            subject: subject.model_subject(),
-                            item: item(),
+                            subject: certificate_subject,
+                            item: fsl_replay::CheckItem::Clause {
+                                claim: &certificate_claim,
+                            },
                             smt_encoding: subject
                                 .temporal
                                 .as_ref()
@@ -998,6 +1005,10 @@ impl<'a> PackageClauseSubject<'a> {
                     clause: &subject.source_clause,
                     letters: &letters,
                 };
+                let Some(certificate_subject) = super::checked_model_subject(&subject.model_subject())
+                else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
                 let report = settle_model_item(
                     ModelItem {
                         request: ModelCheckRequest {
@@ -1029,8 +1040,10 @@ impl<'a> PackageClauseSubject<'a> {
                         stutter_closure,
                         certificate: CertificateRequest {
                             temporal_clock_selections: &[],
-                            subject: subject.model_subject(),
-                            item: item(),
+                            subject: certificate_subject,
+                            item: fsl_replay::CheckItem::Clause {
+                                claim: &subject.occurrence,
+                            },
                             smt_encoding: subject
                                 .temporal
                                 .as_ref()

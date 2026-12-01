@@ -66,6 +66,42 @@ pub enum ModelCheckItem<'a> {
     },
 }
 
+/// The item a check entry checks (FR-338 Inputs, FR-1051 "No producer
+/// objects"): [`ModelCheckItem`] without letters or names. A clause or an
+/// invariant is named by its claim occurrence alone; the checker reads the
+/// clause, builds its letters and reads the invariant's name from the
+/// checked package with its own code.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CheckItem<'a> {
+    /// An authored temporal clause, by its `claim` occurrence.
+    Clause {
+        /// The clause node's `claim` occurrence.
+        claim: &'a filament_semantic_value::provenance::OccurrenceKey,
+    },
+    /// FR-124's derived deadlock-freedom item.
+    DeadlockFreedom,
+    /// FR-224's derived race-freedom item.
+    RaceFreedom,
+    /// FR-951's invariant item, by the invariant's node and `claim`
+    /// occurrence.
+    Invariant {
+        /// The `invariant` state clause's `state_clause` node.
+        node: &'a filament_exact::NodeKey,
+        /// The declaration's `claim` occurrence of the node.
+        claim: &'a filament_exact::Origin,
+    },
+    /// FR-730's invariant obligation for one checked protocol repeat.
+    LoopInvariant {
+        /// The checked repeat node.
+        repeat: ProtocolNodeId,
+    },
+    /// FR-730's termination obligation for one checked protocol repeat.
+    LoopTermination {
+        /// The checked repeat node.
+        repeat: ProtocolNodeId,
+    },
+}
+
 /// The `invariant` state clause an invariant item decides (FR-951): its
 /// declared name, which keys its evaluation, and its node and `claim`
 /// occurrence, which key the proof's key-context root. The source route

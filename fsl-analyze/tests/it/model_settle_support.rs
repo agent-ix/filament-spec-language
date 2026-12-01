@@ -119,19 +119,25 @@ impl Case {
         &self.checked
     }
 
+    /// The case's model subject, as a run reads it.
+    pub(crate) fn subject(&self) -> fsl_eval::model_subject::ModelSubject<'_> {
+        subject(
+            &self.checked,
+            &self.documents,
+            self.initial.clone(),
+            &["c"],
+            UNLIMITED,
+        )
+    }
+
     /// The deadlock-freedom item's certificate request over the case's
     /// subject.
     pub(crate) fn request(&self) -> CertificateRequest<'_> {
         CertificateRequest {
             temporal_clock_selections: &[],
-            subject: subject(
-                &self.checked,
-                &self.documents,
-                self.initial.clone(),
-                &["c"],
-                UNLIMITED,
-            ),
-            item: ModelCheckItem::DeadlockFreedom,
+            subject: fsl_analyze::analyze::checked_model_subject(&self.subject())
+                .expect("the subject names its package"),
+            item: fsl_replay::CheckItem::DeadlockFreedom,
             smt_encoding: fsl_replay::SmtEncodingLimits::default(),
         }
     }

@@ -6,8 +6,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 pub use fsl_replay::SolverStatus;
 use fsl_replay::{
-    CertificateCheckLimits, CertificateRequest, CrossCheckRun, ModelCheckItem, SmtProofOutcome,
-    SmtProofSettlement, SubjectIdentity,
+    CertificateCheckLimits, CertificateRequest, CheckedSubject, CrossCheckRun, SmtProofOutcome,
+    SmtProofSettlement, SubjectIdentity, SubjectPackage,
 };
 
 use ix_trace_rs::implements;
@@ -59,21 +59,25 @@ impl<'a> BoundSmtProofRequest<'a> {
         if temporal.item_kind != ItemKind::Formula {
             return None;
         }
-        let ModelCheckItem::Clause { clause, .. } = certificate_request.item else {
+        let fsl_replay::CheckItem::Clause { claim } = certificate_request.item else {
             return None;
         };
-        let package = certificate_request.subject.simulation.source_package()?;
-        let claim_matches = package.graph().temporal_clauses().iter().any(|node| {
-            node.identity() == *item.claim.node()
-                && node.claim() == item.claim.origin()
-                && node.clause() == clause
-        });
+        let fsl_replay::SubjectPackage::Source { package, .. } = certificate_request.subject.package
+        else {
+            return None;
+        };
+        let claim_matches = *claim == item.claim
+            && package
+                .graph()
+                .temporal_clauses()
+                .iter()
+                .any(|node| fsl_replay::node_occurrence(node) == item.claim);
         if !claim_matches {
             return None;
         }
         let request_index = item.request_index;
         let claim = item.claim.clone();
-        let subject = SubjectIdentity::of(&certificate_request.subject);
+        let subject = SubjectIdentity::of(&certificate_model_subject(&certificate_request.subject));
         Some(Self {
             request_index,
             backend,
@@ -89,6 +93,38 @@ impl<'a> BoundSmtProofRequest<'a> {
     #[must_use]
     pub fn certificate_request(&self) -> &CertificateRequest<'a> {
         &self.certificate_request
+    }
+}
+
+/// The model subject a certificate request's `subject` stands for, as the
+/// producer reads it to bind and join the request item (FR-336-AC-6, FSpec
+/// FR-368): the model input of the package it names, with its binding,
+/// limits and proof bounds. Producer code: the checker reads its own.
+pub(crate) fn certificate_model_subject<'a>(
+    subject: &CheckedSubject<'a>,
+) -> fsl_eval::model_subject::ModelSubject<'a> {
+    let input = match subject.package {
+        SubjectPackage::Source { package, read } => {
+            let mut input = fsl_eval::simulation::model::ModelCheckInput::source(package);
+            input.source_read = read;
+            input
+        }
+        SubjectPackage::Package(owner) => owner.input(),
+    };
+    fsl_eval::model_subject::ModelSubject {
+        simulation: fsl_eval::simulation::model::ModelSimulationRequest {
+            input,
+            packages: subject.binding.packages,
+            normalization: subject.limits.normalization,
+            snapshots: subject.binding.snapshots,
+            initial: subject.binding.initial.clone(),
+            universes: subject.binding.universes.clone(),
+            observation: subject.limits.observation,
+            expansion: subject.limits.expansion,
+            meter: subject.limits.meter,
+            emit: subject.limits.emit,
+        },
+        proof_bounds: subject.proof_bounds.clone(),
     }
 }
 

@@ -104,10 +104,11 @@ use crate::certificate::check::{
 };
 use crate::certificate::recording::Recording;
 use crate::certificate::scc::{check_partition, Component, ComponentCertificate};
+use crate::certificate::subject::{own_item, own_item_clause, CheckedSubject};
 use crate::certificate::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::model_check::identity::ClauseRootRefusal;
 use crate::model_check::item::{
-    Instance, ItemRefusal, LivenessTranslation, ModelCheckItem, Translation,
+    CheckItem, Instance, ItemRefusal, LivenessTranslation, ModelCheckItem, Translation,
 };
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
 use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember};
@@ -194,16 +195,19 @@ pub enum TemporalCertificateCheck {
 }
 
 /// FR-338's certificate request: the model subject, re-admitted by the
-/// checker itself, and the item.
+/// checker itself from its own model input, and the item, which the checker
+/// rebuilds from the checked package (FR-1051 "No producer objects").
 pub struct CertificateRequest<'a> {
-    /// The model subject (FR-125).
-    pub subject: ModelSubject<'a>,
+    /// The model subject (FR-125): the package handle, binding, limits and
+    /// proof bounds; the checker reads the model input from the package.
+    pub subject: CheckedSubject<'a>,
     /// Explicit clock configurations selected for this subject's checked
     /// temporal declarations. The subject's package was checked with these
     /// same selections ([`crate::model_check::identity::ClauseIdentity::resolve`]).
     pub temporal_clock_selections: &'a [TemporalClockSelection],
-    /// The item.
-    pub item: ModelCheckItem<'a>,
+    /// The item, by its claim occurrence: the checker reads the clause or
+    /// the invariant's name and builds the letters itself.
+    pub item: CheckItem<'a>,
     /// The encoding limits used by the backend for this item's queries
     /// (FR-315); certificate checks rebuild queries under these same limits.
     pub smt_encoding: SmtEncodingLimits,
@@ -383,19 +387,36 @@ fn check_model(
     cancel: &Cancel,
     stutter_closure: bool,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    let simulation = request.subject.simulation.clone();
-    let system = if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
-        admit_read_identities(simulation, &request.subject.proof_bounds)
+    // FR-1051 "No producer objects": the subject, the clause, its letters
+    // and the item are the checker's own, read from the checked package.
+    let subject = request.subject.model_subject();
+    let simulation = subject.simulation.clone();
+    let system = if matches!(request.item, CheckItem::DeadlockFreedom) {
+        admit_read_identities(simulation, &subject.proof_bounds)
     } else {
-        admit(simulation, &request.subject.proof_bounds)
+        admit(simulation, &subject.proof_bounds)
     }?;
+    let clause = own_item_clause(&request.subject.package, &request.item)?;
+    let letters = clause
+        .as_ref()
+        .map(|clause| clause.letters(&system))
+        .transpose()
+        .map_err(|_| fault("the-checked-clause-has-letters"))?;
+    let item = own_item(
+        &request.item,
+        clause
+            .as_ref()
+            .zip(letters.as_ref())
+            .map(|(clause, letters)| (clause.clause(), letters as &dyn ModelLetters)),
+        &subject.simulation.input,
+    )?;
     check_system(
         &system,
         &system,
         Bounds::default(),
         SubjectKind::Ordinary,
-        &request.subject,
-        &request.item,
+        &subject,
+        &item,
         request.temporal_clock_selections,
         proof,
         limits,

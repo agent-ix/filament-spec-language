@@ -116,6 +116,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             clause,
             letters: &letters,
         },
+        Some(&claim),
         UNLIMITED,
     );
     request.temporal_clock_selections = &temporal_clock_selections;
@@ -232,12 +233,14 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     };
     let second_temporal_clock_selections = fsl_replay::RequestClocks::model_selections(&package)
         .expect("the model temporal declarations have valid clock selections");
+    let second_claim = fsl_replay::node_occurrence(second_clause_node);
     let mut second_request = world.request_in(
         &package,
         ModelCheckItem::Clause {
             clause: second_clause_node.clause(),
             letters: &second_letters,
         },
+        Some(&second_claim),
         UNLIMITED,
     );
     second_request.temporal_clock_selections = &second_temporal_clock_selections;
@@ -254,7 +257,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         universes: bound_request
             .certificate_request()
             .subject
-            .simulation
+            .binding
             .universes
             .clone(),
     };
@@ -373,6 +376,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             clause: clause_node.clause(),
             letters: &unknown_letters,
         },
+        Some(&claim),
         UNLIMITED,
     );
     unknown_request.temporal_clock_selections = &temporal_clock_selections;

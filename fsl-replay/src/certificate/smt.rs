@@ -36,7 +36,7 @@ use fsl_eval::smt::{
     SmtEncodingRefusal, SmtItem, SmtQueryKind,
 };
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{Activation, TemporalProfile};
+use fsl_semantics::check::{Activation, CheckedTemporalClause, TemporalProfile};
 use ix_trace_rs::implements;
 
 use super::alethe::{read_proof, read_query, Proof, ProofOutcome, Query, Reading};
@@ -45,9 +45,9 @@ use super::zone_certificate::CertificateCheckLimits;
 use super::{CertificateLocus, CertificateRule, QueryPart};
 use crate::certificate::closure::CertificateRequest;
 use crate::certificate::subject::{
-    CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+    own_item_clause, CheckedSubject, OwnClause, SubjectBinding, SubjectPackage, SubjectRunLimits,
 };
-use crate::model_check::item::ModelCheckItem;
+use crate::model_check::item::CheckItem;
 use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::IncompleteCause;
 
@@ -366,10 +366,23 @@ pub(crate) fn validate_smt_proof_basis(
     request: &CertificateRequest<'_>,
     basis: &SmtProofBasis,
 ) -> Result<(), CertificateRejection> {
+    let SmtProofBasis::BoundedComplete { .. } = basis else {
+        return Ok(());
+    };
+    let clause = own_item_clause(&request.subject.package, &request.item).ok().flatten();
+    validate_basis(clause.as_ref().map(OwnClause::clause), basis)
+}
+
+/// [`validate_smt_proof_basis`] over the checker's own `clause`, `None` for an
+/// item that is no clause of the checked package.
+fn validate_basis(
+    clause: Option<&CheckedTemporalClause>,
+    basis: &SmtProofBasis,
+) -> Result<(), CertificateRejection> {
     let SmtProofBasis::BoundedComplete { depth } = basis else {
         return Ok(());
     };
-    let ModelCheckItem::Clause { clause, .. } = request.item else {
+    let Some(clause) = clause else {
         return Err(CertificateRejection {
             rule: CertificateRule::ShapeMismatch,
             at: CertificateLocus::Query {
@@ -399,13 +412,21 @@ fn check_temporal(
     certificate: &SmtProofCertificate,
     budget: &Budget<'_>,
 ) -> Result<SmtProofCheck, Halt> {
+    // FR-1051 "No producer objects": the subject and the clause are the
+    // checker's own, read from the checked package; a clause the package
+    // does not list is no clause item of it, so its shape mismatches.
+    let subject = request.subject.model_subject();
+    let clause = own_item_clause(&request.subject.package, &request.item)
+        .ok()
+        .flatten();
     let (format, carried): (ProofFormat, Vec<(QueryPart, SmtQueryKind, &RefutedQuery)>) =
         match (basis, certificate) {
             (
                 SmtProofBasis::BoundedComplete { depth },
                 SmtProofCertificate::BoundedComplete { format, unrolling },
             ) => {
-                validate_smt_proof_basis(request, basis).map_err(Halt::Rejected)?;
+                validate_basis(clause.as_ref().map(OwnClause::clause), basis)
+                    .map_err(Halt::Rejected)?;
                 (
                     *format,
                     vec![(
@@ -451,9 +472,9 @@ fn check_temporal(
             }
         };
     let ProofFormat::Alethe = format;
-    let item = match request.item {
-        ModelCheckItem::Clause { clause, .. } => SmtItem::Clause(clause),
-        ModelCheckItem::DeadlockFreedom => SmtItem::DeadlockFreedom,
+    let item = match (&request.item, &clause) {
+        (CheckItem::Clause { .. }, Some(clause)) => SmtItem::Clause(clause.clause()),
+        (CheckItem::DeadlockFreedom, _) => SmtItem::DeadlockFreedom,
         _ => {
             return Err(reject(
                 CertificateRule::ShapeMismatch,
@@ -463,7 +484,7 @@ fn check_temporal(
     };
     let mut parts = Vec::with_capacity(carried.len());
     for (part, kind, carried) in carried {
-        let expected = match encode_smt_query(&request.subject, item, kind, &request.smt_encoding) {
+        let expected = match encode_smt_query(&subject, item, kind, &request.smt_encoding) {
             Ok(expected) => expected,
             Err(SmtEncodingRefusal::Refused(_)) => {
                 return Err(reject(

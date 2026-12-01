@@ -31,7 +31,7 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::ReductionKind;
 use fsl_replay::{
-    settle_model_check, AppliedReduction, CertificateRequest, Certification, CounterexampleKind,
+    settle_model_check, AppliedReduction, Certification, CounterexampleKind,
     IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
     ModelCheckOutcome, ModelTraceSettlement, ModelTraceValue, ProofBasis, ReachedLimit,
     ReductionCause, ResultLabel, RunStats, SettlementBasis, SymmetryBrokenCause, SymmetryRefusal,
@@ -1562,12 +1562,14 @@ fn settle(world: &World, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckR
     settle_model_check(
         outcome,
         &ModelCheckLimits::default(),
-        &CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: world.subject(),
-            item: ModelCheckItem::DeadlockFreedom,
-            smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-        },
+        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+&world.subject(),
+&[],
+&ModelCheckItem::DeadlockFreedom,
+None,
+fsl_replay::SmtEncodingLimits::default(),
+)
+.expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         |_| panic!("a reduced outcome settles without a replay"),
     )

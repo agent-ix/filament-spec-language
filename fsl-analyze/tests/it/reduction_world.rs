@@ -31,8 +31,7 @@ use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    replay_model_trace_with_temporal_selections, settle_model_check, CertificateRequest,
-    EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,
+    replay_model_trace_with_temporal_selections, settle_model_check, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,
     ModelTraceSubject, QualifiedName, ReplayLimits, ReplayRequestWire, ReplaySource,
     StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope, WitnessPacket,
 };
@@ -533,12 +532,16 @@ impl World {
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         };
-        let certificate = CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: self.subject(),
-            item: certificate_item,
-            smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-        };
+        let claim = fsl_analyze::model_check::ModelCheckRequest::clause_claim(&self.subject(), clause)
+            .expect("the package lists the clause");
+        let certificate = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+&self.subject(),
+&[],
+&certificate_item,
+Some(&claim),
+fsl_replay::SmtEncodingLimits::default(),
+)
+.expect("the certificate request names the subject's package and clause");
         let unit = self.replay_unit();
         let trace_subject = self.trace_subject();
         let identity = clause_identity(&self.package, clause_index);
@@ -795,15 +798,17 @@ impl World {
         let record = settle_model_check(
             outcome,
             &ModelCheckLimits::default(),
-            &CertificateRequest {
-                temporal_clock_selections: &[],
-                subject: self.subject(),
-                item: ModelCheckItem::Clause {
+            &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+&self.subject(),
+&[],
+&ModelCheckItem::Clause {
                     clause: &self.clauses[clause],
                     letters: &letters,
                 },
-                smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-            },
+Some(&fsl_analyze::model_check::ModelCheckRequest::clause_claim(&self.subject(), &self.clauses[clause]).expect("the package lists the clause")),
+fsl_replay::SmtEncodingLimits::default(),
+)
+.expect("the certificate request names the subject's package and clause"),
             &Cancel::new(),
             |counterexample| {
                 replay_count.set(replay_count.get().saturating_add(1));

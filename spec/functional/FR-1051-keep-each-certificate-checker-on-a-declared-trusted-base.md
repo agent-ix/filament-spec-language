@@ -309,8 +309,11 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   refinement does not open and no certificate of it is accepted), and
   refuses a certificate that does not name the refinement of the claim it
   settles (FR-149-AC-12). O-9 otherwise stays as written, for the model
-  evaluator of the zone, closure, SCC-components, protocol-closure and SMT
-  proof checkers. `RefinementCheckRequest`, the
+  evaluator of the zone and protocol-closure checkers. The closure,
+  SCC-components and SMT proof checkers read their model input, clause,
+  letters and invariant name from the checked package: their request names
+  the package and the item by its claim occurrence, and a clause the package
+  does not list is refused. `RefinementCheckRequest`, the
   producer's request, keeps both `dyn` types; it is not a checker request. The first QSL-3501 group is P-1, P-2's
   untimed key builders, P-3, P-4, P-5, O-1 and O-7; it is a later commit of
   the block or a stacked follow-on and does not hold the must-fix commits.

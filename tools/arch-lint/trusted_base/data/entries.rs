@@ -804,24 +804,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     object(
         "O-2",
-        "fsl_replay::certificate::closure::check_closure",
-        "ModelLetters",
-        1,
-    ),
-    object(
-        "O-2",
-        "fsl_replay::certificate::closure::check_components",
-        "ModelLetters",
-        1,
-    ),
-    object(
-        "O-2",
-        "fsl_replay::certificate::closure::check_components_over_stutter_closure",
-        "ModelLetters",
-        1,
-    ),
-    object(
-        "O-2",
         "fsl_replay::certificate::closure::check_protocol_closure",
         "ModelLetters",
         1,
@@ -829,12 +811,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     object(
         "O-2",
         "fsl_replay::certificate::closure::check_protocol_components",
-        "ModelLetters",
-        1,
-    ),
-    object(
-        "O-2",
-        "fsl_replay::certificate::smt::check_smt_proof",
         "ModelLetters",
         1,
     ),
@@ -1002,24 +978,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     object(
         "O-9",
-        "fsl_replay::certificate::closure::check_closure",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
-        "fsl_replay::certificate::closure::check_components",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
-        "fsl_replay::certificate::closure::check_components_over_stutter_closure",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
         "fsl_replay::certificate::closure::check_protocol_closure",
         "ModelEvaluator",
         1,
@@ -1027,12 +985,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     object(
         "O-9",
         "fsl_replay::certificate::closure::check_protocol_components",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
-        "fsl_replay::certificate::smt::check_smt_proof",
         "ModelEvaluator",
         1,
     ),

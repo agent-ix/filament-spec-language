@@ -128,8 +128,7 @@ fn a_counterexample_the_model_does_not_take_refuses_with_no_result() {
     let payload = counterexample(&case);
 
     let mut altered = payload.clone();
-    let request = case.request();
-    let system = fsl_eval::simulation::model::ModelSystem::new(request.subject.simulation)
+    let system = fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation)
         .expect("the model admits");
     let (bytes, _) = system
         .state_key(
@@ -640,8 +639,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
     assert_eq!(parity.label, ResultLabel::Inconclusive);
 
     let mut altered = counterexample(&case);
-    let request = case.request();
-    let system = fsl_eval::simulation::model::ModelSystem::new(request.subject.simulation)
+    let system = fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation)
         .expect("the model admits");
     let (bytes, _) = system
         .state_key(

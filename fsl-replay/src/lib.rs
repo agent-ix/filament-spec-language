@@ -434,7 +434,7 @@ pub use model_check::settle::{
 };
 pub use model_check::smt_query::{
     encode_smt_query, encode_temporal_smt_query, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
-    SmtQueryKind,
+    SmtQueryKind, SmtQuerySubject,
 };
 pub use model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, GraphUndefined, GraphWitness, LassoWitness, ModelLasso,

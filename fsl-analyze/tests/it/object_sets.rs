@@ -51,7 +51,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     check_closure, check_components, check_product_closure, encode_hyper_query,
-    encode_temporal_smt_query, CertificateRequest, ClosureCertificate, ComponentCertificate,
+    encode_temporal_smt_query, ClosureCertificate, ComponentCertificate,
     HyperQueryRequest, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProductClosure,
     ProductClosureCertificate, ProductClosureClause, ProductClosureRequest, ProofCertificate,
     Refusal as SmtRefusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind,
@@ -956,12 +956,15 @@ fn prove_and_check(
         },
         &Cancel::new(),
     );
-    let request = CertificateRequest {
-        temporal_clock_selections: &[],
-        subject: subject.subject(),
-        item: item(),
-        smt_encoding: Default::default(),
-    };
+    let claim = fsl_replay::node_occurrence(node);
+    let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+&subject.subject(),
+&[],
+&item(),
+Some(&claim),
+Default::default(),
+)
+.expect("the certificate request names the subject's package and clause");
     let checked = match offered {
         Some(ProofCertificate::Component(proof)) => {
             check_components(&request, proof, &limits, &Cancel::new())

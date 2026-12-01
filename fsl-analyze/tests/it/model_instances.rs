@@ -36,7 +36,7 @@ use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
-use fsl_replay::{check_closure, CertificateRequest, ClosureCertificate, ClosureRefusal};
+use fsl_replay::{check_closure, ClosureCertificate, ClosureRefusal};
 use fsl_replay::{
     settle_existential, ProductClosureClause, ProductClosureRefusal, ProductClosureRequest,
     ResultLabel, StateGraphMethod,
@@ -432,15 +432,17 @@ impl World {
         let (package, clause) = self.clause(over);
         let letters = Constant(true);
         check_closure(
-            &CertificateRequest {
-                temporal_clock_selections: &[],
-                subject: self.subject(&package, universes),
-                item: ModelCheckItem::Clause {
+            &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+&self.subject(&package, universes),
+&[],
+&ModelCheckItem::Clause {
                     clause: &clause,
                     letters: &letters,
                 },
-                smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-            },
+Some(&fsl_replay::node_occurrence(&package.graph().temporal_clauses()[0])),
+fsl_replay::SmtEncodingLimits::default(),
+)
+.expect("the certificate request names the subject's package and clause"),
             &ClosureCertificate { states: Vec::new() },
             &ModelCheckLimits::default(),
             &Cancel::new(),

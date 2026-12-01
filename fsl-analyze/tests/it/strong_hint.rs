@@ -11,7 +11,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_replay::{
-    replay_model_trace, settle_model_check, CertificateRequest, CounterexampleKind, ModelCheckItem,
+    replay_model_trace, settle_model_check, CounterexampleKind, ModelCheckItem,
     ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult,
     ModelTraceSettlement, ModelTraceSubject, ReplayLimits, ResultLabel, StrongFairnessHint,
     TemporalCounterexample, TerminalValue,
@@ -75,15 +75,17 @@ fn settled(
     let record = settle_model_check(
         outcome,
         &ModelCheckLimits::default(),
-        &CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: world.unlimited(),
-            item: ModelCheckItem::Clause {
+        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+&world.unlimited(),
+&[],
+&ModelCheckItem::Clause {
                 clause: &world.clauses[0],
                 letters: &letters,
             },
-            smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-        },
+Some(&fsl_analyze::model_check::ModelCheckRequest::clause_claim(&world.unlimited(), &world.clauses[0]).expect("the package lists the clause")),
+fsl_replay::SmtEncodingLimits::default(),
+)
+.expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         replay,
     );
