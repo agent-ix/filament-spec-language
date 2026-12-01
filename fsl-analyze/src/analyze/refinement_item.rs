@@ -137,6 +137,8 @@ fn run(
     } = target;
     let checked = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement,
             concrete: ModelSubject {
                 simulation: concrete.clone(),

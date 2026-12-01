@@ -38,7 +38,11 @@ impl FingerprintSeed {
     /// Construct a seed from exactly 64 lowercase hexadecimal digits.
     #[implements("FR-126-AC-33")]
     pub fn from_hex(value: &str) -> Option<Self> {
-        if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+        if value.len() != 64
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
             return None;
         }
         let mut seed = [0; 32];
@@ -126,27 +130,39 @@ mod tests {
         let second = FingerprintSeed::from_hex(&"22".repeat(32)).expect("valid seed");
         let key = b"canonical state key";
         let digest64 = fingerprint(
-            FingerprintOptions { bits: FingerprintBits::Bits64, seed: first },
+            FingerprintOptions {
+                bits: FingerprintBits::Bits64,
+                seed: first,
+            },
             key,
         );
         assert_eq!(digest64.len(), 8);
         assert_eq!(
             digest64,
             fingerprint(
-                FingerprintOptions { bits: FingerprintBits::Bits64, seed: first },
+                FingerprintOptions {
+                    bits: FingerprintBits::Bits64,
+                    seed: first
+                },
                 key,
             )
         );
         assert_ne!(
             digest64,
             fingerprint(
-                FingerprintOptions { bits: FingerprintBits::Bits64, seed: second },
+                FingerprintOptions {
+                    bits: FingerprintBits::Bits64,
+                    seed: second
+                },
                 key,
             )
         );
         assert_eq!(
             fingerprint(
-                FingerprintOptions { bits: FingerprintBits::Bits128, seed: first },
+                FingerprintOptions {
+                    bits: FingerprintBits::Bits128,
+                    seed: first
+                },
                 key,
             )
             .len(),
@@ -159,14 +175,17 @@ mod tests {
     fn fingerprint_matches_the_hmac_sha256_standard_vector() {
         let seed = FingerprintSeed::from_hex(&"0b".repeat(32)).expect("valid seed");
         let digest = fingerprint(
-            FingerprintOptions { bits: FingerprintBits::Bits128, seed },
+            FingerprintOptions {
+                bits: FingerprintBits::Bits128,
+                seed,
+            },
             b"Hi There",
         );
         assert_eq!(
             digest,
             [
-                0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53, 0x5c, 0xa8, 0xaf, 0xce,
-                0xaf, 0x0b, 0xf1, 0x2b,
+                0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53, 0x5c, 0xa8, 0xaf, 0xce, 0xaf, 0x0b,
+                0xf1, 0x2b,
             ]
         );
     }

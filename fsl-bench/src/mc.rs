@@ -31,7 +31,8 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::model_check::{
-    check_model, check_state_graph, ModelCheckRequest, StateGraphItem, StateGraphRequest,
+    check_model, check_state_graph, FingerprintBits, FingerprintOptions, FingerprintSeed,
+    ModelCheckRequest, StateGraphItem, StateGraphRequest,
 };
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
 use fsl_eval::model_subject::{
@@ -88,6 +89,10 @@ pub struct Work {
     pub samples: u64,
     /// Bytes of one encoded state key, for `key/encode`.
     pub key_bytes: u64,
+    /// Canonical-key occurrences fingerprinted, including repeats.
+    pub fingerprint_key_inputs: u64,
+    /// EN-1 bytes charged for retained state keys and monitor metadata.
+    pub stored_state_bytes: u64,
 }
 
 /// `value` as the count type the engines report.
@@ -351,11 +356,32 @@ fn model_work(outcome: &ModelCheckOutcome, atoms: u64) -> Result<(Work, u64), Ax
             },
             atoms,
         )),
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_key_inputs,
+            stats,
+            ..
+        } => Ok((
+            Work {
+                states: stats.product_states,
+                edges: stats.product_edges,
+                fingerprint_key_inputs: *fingerprint_key_inputs,
+                ..Work::default()
+            },
+            atoms,
+        )),
         other => Err(fail("check_model", other)),
     }
 }
 
 fn check_item(world: &World, item: ModelCheckItem<'_>) -> Result<ModelCheckOutcome, AxisError> {
+    check_item_with_fingerprint(world, item, None)
+}
+
+fn check_item_with_fingerprint(
+    world: &World,
+    item: ModelCheckItem<'_>,
+    fingerprint: Option<FingerprintOptions>,
+) -> Result<ModelCheckOutcome, AxisError> {
     check_model(
         ModelCheckRequest {
             workers: 1,
@@ -364,6 +390,8 @@ fn check_item(world: &World, item: ModelCheckItem<'_>) -> Result<ModelCheckOutco
             item,
             max_depth: None,
             limits: ModelCheckLimits::default(),
+            fingerprint,
+            spill_memory_ceiling_bytes: None,
             smt_encoding: Default::default(),
             smt_run: Default::default(),
             reductions: Default::default(),
@@ -403,6 +431,26 @@ pub fn run_safety(world: &World, deadlock: bool) -> Result<(Work, u64), AxisErro
             clause,
             letters: &letters,
         },
+    )?;
+    model_work(&outcome, letters.evaluations())
+}
+
+/// `mc/safety_fingerprint64`: the same safety work with 64-bit seeded state
+/// identities, recording the key-input count for the collision bound.
+pub fn run_safety_fingerprint64(world: &World) -> Result<(Work, u64), AxisError> {
+    let clause = first_clause(world)?;
+    let letters = FieldLetters::new(world, "Cell", "v", |value| value >= 0);
+    let seed = FingerprintSeed::from_hex(&"11".repeat(32)).expect("fixed seed is valid");
+    let outcome = check_item_with_fingerprint(
+        world,
+        ModelCheckItem::Clause {
+            clause,
+            letters: &letters,
+        },
+        Some(FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed,
+        }),
     )?;
     model_work(&outcome, letters.evaluations())
 }
@@ -465,6 +513,10 @@ pub fn run_engine_probe(
             "temporal Probe using t0 over (c: M::Cell) clock \"model-steps\" on origin \
              {{ always (holds(c.v >= 0) and holds(c.v <= {top})) }}\n"
         ),
+        "safety_fingerprint64" => format!(
+            "temporal Probe using t0 over (c: M::Cell) clock \"model-steps\" on origin \
+             {{ always (holds(c.v >= 0) and holds(c.v <= {top})) }}\n"
+        ),
         "liveness" => format!(
             "temporal Probe using t0 over (c: M::Cell) clock \"model-steps\" on origin \
              {{ fair weak each M::Cell::step; always eventually (holds(c.v >= 0) and holds(c.v <= {top})) }}\n"
@@ -489,6 +541,15 @@ pub fn run_engine_probe(
             item,
             max_depth: None,
             limits: ModelCheckLimits::default(),
+            fingerprint: if axis == "safety_fingerprint64" {
+                Some(FingerprintOptions {
+                    bits: FingerprintBits::Bits64,
+                    seed: FingerprintSeed::from_hex(&"11".repeat(32)).expect("fixed seed is valid"),
+                })
+            } else {
+                None
+            },
+            spill_memory_ceiling_bytes: None,
             smt_encoding: Default::default(),
             smt_run: Default::default(),
             reductions: Default::default(),
@@ -497,7 +558,14 @@ pub fn run_engine_probe(
         &probe,
     )
     .map_err(|refusal| fail("check_model engine probe", refusal))?;
-    if !matches!(&outcome, ModelCheckOutcome::Holds { .. }) {
+    if !matches!(
+        (&outcome, axis),
+        (ModelCheckOutcome::Holds { .. }, "safety" | "liveness")
+            | (
+                ModelCheckOutcome::FingerprintComplete { .. },
+                "safety_fingerprint64"
+            )
+    ) {
         return Err(fail("check_model engine probe outcome", outcome));
     }
     Ok(probe.snapshot())

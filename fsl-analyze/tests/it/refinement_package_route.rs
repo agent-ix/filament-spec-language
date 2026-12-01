@@ -155,6 +155,8 @@ fn certificate(
 ) -> SimulationCertificate {
     let checked = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement,
             concrete: ModelSubject {
                 simulation: concrete(world, input),
@@ -319,6 +321,8 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
         .expect("the package declares the twin");
     let checked = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: twin,
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),

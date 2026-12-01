@@ -138,29 +138,30 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
     let letters = Letters::new(&world.clauses[0], vec![Box::new(|_, _| Some(true))]);
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let seed = FingerprintSeed::from_hex(&"11".repeat(32)).expect("valid seed");
-    let outcome = check_model(
-        ModelCheckRequest {
-            subject: world.subject(&["c"], UNLIMITED),
-            workers: 1,
-            temporal_clock_selections: &temporal_clock_selections,
-            item: ModelCheckItem::Clause {
-                clause: &world.clauses[0],
-                letters: &letters,
+    let run = |bits| {
+        check_model(
+            ModelCheckRequest {
+                subject: world.subject(&["c"], UNLIMITED),
+                workers: 1,
+                temporal_clock_selections: &temporal_clock_selections,
+                item: ModelCheckItem::Clause {
+                    clause: &world.clauses[0],
+                    letters: &letters,
+                },
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                fingerprint: Some(FingerprintOptions { bits, seed }),
+                spill_memory_ceiling_bytes: None,
+                reductions: Default::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
             },
-            max_depth: None,
-            limits: ModelCheckLimits::default(),
-            fingerprint: Some(FingerprintOptions {
-                bits: FingerprintBits::Bits64,
-                seed,
-            }),
-            spill_memory_ceiling_bytes: None,
-            reductions: Default::default(),
-            smt_encoding: Default::default(),
-            smt_run: Default::default(),
-        },
-        &Cancel::new(),
-    )
-    .expect("fingerprint run");
+            &Cancel::new(),
+        )
+        .expect("fingerprint run")
+    };
+    let outcome = run(FingerprintBits::Bits64);
+    assert_eq!(outcome, run(FingerprintBits::Bits64));
 
     assert!(matches!(
         outcome,
@@ -263,8 +264,8 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
             crate::fill::tcb_01_event_position_selection(&world.package);
         let outcome = check_model(
             ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
                 subject: world.subject(&["a", "b"], UNLIMITED),
@@ -1113,8 +1114,8 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
             .expect("the guard has a footprint");
         let outcome = check_model(
             ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                     &world.package,
@@ -1180,8 +1181,8 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
             .expect("the production letters build");
         let outcome = check_model(
             ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                     &world.package,
@@ -1518,8 +1519,8 @@ fn a_denied_letter_or_guard_charge_stops_with_the_accounting_setting() {
         }
         let outcome = check_model(
             ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                     &world.package,
@@ -1925,8 +1926,8 @@ fn a_partial_order_run_reads_the_guards_footprint() {
             .guarded(value(|v| Some(v >= 1)), reads);
         check_model(
             ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: world.subject(&["c"], UNLIMITED),

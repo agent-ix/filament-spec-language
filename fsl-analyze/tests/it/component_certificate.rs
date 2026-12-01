@@ -1004,8 +1004,8 @@ fn guarded_proof(world: &World) -> (ComponentCertificate, RunStats) {
         let request = production.request(production.letters);
         held(check_model(
             ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: request.subject,

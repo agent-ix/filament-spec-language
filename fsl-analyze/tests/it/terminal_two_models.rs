@@ -384,6 +384,8 @@ fn package_state_graph_value(
     );
     let package_run = check_state_graph(
         StateGraphRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: ModelSubject {
                 simulation: world.simulation(input.input()),
                 proof_bounds: Vec::new(),
@@ -470,6 +472,8 @@ fn source_state_graph_run(
         .find(|claim| claim.name() == claim_name)
         .expect("source claim is checked");
     let request = StateGraphRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         subject: ModelSubject {
             simulation: world.simulation(ModelCheckInput::source(&world.package)),
             proof_bounds: Vec::new(),

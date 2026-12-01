@@ -253,8 +253,8 @@ impl<'a> ClauseSubject<'a> {
                 let report = settle_model_item(
                     ModelItem {
                         request: ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                            fingerprint: None,
+                            spill_memory_ceiling_bytes: None,
                             workers: 1,
                             temporal_clock_selections: &subject.selections,
                             subject: subject.model_subject(),
@@ -1003,8 +1003,8 @@ impl<'a> PackageClauseSubject<'a> {
                 let report = settle_model_item(
                     ModelItem {
                         request: ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                            fingerprint: None,
+                            spill_memory_ceiling_bytes: None,
                             workers: 1,
                             temporal_clock_selections: &[],
                             subject: subject.model_subject(),

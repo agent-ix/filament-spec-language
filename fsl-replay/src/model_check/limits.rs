@@ -173,6 +173,8 @@ pub enum ExactProbLimit {
     MaxTransitions,
     /// Monitor states, from `exact_prob.max_automaton_states`.
     MaxAutomatonStates,
+    /// FR-126: resident frontier/seen-set memory ceiling.
+    SpillMemoryBytes,
     /// Interval-iteration sweeps.
     MaxIterations,
     /// Dyadic precision.
@@ -364,6 +366,7 @@ impl ModelCheckLimit {
             Self::MaxTransitions => "max_transitions",
             Self::ExactProbMaxTransitions => "max_transitions",
             Self::MaxAutomatonStates => "max_automaton_states",
+            Self::SpillMemoryBytes => "spill_memory_bytes",
             Self::ExactProbMaxAutomatonStates => "max_automaton_states",
             Self::ExactProbMaxIterations => "max_iterations",
             Self::ExactProbMaxPrecisionBits => "max_precision_bits",
@@ -457,6 +460,7 @@ impl ModelCheckLimit {
             Self::MaxStates => "model_check.max_states",
             Self::MaxTransitions => "model_check.max_transitions",
             Self::MaxAutomatonStates => "model_check.max_automaton_states",
+            Self::SpillMemoryBytes => "model_check.spill_memory_ceiling_bytes",
             Self::ExactProbMaxStates => "exact_prob.max_states",
             Self::ExactProbMaxTransitions => "exact_prob.max_transitions",
             Self::ExactProbMaxAutomatonStates => "exact_prob.max_automaton_states",

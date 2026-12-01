@@ -305,8 +305,8 @@ fn analyze_case_items(
             .variant;
         let item = ProtocolItem {
             request: ProtocolCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: case.subject("P"),

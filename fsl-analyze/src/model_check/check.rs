@@ -133,8 +133,8 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
-use super::fingerprint::{fingerprint, FingerprintOptions, FingerprintSeed};
 use super::false_extension::false_extension_rejects;
+use super::fingerprint::{fingerprint, FingerprintOptions};
 use super::initial::{admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
 use crate::analyze::EngineBounds;
@@ -189,6 +189,7 @@ pub struct ModelCheckRequestIdentity {
 
 impl<'a> ModelCheckRequest<'a> {
     /// The identity-bearing SMT limits of this request (FR-315, FR-331).
+    #[implements("FR-126-AC-33")]
     pub fn identity(&self) -> ModelCheckRequestIdentity {
         ModelCheckRequestIdentity {
             smt_encoding: self.smt_encoding,
@@ -1079,6 +1080,7 @@ fn restat(
 /// One search of a safety item over the first `cap` instances (all when
 /// `None`), within `limits`; `listed` receives the instances it ran over.
 #[implements("FR-126-AC-9")]
+#[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
 fn check_safety<'a>(
     request: &ModelCheckRequest<'a>,
@@ -1327,15 +1329,13 @@ pub fn check_protocol_constrained(
 /// [`check_protocol_constrained`] storing its states on the item's allowance
 /// `retained`.
 #[implements("FR-1048-AC-5")]
+#[implements("FR-126-AC-33")]
 pub(crate) fn check_protocol_retaining(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-    if request.spill_memory_ceiling_bytes == Some(0) {
-        return Err(ModelCheckRefusal::SpillMemoryCeiling);
-    }
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
@@ -1670,6 +1670,7 @@ fn check_protocol_liveness(
                     super::liveness::ProtocolLivenessOptions {
                         workers: request.workers,
                         limits: request.limits,
+                        fingerprint: request.fingerprint,
                         ignore_memory_constraints: request.ignore_memory_constraints,
                         instance_bound,
                         constraint,
@@ -1698,6 +1699,7 @@ fn check_protocol_liveness(
                     super::liveness::ProtocolLivenessOptions {
                         workers: request.workers,
                         limits: request.limits,
+                        fingerprint: request.fingerprint,
                         ignore_memory_constraints: request.ignore_memory_constraints,
                         instance_bound,
                         constraint,
@@ -1721,6 +1723,7 @@ fn check_protocol_liveness(
                 super::liveness::ProtocolLivenessOptions {
                     workers: request.workers,
                     limits: request.limits,
+                    fingerprint: request.fingerprint,
                     ignore_memory_constraints: request.ignore_memory_constraints,
                     instance_bound,
                     constraint,
@@ -1994,6 +1997,7 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
 /// (before `BoundReached`), a horizon cut `BoundReached`, and a completed
 /// search `HoldsReduced` (ADR-021 RV-1, RV-4, RV-5).
 #[implements("FR-126-AC-26")]
+#[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
 fn check_reduced<'a>(
     request: &ModelCheckRequest<'a>,
@@ -3285,6 +3289,7 @@ where
     /// An unreduced run's outcome: explore, then settle what it found. Under
     /// the trivial group the path to a violation is already concrete, so no
     /// expansion runs that could stop.
+    #[implements("FR-126-AC-33")]
     fn decide(
         &mut self,
         instances: &[Instance],
@@ -4147,6 +4152,10 @@ where
     ) -> Step<()> {
         if self.fingerprint.is_some() {
             self.fingerprint_key_inputs = self.fingerprint_key_inputs.saturating_add(1);
+            #[cfg(feature = "engine-probe")]
+            if let Some(probe) = self.probe {
+                probe.fingerprint_key_input();
+            }
         }
         let (after, canonical, mut bad) = match read {
             Some(read) => read,
@@ -4252,6 +4261,10 @@ where
         ]
         .into_iter()
         .fold(EN1_STATE_OVERHEAD_BYTES, u64::saturating_add);
+        #[cfg(feature = "engine-probe")]
+        if let Some(probe) = self.probe {
+            probe.stored_state_bytes(bytes);
+        }
         match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
             Ok(()) => Ok(()),
             Err(BudgetStop::Limit(limit)) => Err(Self::stopped(
@@ -5142,8 +5155,8 @@ mod worker_determinism_tests {
         WORKER_TEST_STOP_MERGE.set(None);
         let outcome = check_model(
             ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 subject,
                 workers,
                 temporal_clock_selections: &[],

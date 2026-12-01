@@ -113,6 +113,10 @@ pub struct StateGraphRequest<'a> {
     /// The maximum number of workers used for one breadth-first level.
     /// `1` expands on the calling thread. Zero is refused.
     pub workers: usize,
+    /// Opt-in inexact identity for every subject search (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// Phase 0's seed; `None` runs under [`DEFAULT_WITNESS_SEED`].
     pub seed: Option<u64>,
     /// The item's `analysis.retained_bytes` allowance (FR-255 "Retained

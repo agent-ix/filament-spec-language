@@ -250,6 +250,10 @@ pub struct HyperCheckRequest<'a> {
     pub matcher: &'a dyn StepMatch,
     /// The run's caller-raisable budgets (FR-184).
     pub limits: ModelCheckLimits,
+    /// Opt-in inexact identity for product and witness searches (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// The search horizon: no counterexample longer than this is looked for
     /// (ADR-023 HV-3): a lasso of more joint steps for an HP-2 or HP-3 item,
     /// more moves for an HP-6 item.
@@ -1654,7 +1658,7 @@ impl<'a> Run<'_, 'a> {
                     limits,
                     identity: IdentityLimits::default(),
                     max_depth: None,
-                    fingerprint: None,
+                    fingerprint: self.request.fingerprint,
                 },
                 || self.cancel.poll() && self.cancel.cause().is_some(),
                 |_: &_, key_len: usize| self.admit(key_len),
@@ -1898,7 +1902,7 @@ impl<'a> Run<'_, 'a> {
                 limits: totals.remaining(self.request.limits.limits),
                 identity,
                 max_depth: cap,
-                fingerprint: None,
+                fingerprint: self.request.fingerprint,
             },
             || self.cancel.poll() && self.cancel.cause().is_some(),
             |_: &HyperState, key_len: usize| self.admit(key_len),

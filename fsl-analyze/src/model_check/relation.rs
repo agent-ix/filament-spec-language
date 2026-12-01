@@ -91,6 +91,10 @@ pub struct ModelRelationCheckRequest<'a> {
     pub subjects: Vec<ModelSubject<'a>>,
     /// FR-126's graph budgets and FR-184's relation tuple budget.
     pub limits: fsl_replay::ModelCheckLimits,
+    /// Opt-in inexact identity for each subject search (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// Optional per-subject breadth-first search horizon.
     pub max_depth: Option<usize>,
     /// The S6a budget for each relation-body evaluation.
@@ -107,6 +111,14 @@ pub struct ModelRelationInput<'a> {
     pub subjects: Vec<ModelSubject<'a>>,
     /// Graph and tuple budgets.
     pub limits: fsl_replay::ModelCheckLimits,
+    /// Opt-in inexact identity for each subject search (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
+    /// Opt-in inexact identity for each subject search (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// Optional per-subject breadth-first search horizon.
     pub max_depth: Option<usize>,
     /// A fresh S6a budget for each body evaluation.
@@ -212,6 +224,8 @@ pub fn check_model_relation(
         .map_err(ModelRelationRefusal::Fault)?;
     check_model_relation_input(
         ModelRelationInput {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             evaluator: request.package,
             subjects: request.subjects,

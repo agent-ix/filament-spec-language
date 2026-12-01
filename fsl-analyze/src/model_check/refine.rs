@@ -104,6 +104,10 @@ pub struct RefinementCheckRequest<'a> {
     pub max_depth: Option<usize>,
     /// The run's caller-raisable budgets.
     pub limits: ModelCheckLimits,
+    /// Opt-in inexact identity for concrete/product searches (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// The item's `analysis.retained_bytes` allowance (FR-255 "Retained
     /// bytes"); `None` runs on the published default.
     pub retained: Option<&'a Budget>,
@@ -3923,6 +3927,8 @@ mod tests {
 
     fn request(world: &World) -> RefinementCheckRequest<'_> {
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),

@@ -87,6 +87,8 @@ fn check(subject: &Subject<'_>) -> SafetyOutcome {
 fn outcome(subject: &Subject<'_>) -> RefinementOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: subject.refinement,
             concrete: ModelSubject {
                 simulation: subject.concrete.clone(),

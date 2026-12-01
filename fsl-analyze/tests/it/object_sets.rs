@@ -867,6 +867,8 @@ impl Library {
 
     fn state_graph<'a>(&'a self, claim: &'a CheckedStateGraphClaim) -> StateGraphRequest<'a> {
         StateGraphRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: self.subject(),
             temporal_clock_selections: Vec::new(),
             items: vec![StateGraphItem::new(claim)],

@@ -333,8 +333,8 @@ impl World {
         let letters = Constant(holds);
         check_model(
             ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(&package, universes),
@@ -408,6 +408,8 @@ impl World {
         };
         let run = check_state_graph(
             StateGraphRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 subject: self.subject(&package, universes),
                 temporal_clock_selections: Vec::new(),
                 items: vec![StateGraphItem::new(claim)],
@@ -1308,8 +1310,8 @@ impl World {
         let letters = system.clause_letters(node).expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(&package, universes),
@@ -1343,8 +1345,8 @@ impl World {
         let letters = system.clause_letters(node).expect("a clause");
         check_model(
             ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(&package, universes),
@@ -1730,8 +1732,8 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         let run = |subject, clause, letters| {
             check_model(
                 ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
                     workers: 1,
                     temporal_clock_selections: &[],
                     subject,
@@ -2035,8 +2037,8 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
         let letters = system.clause_letters(node).expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 subject,
                 temporal_clock_selections: &[],
@@ -2456,6 +2458,8 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
         .expect("the letters build");
     let run = check_single_existential(
         SingleExistentialRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause,
             evaluator_clause: &evaluator_clause,
             subject: world.subject(&package, both()),

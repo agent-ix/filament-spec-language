@@ -1486,8 +1486,8 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
         limits.limits.max_transitions = 40_000;
         check_protocol(
             ProtocolCheckRequest {
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: case.subject("Pay"),
