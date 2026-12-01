@@ -312,10 +312,34 @@ fn compensation_request(ws: &Workspace, body: &str) -> std::path::PathBuf {
 #[test]
 #[trace("TC-3215", "FR-1048-AC-3")]
 fn compensation_with_two_attempts_executes_from_the_handoff() {
-    let ws = Workspace::new("protocol-forms-compensation");
-    let body = crate::protocol_compensation::pay("true").replace("attempts 1 of", "attempts 2 of");
-    let path = compensation_request(&ws, &body);
-    assert_parity(&ws, &path, "proved");
+    for expected in ["proved", "refuted"] {
+        let ws = Workspace::new(&format!("protocol-forms-compensation-{expected}"));
+        let mut body =
+            crate::protocol_compensation::pay("true").replace("attempts 1 of", "attempts 2 of");
+        if expected == "refuted" {
+            body = body
+                .replace(
+                    crate::protocol_compensation::FAIL,
+                    "event Fail by w as (failed: Boolean) { failed };",
+                )
+                .replace(
+                    "finish Done as (d: Boolean) { d }",
+                    "finish Done as (d: Boolean) { false }",
+                );
+        }
+        let path = compensation_request(&ws, &body);
+        let item = assert_parity(&ws, &path, expected);
+        if expected == "refuted" {
+            assert!(
+                item["counterexample"]["prefix"]
+                    .as_array()
+                    .expect("counterexample prefix")
+                    .iter()
+                    .any(|step| step["transition"]["step"] == "cattempt"),
+                "the reproduced counterexample traverses the compensation: {item}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -595,45 +619,36 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 .prefix
                 .iter()
                 .any(|step| step.transition.business_effect().is_some()));
-            let certificate = |subject: fsl_eval::model_subject::ProtocolSubject<'_>| {
-                ProtocolCertificateRequest {
-                    temporal_clock_selections: if subject
-                        .model
-                        .simulation
-                        .source_package()
-                        .is_some()
-                    {
-                        clocks
-                    } else {
-                        &[]
-                    },
-                    subject,
-                    item: ModelCheckItem::DeadlockFreedom,
-                    max_store_buffer: None,
-                    max_messages: None,
-                    max_live_instances: None,
-                }
-            };
-            let failed = settle_protocol_check(
-                &outcome,
-                &limits,
-                &certificate(copied_subject(route)),
-                &cancel,
-                |_| {
-                    Err(ReplayRefusal::Fault(InternalFault::new(
-                        "test",
-                        "compensation-replay-port",
-                    )))
+            let certificate = ProtocolCertificateRequest {
+                temporal_clock_selections: if route.model.simulation.source_package().is_some() {
+                    clocks
+                } else {
+                    &[]
                 },
-            );
+                subject: copied_subject(route),
+                item: ModelCheckItem::DeadlockFreedom,
+                max_store_buffer: None,
+                max_messages: None,
+                max_live_instances: None,
+            };
+            let failed = settle_protocol_check(&outcome, &limits, &certificate, &cancel, |_| {
+                Err(ReplayRefusal::Fault(InternalFault::new(
+                    "test",
+                    "compensation-replay-port",
+                )))
+            });
             assert_eq!(failed.label, ResultLabel::Failed);
 
             let mut sibling = copied_subject(route);
             sibling.protocol = "Safe".to_owned();
             let safe = check(copied_subject(&sibling));
             assert!(matches!(safe, ModelCheckOutcome::Holds { .. }));
+            let sibling_certificate = ProtocolCertificateRequest {
+                subject: sibling,
+                ..certificate
+            };
             let normal =
-                settle_protocol_check(&safe, &limits, &certificate(sibling), &cancel, |_| {
+                settle_protocol_check(&safe, &limits, &sibling_certificate, &cancel, |_| {
                     panic!("the proved sibling does not replay a counterexample")
                 });
             assert_eq!(normal.label, ResultLabel::Proved);
@@ -699,7 +714,7 @@ fn scoped_role_retirement_and_actor_identities_match_at_each_control_boundary() 
                 .map(|(step, _)| step.actor().expect("the role's event has an actor"))
                 .collect::<Vec<_>>();
             assert!(!actors.is_empty());
-            assert!(actors.iter().all(|actor| actor.role == "r" && actor.object.key == "c"));
+            assert!(actors.iter().all(|actor| actor.role == "r" && actor.object.object().as_str() == "c"));
             assert!(states.iter().flat_map(|state| &state.steps)
                 .all(|(step, _)| step.kind() != StepKind::Retire), "scope retirement is part of the ending step");
         });
