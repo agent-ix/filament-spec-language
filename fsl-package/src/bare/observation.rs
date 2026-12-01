@@ -531,62 +531,76 @@ fn call_object_declaration(
     Some(ObjectTypeDeclaration::new(effective_id, "Call", fields))
 }
 
+fn native_value_type(
+    native: fsl_semantics::model::domain_package::NativeValueType,
+) -> Option<ValueType> {
+    use fsl_semantics::model::domain_package::NativeValueType;
+    Some(match native {
+        NativeValueType::Boolean => ValueType::Boolean,
+        NativeValueType::Integer => ValueType::Integer,
+        NativeValueType::Uuid => ValueType::Uuid,
+        NativeValueType::Timestamp => ValueType::Timestamp,
+        NativeValueType::String => ValueType::String,
+        NativeValueType::Bytes => ValueType::Bytes,
+        NativeValueType::JsonObject => ValueType::JsonObject,
+        _ => return None,
+    })
+}
+
+/// The value type `value_type` names with its alias chain followed, without
+/// recursion, so a chain of any length uses constant native stack. A chain
+/// longer than the package has records revisits a record, which is a cycle
+/// and resolves to nothing, as any other unresolved reference does.
+fn alias_free_type(domain: &DomainPackage, value_type: &ValueTypeRef) -> Option<ValueType> {
+    let mut current = value_type;
+    for _ in 0..=domain.records.len() {
+        match current {
+            ValueTypeRef::Clock => {
+                return Some(fsl_semantics::model::clock_reference::reference_type())
+            }
+            ValueTypeRef::Resolved(resolved) => return Some((**resolved).clone()),
+            ValueTypeRef::Native(native) => return native_value_type(*native),
+            ValueTypeRef::Package(key) => {
+                let record = domain.records.iter().find(|record| record.key() == key)?;
+                match record {
+                    DomainPackageRecord::AliasType(alias) => current = &alias.target,
+                    DomainPackageRecord::ScalarType(scalar) => {
+                        return match &scalar.domain {
+                            fsl_semantics::model::domain_package::ScalarValueDomain::Integer {
+                                lower,
+                                upper,
+                            } => Some(ValueType::Int(
+                                IntegerInterval::new(Integer::from(*lower), Integer::from(*upper))
+                                    .ok()?,
+                            )),
+                            fsl_semantics::model::domain_package::ScalarValueDomain::Text(
+                                value,
+                            ) => Some(ValueType::Text(*value)),
+                            fsl_semantics::model::domain_package::ScalarValueDomain::Decimal(
+                                value,
+                            ) => Some(ValueType::Decimal(value.clone())),
+                            fsl_semantics::model::domain_package::ScalarValueDomain::Native(
+                                native,
+                            ) => native_value_type(*native),
+                            _ => None,
+                        };
+                    }
+                    _ => return None,
+                }
+            }
+            ValueTypeRef::Unit(_) => return None,
+        }
+    }
+    None
+}
+
 #[implements("FR-106-AC-72")]
 fn model_field_type(
     domain: &DomainPackage,
     value_type: &ValueTypeRef,
     multiplicity: Multiplicity,
 ) -> Option<ValueType> {
-    let value_type = match value_type {
-        ValueTypeRef::Clock => fsl_semantics::model::clock_reference::reference_type(),
-        ValueTypeRef::Resolved(value_type) => (**value_type).clone(),
-        ValueTypeRef::Native(native) => match native {
-            fsl_semantics::model::domain_package::NativeValueType::Boolean => ValueType::Boolean,
-            fsl_semantics::model::domain_package::NativeValueType::Integer => ValueType::Integer,
-            fsl_semantics::model::domain_package::NativeValueType::Uuid => ValueType::Uuid,
-            fsl_semantics::model::domain_package::NativeValueType::Timestamp => {
-                ValueType::Timestamp
-            }
-            fsl_semantics::model::domain_package::NativeValueType::String => ValueType::String,
-            fsl_semantics::model::domain_package::NativeValueType::Bytes => ValueType::Bytes,
-            fsl_semantics::model::domain_package::NativeValueType::JsonObject => {
-                ValueType::JsonObject
-            }
-            _ => return None,
-        },
-        ValueTypeRef::Package(key) => {
-            let record = domain.records.iter().find(|record| record.key() == key)?;
-            match record {
-                DomainPackageRecord::AliasType(alias) => {
-                    return model_field_type(domain, &alias.target, multiplicity);
-                }
-                DomainPackageRecord::ScalarType(scalar) => match &scalar.domain {
-                    fsl_semantics::model::domain_package::ScalarValueDomain::Integer {
-                        lower,
-                        upper,
-                    } => ValueType::Int(
-                        IntegerInterval::new(Integer::from(*lower), Integer::from(*upper)).ok()?,
-                    ),
-                    fsl_semantics::model::domain_package::ScalarValueDomain::Text(value) => {
-                        ValueType::Text(*value)
-                    }
-                    fsl_semantics::model::domain_package::ScalarValueDomain::Decimal(value) => {
-                        ValueType::Decimal(value.clone())
-                    }
-                    fsl_semantics::model::domain_package::ScalarValueDomain::Native(native) => {
-                        return model_field_type(
-                            domain,
-                            &ValueTypeRef::Native(*native),
-                            multiplicity,
-                        );
-                    }
-                    _ => return None,
-                },
-                _ => return None,
-            }
-        }
-        ValueTypeRef::Unit(_) => return None,
-    };
+    let value_type = alias_free_type(domain, value_type)?;
     if multiplicity.lower == 1 && multiplicity.upper == Some(1) {
         return Some(value_type);
     }
@@ -604,4 +618,141 @@ fn model_field_type(
     Some(ValueType::collection(CollectionType::new(
         kind, value_type, bound,
     )))
+}
+
+#[cfg(test)]
+mod stack_safety {
+    use super::*;
+    use crate::term_scan::deep::on_small_stack;
+    use filament_checked::key::DeclarationKey;
+    use fsl_semantics::model::domain_package::{
+        AliasTypeRecord, NativeValueType, ScalarTypeRecord, ScalarValueDomain,
+    };
+    use ix_trace_rs::trace;
+
+    fn key(index: usize) -> DeclarationKey {
+        DeclarationKey::fixture(format!("T{index}"))
+    }
+
+    fn package(records: Vec<DomainPackageRecord>) -> DomainPackage {
+        DomainPackage::new(
+            DomainPackageRef {
+                identity: "test/orders".to_owned(),
+            },
+            records,
+        )
+    }
+
+    /// `length` aliases `T0 -> T1 -> ..`, the last naming `end`.
+    fn alias_chain(length: usize, end: ValueTypeRef) -> DomainPackage {
+        package(
+            (0..length)
+                .map(|index| {
+                    DomainPackageRecord::AliasType(AliasTypeRecord {
+                        key: key(index),
+                        target: if index + 1 == length {
+                            end.clone()
+                        } else {
+                            ValueTypeRef::Package(key(index + 1))
+                        },
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    const ONE: Multiplicity = Multiplicity {
+        lower: 1,
+        upper: Some(1),
+        ordered: false,
+        unique: true,
+    };
+
+    /// The recursive form this module replaced, for ordinary inputs.
+    fn recursive_reference(domain: &DomainPackage, value_type: &ValueTypeRef) -> Option<ValueType> {
+        let value_type = match value_type {
+            ValueTypeRef::Clock => fsl_semantics::model::clock_reference::reference_type(),
+            ValueTypeRef::Resolved(value_type) => (**value_type).clone(),
+            ValueTypeRef::Native(native) => native_value_type(*native)?,
+            ValueTypeRef::Package(key) => {
+                let record = domain.records.iter().find(|record| record.key() == key)?;
+                match record {
+                    DomainPackageRecord::AliasType(alias) => {
+                        return recursive_reference(domain, &alias.target);
+                    }
+                    DomainPackageRecord::ScalarType(scalar) => match &scalar.domain {
+                        ScalarValueDomain::Integer { lower, upper } => ValueType::Int(
+                            IntegerInterval::new(Integer::from(*lower), Integer::from(*upper))
+                                .ok()?,
+                        ),
+                        ScalarValueDomain::Native(native) => {
+                            return recursive_reference(domain, &ValueTypeRef::Native(*native));
+                        }
+                        _ => return None,
+                    },
+                    _ => return None,
+                }
+            }
+            ValueTypeRef::Unit(_) => return None,
+        };
+        Some(value_type)
+    }
+
+    /// The loop agrees with the recursive form on each kind of alias end.
+    #[test]
+    fn alias_free_type_matches_the_recursive_form() {
+        let scalar_integer = DomainPackageRecord::ScalarType(ScalarTypeRecord {
+            key: key(10),
+            domain: ScalarValueDomain::Integer { lower: 0, upper: 9 },
+        });
+        let scalar_native = DomainPackageRecord::ScalarType(ScalarTypeRecord {
+            key: key(11),
+            domain: ScalarValueDomain::Native(NativeValueType::Uuid),
+        });
+        let mut records = alias_chain(3, ValueTypeRef::Package(key(10))).records;
+        records.push(scalar_integer);
+        records.push(scalar_native);
+        let domain = package(records);
+        for start in [
+            ValueTypeRef::Package(key(0)),
+            ValueTypeRef::Package(key(10)),
+            ValueTypeRef::Package(key(11)),
+            ValueTypeRef::Package(key(99)),
+            ValueTypeRef::Clock,
+            ValueTypeRef::Native(NativeValueType::Bytes),
+            ValueTypeRef::Unit("u".to_owned()),
+        ] {
+            assert_eq!(
+                model_field_type(&domain, &start, ONE),
+                recursive_reference(&domain, &start),
+                "{start:?}"
+            );
+        }
+    }
+
+    /// FR-106-AC-72: a 10,000-link alias chain resolves on a 512 KiB stack,
+    /// where the recursive form needed one frame per link.
+    #[trace("FR-106-AC-72")]
+    #[test]
+    fn model_field_type_follows_a_deep_alias_chain_on_a_small_stack() {
+        on_small_stack(|| {
+            let domain = alias_chain(10_000, ValueTypeRef::Native(NativeValueType::Integer));
+            assert_eq!(
+                model_field_type(&domain, &ValueTypeRef::Package(key(0)), ONE),
+                Some(ValueType::Integer)
+            );
+        });
+    }
+
+    /// An alias cycle names no type, where the recursive form never returned.
+    #[test]
+    fn an_alias_cycle_resolves_to_nothing() {
+        let mut records = alias_chain(3, ValueTypeRef::Package(key(0))).records;
+        records.truncate(3);
+        let domain = package(records);
+        assert_eq!(
+            model_field_type(&domain, &ValueTypeRef::Package(key(0)), ONE),
+            None
+        );
+    }
 }
