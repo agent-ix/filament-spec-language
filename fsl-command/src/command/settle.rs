@@ -100,7 +100,7 @@ pub(super) fn settle_call(
     let documents = DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
     let run = AnalyzeRun {
-        selections: members.temporal_selections(),
+        selections: &[],
         package,
         binding: subject.binding(packages, &documents),
         provision,
