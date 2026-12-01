@@ -430,10 +430,22 @@ mod tests {
         assert_eq!(value["certificate"]["identity"]["model"], "test/m");
     }
 
+    #[trace("FR-621-AC-31")]
+    #[test]
+    fn unavailable_declarations_only_stop_items_whose_ids_depend_on_them() {
+        let graph = graph("own");
+        let unavailable = BTreeMap::from([(graph.keys()[0].clone(), GraphUnavailable::NotEmitted)]);
+        assert!(matches!(ensure_available(&id("own", "own", "leaf"), &unavailable),
+            Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted))));
+        ensure_available(&id("own", "own", "wrap"), &unavailable).expect("independent operand remains available");
+        ensure_available(&json!({"node_id": id("own", "own", "leaf"), "model": "test/m", "ordinal": 0}), &unavailable)
+            .expect("certificate identities stay structural");
+    }
+
     /// FR-621-AC-17, FSpec FR-322 "Scope": a peer assumption id of a key is
     /// held in the graph of the package of the peer guarantee's component,
     /// not the graph its own `package` member names.
-    #[trace("TC-3154", "FR-621-AC-17")]
+    #[trace("TC-3154", "FR-621-AC-17", "FR-621-AC-31")]
     #[test]
     fn a_peer_assumption_is_held_in_its_peer_components_graph() {
         let peer = id("elsewhere", "test/part-c", "wrap");
@@ -463,6 +475,12 @@ mod tests {
                 [1],
             json!({"node": 1})
         );
+        let unavailable = BTreeMap::from([(Some("test/part-c".to_owned()), BTreeMap::from([
+            (graph("test/part-c").keys()[1].clone(), GraphUnavailable::NotEmitted),
+        ]))]);
+        let blocked = ComponentScope { components: &components, graphs: &graphs, unavailable: Some(&unavailable) };
+        assert!(matches!(hold(&value, &graph("own"), Some(&blocked), None),
+            Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted))));
         // A clause no guarantee of the declaration names has no graph.
         let none = ComponentScope {
             components: &self::components(),
