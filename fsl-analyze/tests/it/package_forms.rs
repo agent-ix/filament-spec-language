@@ -137,8 +137,8 @@ fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
 
     const DECLARATIONS: &str = "ordered enum First { ZED, ALPHA, SHARED }\n\
         ordered enum Second { SHARED, ALPHA }\n\
-        function first using v(): First pure { First::SHARED }\n\
-        function second using v(): Second pure { Second::SHARED }\n\
+        function pickFirst using v(): First pure { First::SHARED }\n\
+        function pickSecond using v(): Second pure { Second::SHARED }\n\
         function firstOrdered using v(): Boolean pure { First::ZED < First::ALPHA }\n\
         function secondOrdered using v(): Boolean pure { Second::SHARED < Second::ALPHA }\n";
     let (_ws, handoff, mut budget) = handoff_of("enum-member-charge-edges", DECLARATIONS);
@@ -156,7 +156,7 @@ fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
     let name = |function: &str| QualifiedName::new(vec![function.to_owned()]).unwrap();
     let mut members = Vec::new();
     let mut constructor_work = 0;
-    for function in ["first", "second", "firstOrdered", "secondOrdered"] {
+    for function in ["pickFirst", "pickSecond", "firstOrdered", "secondOrdered"] {
         let mut source_meter = Meter::new(UNLIMITED);
         let mut package_meter = Meter::new(UNLIMITED);
         let source_result = source
@@ -179,16 +179,16 @@ fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
         assert!(!package_meter.charge_log_truncated());
         match (function, source_result.outcome) {
             (
-                "first" | "second",
+                "pickFirst" | "pickSecond",
                 FamilyOutcome::Evaluated(Outcome::Completed(Value::Enum(member))),
             ) => {
-                assert_eq!(member.rank(), if function == "first" { 2 } else { 0 });
+                assert_eq!(member.rank(), if function == "pickFirst" { 2 } else { 0 });
                 members.push(member);
             }
             (_, FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))) => {}
             (_, other) => panic!("{function} returns its declared value: {other:?}"),
         }
-        if function == "first" {
+        if function == "pickFirst" {
             constructor_work = source_meter.consumed(LimitKind::WorkUnits);
         }
     }
@@ -203,10 +203,10 @@ fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
         let mut source_meter = Meter::new(limits);
         let mut package_meter = Meter::new(limits);
         let source_result = source
-            .call(&name("first"), vec![], &objects, &mut source_meter)
+            .call(&name("pickFirst"), vec![], &objects, &mut source_meter)
             .unwrap();
         let package_result = bare
-            .call(&name("first"), vec![], &objects, &mut package_meter)
+            .call(&name("pickFirst"), vec![], &objects, &mut package_meter)
             .unwrap();
         assert_eq!(
             format!("{:?}", source_result.outcome),
@@ -388,7 +388,8 @@ fn a_kernel_package_reports_an_undefined_invariant_beside_a_holding_enum_functio
     use crate::analyze_cli_support::{
         analyze, counter_request, label, package_selection_named_with_mode, request_members,
     };
-    const BODY: &str = "ordered enum Flag { SAME, OTHER }\n\
+    const BODY: &str = "profile d = \"filament.value.integer-division.euclidean/v1\";\n\
+        ordered enum Flag { SAME, OTHER }\n\
         function reciprocal using v(x: Int[0, 3]): Integer pure { 1 div x }\n\
         invariant Undefined using v on M::Counter at current { Flag::SAME = Flag::SAME and reciprocal(self.value) >= 0 }\n\
         function Holds using v(): Boolean pure { Flag::SAME = Flag::SAME }\n";
