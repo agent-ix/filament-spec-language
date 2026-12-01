@@ -17,16 +17,13 @@ use super::{
     CheckedProbabilisticClaim, CheckedProbabilisticModel, Delay, DelayDistribution, ProbScheduler,
     RandomParameter, Reward, Workload,
 };
+use crate::check::node_path;
 use crate::model::key::declaring_node_key;
 
 /// The `probabilistic` node key of `form` with `operand`.
 fn key(package: &str, form: &str, operand: Vec<PathSegment>) -> Option<NodeKey> {
-    let mut path = vec![
-        PathSegment::Text("probabilistic".into()),
-        PathSegment::Text(form.into()),
-    ];
-    path.extend(operand);
-    NodeKey::new(package, path, 0).ok()
+    let path = node_path::probabilistic_path(form, operand).ok()?;
+    node_path::node_key(package, path, 0).ok()
 }
 
 /// An exact weight in its FR-205 canonical spelling, `n` or `n/d`.
