@@ -602,12 +602,14 @@ impl ModelFinding {
     /// Whether this finding is a contract conjunction or a protocol
     /// expression that was refused, so the successor relation is not
     /// exactly known (ADR-018 V-6).
+    #[implements("FR-187-AC-8")]
     pub fn is_refused_contract(&self) -> bool {
         self.refused_evaluation().is_some()
     }
 
     /// The original refused contract or protocol evaluation, including its
     /// scalar accounting or family refusal cause; undefined is separate.
+    #[implements("FR-187-AC-8", "FR-921-AC-29")]
     pub fn refused_evaluation(&self) -> Option<&ClauseOutcome> {
         match self {
             Self::ContractUndetermined { evaluation, .. }
@@ -1688,6 +1690,7 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// Ordinary admission failures, or the original scalar stop from a
     /// reward read admitted against the probability item's work scope.
+    #[implements("FR-921-AC-29")]
     pub fn new_with_work_scope(
         request: ModelSimulationRequest<'a>,
         scope: filament_exact::WorkScope,
@@ -1704,6 +1707,7 @@ impl<'a> ModelSystem<'a> {
         )
     }
 
+    #[implements("FR-921-AC-29")]
     fn with_work_scope_over(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
@@ -1733,6 +1737,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The original typed structural admission or scalar-evaluation stop.
+    #[implements("FR-921-AC-29")]
     pub fn scoped_probability_worker(
         &self,
         scope: filament_exact::WorkScope,
@@ -2002,6 +2007,7 @@ impl<'a> ModelSystem<'a> {
     }
 
     #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38")]
+    #[implements("FR-921-AC-29")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
@@ -2680,6 +2686,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The identity owner's original denial, cancellation or encoding failure.
+    #[implements("FR-196-AC-25")]
     pub fn pending_key_bytes_with_budget(
         &self,
         scheduled: &ScheduledIdentity,
@@ -2700,6 +2707,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The identity owner's original denial, cancellation or encoding failure.
+    #[implements("FR-196-AC-25")]
     pub fn pending_transition_key_bytes_with_budget(
         &self,
         scheduled: &ModelTransition,

@@ -1972,6 +1972,7 @@ fn run_timed_mean(
     "FR-877-AC-6",
     "FR-940-AC-39"
 )]
+#[implements("FR-204-AC-45")]
 fn region_not_built(
     request: &ProductRequest<'_>,
     cancel: &Cancel,
@@ -2070,6 +2071,7 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
     "FR-203-AC-32",
     "FR-203-AC-33"
 )]
+#[implements("FR-204-AC-41", "FR-204-AC-45")]
 fn run(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,

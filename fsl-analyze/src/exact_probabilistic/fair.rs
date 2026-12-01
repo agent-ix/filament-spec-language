@@ -594,6 +594,7 @@ pub fn decide_fair_long_run_mdp(
 
 /// [`decide_fair_long_run_mdp`], charging fair end-component refinement to the
 /// caller's `refinement_meter`.
+#[implements("FR-200-AC-3", "FR-203-AC-29")]
 pub(crate) fn decide_fair_long_run_mdp_with_meter(
     product: &ProbProduct,
     predicate: &[bool],

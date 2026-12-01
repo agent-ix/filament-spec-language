@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::{ProductAction, Schedule};
+use ix_trace_rs::implements;
 use serde_json::value::RawValue;
 
 /// Candidate reset-position evidence. Construction grants no acceptance.
@@ -126,6 +127,7 @@ enum WireControl<Identity = Box<RawValue>> {
 
 impl ResetLongRunControl {
     /// Validate and write the reviewed monitor bytes, without deriving a premise.
+    #[implements("FR-920-AC-7")]
     pub fn to_json(&self) -> Result<Value, ProbabilityDocumentError> {
         match self {
             Self::Reset { held } => serde_json::to_value(WireControl::<Box<RawValue>>::Reset((
@@ -336,6 +338,7 @@ fn read_rows(
 }
 
 /// Write canonical conditional evidence using the shared component/action codecs.
+#[implements("FR-920-AC-6", "FR-920-AC-7", "FR-920-AC-8")]
 pub fn write_reset_long_run_probability_certificate(
     document: &ResetLongRunDocument,
     limits: ProbabilityDocumentLimits,
@@ -448,6 +451,7 @@ pub fn write_reset_long_run_probability_certificate(
 }
 
 /// Decode the closed family without trusting source premises or numerical rows.
+#[implements("FR-920-AC-7", "FR-920-AC-8")]
 pub fn read_reset_long_run_probability_certificate(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -456,6 +460,7 @@ pub fn read_reset_long_run_probability_certificate(
     read(bytes, &mut Context::new(limits, cancel, None))
 }
 
+#[implements("FR-920-AC-7", "FR-920-AC-8")]
 fn read(
     bytes: &[u8],
     cx: &mut Context<'_>,
@@ -463,6 +468,7 @@ fn read(
     read_with_metadata(bytes, cx, |_, _, _, _| Ok(()))
 }
 
+#[implements("FR-920-AC-7", "FR-920-AC-8", "FR-921-AC-24")]
 fn read_with_metadata(
     bytes: &[u8],
     cx: &mut Context<'_>,
@@ -790,6 +796,7 @@ struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
+    #[implements("FR-921-AC-29")]
     fn new(
         limits: ProbabilityDocumentLimits,
         cancel: &'a Cancel,
@@ -909,6 +916,7 @@ fn general_route() -> ProbabilityDocumentError {
     )))
 }
 
+#[implements("FR-187-AC-7")]
 fn timed_stop(error: TimedStop) -> ProbabilityDocumentError {
     use fsl_eval::simulation::model::{guard_stop, GuardSite, GuardStop};
 
@@ -966,6 +974,7 @@ fn physical(value: u64, scale: u64) -> Result<Rational, ProbabilityDocumentError
         .map_err(|_| ProbabilityDocumentError::Malformed)
 }
 
+#[implements("FR-921-AC-24")]
 fn source_scale(
     model: &fsl_semantics::check::TimedModel,
     cx: &mut Context<'_>,
@@ -1122,6 +1131,7 @@ impl Context<'_> {
     }
 }
 
+#[implements("FR-921-AC-25")]
 fn read_held(
     system: &ModelSystem<'_>,
     predicate: &fsl_semantics::check::CheckedPredicate,
@@ -1154,6 +1164,7 @@ fn read_held(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-920-AC-7", "FR-921-AC-25")]
 fn key(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1320,6 +1331,7 @@ fn same_law(left: &[DrawLaw], right: &[DrawLaw]) -> bool {
 
 /// A concrete step retains the original drawn data and the selector tail
 /// chosen before that draw, in the existing transition argument order.
+#[implements("FR-196-AC-25", "FR-921-AC-25")]
 fn matches_selected_draw(
     full: &ModelTransition,
     drawn_data: &ModelTransition,
@@ -1337,6 +1349,7 @@ fn matches_selected_draw(
             .is_some_and(|(actual, selected)| actual == selected)
 }
 
+#[implements("FR-196-AC-25", "FR-921-AC-25")]
 fn selected_drawn_transition(
     drawn_data: &ModelTransition,
     scheduled: &ModelTransition,
@@ -1366,6 +1379,7 @@ fn selected_drawn_transition(
     })
 }
 
+#[implements("FR-196-AC-25", "FR-921-AC-25")]
 fn scheduled_identities(
     system: &ModelSystem<'_>,
     action: &fsl_eval::simulation::model::Action,
@@ -1400,6 +1414,7 @@ fn scheduled_identities(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-196-AC-25", "FR-921-AC-25")]
 fn law_at(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1533,6 +1548,7 @@ fn law_at(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-196-AC-25", "FR-921-AC-25", "FR-921-AC-29")]
 fn source_graph(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -2008,6 +2024,7 @@ fn selected<'a>(
 }
 
 /// Repeated SCC refinement removes actions escaping their current candidate.
+#[implements("FR-921-AC-25")]
 fn components(
     graph: &Graph,
     keys: &[&ProbabilityProductKey],
@@ -2158,6 +2175,7 @@ fn linear(
     Ok(rows.into_iter().map(|row| row[size].clone()).collect())
 }
 
+#[implements("FR-921-AC-26", "FR-924-AC-7")]
 fn selected_ratios(
     graph: &Graph,
     members: &[&ProbabilityProductKey],
@@ -2252,6 +2270,7 @@ fn selected_ratios(
     Ok(())
 }
 
+#[implements("FR-920-AC-8", "FR-921-AC-28")]
 fn realization(
     document: &ResetLongRunDocument,
     graph: &Graph,
@@ -2320,6 +2339,13 @@ fn realization(
     Ok(())
 }
 
+#[implements(
+    "FR-920-AC-6",
+    "FR-921-AC-25",
+    "FR-921-AC-26",
+    "FR-921-AC-27",
+    "FR-924-AC-7"
+)]
 fn validate_graph(
     document: &ResetLongRunDocument,
     graph: &Graph,
@@ -2560,6 +2586,7 @@ enum SubjectCheck {
     Rejected(ProbabilityCertificateRejection),
 }
 
+#[implements("FR-187-AC-8", "FR-921-AC-29")]
 fn refused_finding(
     finding: &fsl_eval::simulation::model::ModelFinding,
     cancel: &Cancel,
@@ -2574,6 +2601,7 @@ fn refused_finding(
     }))
 }
 
+#[implements("FR-921-AC-29")]
 fn worker_failure(
     failure: fsl_eval::simulation::model::ProbabilityAdmissionFailure,
     cancel: &Cancel,
@@ -2593,6 +2621,7 @@ fn worker_failure(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-920-AC-9", "FR-921-AC-24", "FR-921-AC-29")]
 fn checked_subject(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2672,6 +2701,7 @@ fn checked_subject(
     ))
 }
 
+#[implements("FR-921-AC-25", "FR-921-AC-26", "FR-921-AC-27", "FR-921-AC-28")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     system: &ModelSystem<'_>,
@@ -2756,6 +2786,7 @@ pub(in crate::probability_certificate) fn owns(
 }
 
 /// Recheck every original action and the strict bound at the actual named root.
+#[implements("FR-921-AC-24", "FR-921-AC-28", "FR-921-AC-29")]
 pub(in crate::probability_certificate) fn replay(
     system: &ModelSystem<'_>,
     witness: &ProbabilisticCounterexample,
@@ -3534,6 +3565,7 @@ mod tests {
 
 /// Decode the same complete-key transport while keeping the new control
 /// grammar local to this joint family. Older families use their original admission.
+#[implements("FR-920-AC-7", "FR-920-AC-9")]
 fn decode_key(
     text: &str,
     limits: ProbabilityDocumentLimits,

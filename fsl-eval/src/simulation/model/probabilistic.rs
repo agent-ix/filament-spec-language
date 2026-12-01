@@ -917,6 +917,7 @@ impl ModelSystem<'_> {
             }))
     }
 
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43")]
     pub(super) fn actions_with_timed_context<'s>(
         &'s self,
         state: &'s ModelSimState,
@@ -984,6 +985,7 @@ impl ModelSystem<'_> {
         )
     }
 
+    #[implements("FR-187-AC-3", "FR-187-AC-7", "FR-187-AC-8")]
     fn actions_from_expansion(
         &self,
         state: &ModelSimState,

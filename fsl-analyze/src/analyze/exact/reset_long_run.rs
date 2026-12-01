@@ -17,11 +17,13 @@ use fsl_replay::{
     ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide, Schedule,
 };
 use fsl_semantics::check::ClaimActivation;
+use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
 mod document;
 use document::document;
 
+#[implements("FR-204-AC-41", "FR-204-AC-45", "FR-204-AC-46", "FR-922-AC-10")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -353,6 +355,7 @@ fn bindings(
         .collect()
 }
 
+#[implements("FR-204-AC-45", "FR-204-AC-46")]
 pub(super) fn unavailable(subject: SubjectLimits<'_>) -> EngineReport {
     settled(
         &ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
@@ -383,6 +386,7 @@ fn wire_key(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-196-AC-25", "FR-204-AC-42")]
 fn product_key(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -589,6 +593,7 @@ fn zero() -> Rational {
     Rational::from_integer(Integer::zero())
 }
 
+#[implements("FR-196-AC-25")]
 fn full_schedule(
     system: &ModelSystem<'_>,
     transition: &filament_semantic_value::model_transition::ModelTransition,

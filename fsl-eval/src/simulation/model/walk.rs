@@ -640,6 +640,7 @@ pub(super) fn expand_enabled_with_clock_selectors<'s>(
     expand_enabled_with_context(system, state, post_presence, clock_selectors, None, None)
 }
 
+#[implements("FR-204-AC-43")]
 pub(super) fn expand_enabled_with_context<'s>(
     system: &'s ModelSystem<'_>,
     state: &'s ModelSimState,

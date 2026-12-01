@@ -2020,6 +2020,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     /// Returns the same expansion and evaluation stops as ModelSystem actions.
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43")]
     pub fn actions_with_cancel(
         &self,
         state: &ModelSimState,
@@ -2042,6 +2043,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     /// Identity admission and ordinary expansion stops remain distinct.
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43", "FR-203-AC-29")]
     pub fn actions_with_budget(
         &self,
         state: &ModelSimState,

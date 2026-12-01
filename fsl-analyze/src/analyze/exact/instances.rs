@@ -24,6 +24,7 @@ use super::{
 };
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
+#[implements("FR-204-AC-46")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,

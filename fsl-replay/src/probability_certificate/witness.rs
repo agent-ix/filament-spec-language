@@ -96,6 +96,7 @@ impl ProbabilitySubsystemCertificate {
         })
     }
     /// Encode reset-position long-run evidence without accepting its claim.
+    #[implements("FR-920-AC-7")]
     pub fn from_reset_long_run(
         document: &ResetLongRunDocument,
         limits: ProbabilityDocumentLimits,
@@ -1513,6 +1514,7 @@ fn check_bits(value: &Rational, max: u64) -> Result<(), ProbabilityWitnessError>
 }
 
 impl From<ProbabilityDocumentError> for ProbabilityWitnessError {
+    #[implements("FR-921-AC-29")]
     fn from(error: ProbabilityDocumentError) -> Self {
         match error {
             ProbabilityDocumentError::Subject(failure) => Self::Subject(failure),

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's three-stage causal expansion of actual reset positions.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, Integer, Meter, Rational};
@@ -61,6 +62,7 @@ pub(crate) struct Expanded {
 }
 
 /// Exact row/edge admission size, before allocating the expanded product.
+#[implements("FR-204-AC-45")]
 pub(crate) fn expanded_shape(source: &Source) -> Option<(usize, usize)> {
     let mut states = source.states.len();
     let mut edges = 0_usize;
@@ -99,6 +101,7 @@ pub(crate) fn expanded_shape(source: &Source) -> Option<(usize, usize)> {
 /// Expand one over-binding. `make_key` calls shared wire codecs with the
 /// independently derived places/control; it never reconstructs the graph.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-196-AC-25", "FR-204-AC-41", "FR-204-AC-44")]
 pub(crate) fn expand(
     source: &Source,
     held: &[bool],
@@ -318,6 +321,7 @@ fn wire_key(key: &ProbKey) -> BuildResult<&ProbabilityProductKey> {
         .ok_or(BuildError::OutsideStage)
 }
 
+#[implements("FR-204-AC-45")]
 fn admit(
     product: &mut ProbProduct,
     key: ProbabilityProductKey,
@@ -351,6 +355,7 @@ fn admit(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-45")]
 fn edge(
     product: &mut ProbProduct,
     from: ProbStateId,

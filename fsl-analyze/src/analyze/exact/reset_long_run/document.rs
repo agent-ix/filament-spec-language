@@ -3,9 +3,11 @@
 
 use super::*;
 use crate::exact_probabilistic::{action_steps, policy_action, ProbProduct, ProbStateId};
+use ix_trace_rs::implements;
 use std::collections::VecDeque;
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-920-AC-6", "FR-920-AC-7", "FR-920-AC-8")]
 pub(super) fn document(
     item: fsl_package::ObligationIdentity,
     bound: &Bound,
@@ -224,6 +226,7 @@ pub(super) fn document(
     })
 }
 
+#[implements("FR-196-AC-25")]
 fn action(
     system: &ModelSystem<'_>,
     expanded: &Expanded,
@@ -247,6 +250,7 @@ fn action(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-920-AC-8")]
 fn anchor(
     expanded: &Expanded,
     state: ProbStateId,
@@ -293,6 +297,7 @@ fn anchor(
 /// Shortest positive-support paths under the selected continuation. A lower
 /// rank successor at each remaining state proves almost-sure arrival in a
 /// finite graph, without requiring every random successor to decrease.
+#[implements("FR-921-AC-27")]
 fn ranks(
     product: &ProbProduct,
     policy: &[Option<usize>],

@@ -1072,6 +1072,7 @@ pub fn decide_long_run_mdp(
 
 /// Exact long-run optimization charged to the item's shared work scope.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-199-AC-2", "FR-199-AC-6", "FR-203-AC-29")]
 pub(crate) fn decide_long_run_mdp_with_meter(
     product: &ProbProduct,
     predicate: &[bool],
@@ -1093,6 +1094,7 @@ pub(crate) fn decide_long_run_mdp_with_meter(
 }
 
 /// Optimize actual elapsed weights on an admitted positive-progress product.
+#[implements("FR-204-AC-41", "FR-199-AC-8")]
 pub(crate) fn decide_delay_long_run_mdp(
     product: &ProbProduct,
     predicate: &[bool],
@@ -1112,6 +1114,7 @@ pub(crate) fn decide_delay_long_run_mdp(
     )
 }
 
+#[implements("FR-199-AC-2", "FR-199-AC-6", "FR-199-AC-8")]
 fn long_run_mdp(
     product: &ProbProduct,
     predicate: &[bool],
@@ -2626,6 +2629,7 @@ fn fraction_policy_bytes(candidate: &FractionPolicy) -> Option<u64> {
     u64::try_from(bytes).ok()
 }
 
+#[implements("FR-199-AC-2", "FR-199-AC-6", "FR-203-AC-29", "FR-204-AC-41")]
 pub(crate) fn optimize_mec_fraction(
     graph: &Graph<'_>,
     component: &[usize],
@@ -2964,6 +2968,7 @@ pub(crate) fn optimize_mec_fraction(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-199-AC-6")]
 fn zero_weight_end_component(
     graph: &Graph<'_>,
     component: &[usize],
@@ -3023,6 +3028,7 @@ fn zero_weight_end_component(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-199-AC-2", "FR-199-AC-6", "FR-204-AC-41")]
 fn fraction_bias_holds(
     graph: &Graph<'_>,
     component: &[usize],
@@ -3080,6 +3086,7 @@ fn fraction_bias_holds(
 /// enumerate its possible independent active rows, solve exactly, and check
 /// every inequality and one equality at every state before returning it.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-199-AC-2", "FR-199-AC-6", "FR-204-AC-41")]
 fn fraction_bias(
     graph: &Graph<'_>,
     component: &[usize],
@@ -3198,6 +3205,7 @@ fn fraction_bias(
     Err(UnboundedError::InvalidState)
 }
 
+#[implements("FR-203-AC-29")]
 fn policy_bottom_components(
     graph: &Graph<'_>,
     component: &[usize],

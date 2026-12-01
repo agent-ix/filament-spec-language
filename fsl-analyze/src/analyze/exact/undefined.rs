@@ -12,6 +12,7 @@ use ix_trace_rs::implements;
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-33")]
+#[implements("FR-921-AC-29")]
 #[implements("FR-1042-AC-11")]
 pub(super) fn run(
     simulation: ModelSimulationRequest<'_>,
@@ -126,6 +127,7 @@ pub(super) fn run(
     }
 }
 
+#[implements("FR-203-AC-33", "FR-921-AC-29")]
 pub(super) fn failure(
     error: ProbabilityWitnessError,
     subject: SubjectLimits<'_>,

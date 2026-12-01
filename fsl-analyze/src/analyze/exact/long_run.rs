@@ -33,6 +33,7 @@ pub(super) fn run(
 
 /// Preserve the item's consumed work when a source scan discovers an
 /// undefined read that needs the existing concrete-path replay owner.
+#[implements("FR-203-AC-29", "FR-203-AC-33")]
 pub(super) fn run_in_scope(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -469,6 +470,7 @@ struct EveryScheduler<'a> {
 /// stationary scheduler, written with the long-run evidence of the chain it
 /// induces and settled only after FR-202 replay reproduces it (FR-412-AC-27).
 #[implements("FR-199-AC-6")]
+#[implements("FR-203-AC-29")]
 fn every_scheduler(
     request: EveryScheduler<'_>,
     candidate: &mut CandidateBudget<'_>,

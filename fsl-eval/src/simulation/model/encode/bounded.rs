@@ -1117,6 +1117,7 @@ pub(crate) fn model_bytes(
     sink.finish_bytes()
 }
 
+#[implements("FR-196-AC-25")]
 pub(crate) fn pending_bytes(
     scheduled: &super::super::ScheduledIdentity,
     random: &[Value],
@@ -1215,6 +1216,7 @@ fn pending_operation(
 }
 
 /// Both typed-data and complete-transition schedules use this one drawn body.
+#[implements("FR-196-AC-25")]
 fn pending_from_schedule(
     scope: &Scope<'_>,
     schedule: &[u8],
@@ -1240,6 +1242,7 @@ fn pending_from_schedule(
     })
 }
 
+#[implements("FR-196-AC-25")]
 pub(crate) fn pending_transition_bytes(
     scheduled: &filament_semantic_value::model_transition::ModelTransition,
     random: &[Value],

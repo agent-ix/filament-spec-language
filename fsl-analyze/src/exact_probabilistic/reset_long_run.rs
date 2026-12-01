@@ -5,6 +5,7 @@
 //! policy, or claimed component membership participates in source admission.
 //! The replay crate reconstructs the same relation independently.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Cancel, Charge, ChargePoint, Integer, Meter, Rational, Value};
@@ -169,6 +170,7 @@ fn limit(limit: ModelCheckLimit, value: u64) -> BuildError {
     ProductRefusal::Stopped(ProductStop::Limit { limit, value }).into()
 }
 
+#[implements("FR-203-AC-29")]
 fn key(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
@@ -201,6 +203,7 @@ fn timed_error(error: TimedStop) -> BuildError {
 /// law. Every authored operation is visited, including queries, operations
 /// with an empty frame, and operations disabled at the current reset point.
 /// Delay cells are obtained from all symbolic guards, not a delay grid.
+#[implements("FR-204-AC-42", "FR-204-AC-43", "FR-204-AC-44", "FR-204-AC-45")]
 pub(crate) fn source(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -533,6 +536,7 @@ fn intern(
     Ok(id)
 }
 
+#[implements("FR-204-AC-43")]
 fn check_live_resets(timed: &TimedSystem<'_, '_>, step: &GuardedStep) -> BuildResult<()> {
     for (at, place) in timed.places().iter().enumerate() {
         if timed.live(place, step.post())
@@ -565,6 +569,7 @@ fn admissible(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-43")]
 fn law_at(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -672,6 +677,7 @@ fn data_prefix(full: &ModelTransition, data: &ModelTransition) -> bool {
         && full.arguments().starts_with(data.arguments())
 }
 
+#[implements("FR-196-AC-25")]
 fn scheduled_identities(
     system: &ModelSystem<'_>,
     action: &Action,
@@ -698,6 +704,7 @@ fn scheduled_identities(
     Ok(identities.into_iter().collect())
 }
 
+#[implements("FR-196-AC-25")]
 fn selected_draw(
     system: &ModelSystem<'_>,
     data: &ModelTransition,
