@@ -986,6 +986,25 @@ fn executed_and_reported_cases_equal_the_cases_in_the_fixtures() {
     }
 }
 
+/// FR-106-AC-3 and FSpec FR-011-AC-1: repeated object identity uses the
+/// standard's dedicated refusal code at snapshot admission.
+#[trace("FR-106-AC-3", "FSpec-FR-011-AC-1")]
+#[test]
+fn duplicate_object_uses_the_standard_refusal_code() {
+    let file = load_file("state-cases.json").expect("the pinned state cases load");
+    let case = file
+        .cases
+        .iter()
+        .find(|case| case["id"] == "duplicate-object")
+        .expect("the pinned fixture contains duplicate-object");
+    assert_eq!(case["expected"]["diagnostic"], "duplicate_object");
+    assert_eq!(
+        run_state(case).expect("the duplicate-object case runs"),
+        Settled::Matched,
+        "FSL agrees with the pinned standard's duplicate-object refusal"
+    );
+}
+
 /// The case with the fields each runner reads altered: the expected
 /// diagnostic (typing reads `expected.diagnostic`, boundary reads
 /// `expectedDiagnostic`, state and invocation read `expected.diagnostic`

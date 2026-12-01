@@ -3939,7 +3939,7 @@ fn tc465_row15_unknown_population_refuses_wrong_role_mapping() {
 /// Row 16 (check 6.3): a second object keyed `root`.
 #[trace("TC-465", "TC-1308", "FR-106-AC-3", "FR-513-AC-14")]
 #[test]
-fn tc465_row16_duplicate_key_refuses_conflicting_identity() {
+fn tc465_row16_duplicate_key_refuses_duplicate_object() {
     let document = tc465_document();
     let result = run_tc465_current(&document, |value| {
         let objects = value["populations"][0]["objects"]
@@ -3950,7 +3950,7 @@ fn tc465_row16_duplicate_key_refuses_conflicting_identity() {
         objects.push(objects[0].clone());
         value["populations"][0]["objects"] = json!(objects);
     });
-    assert_tc465_refused(result, "invalid_runtime_input", "conflicting-identity");
+    assert_tc465_refused(result, "duplicate_object", "duplicate-identity");
 }
 
 /// FR-106-AC-70 (FR-513-AC-14, TC-1308 row 24): the occurrence identity of an

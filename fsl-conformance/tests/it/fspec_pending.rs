@@ -59,13 +59,6 @@ pub(crate) const PENDING: &[Pending] = &[
         ticket: "QSL-3031",
         pin: r#"expected Refused("ill_typed"), actual Completed(true)"#,
     },
-    // G6
-    Pending {
-        runner: "state-core",
-        case: "state/duplicate-object",
-        ticket: "QSL-3032",
-        pin: r#"expected Refused("duplicate_object"), actual Refused("invalid_runtime_input")"#,
-    },
     // G8
     Pending {
         runner: "state-core",
