@@ -15,13 +15,23 @@ use fsl_foundation::source::provenance::SourceRegion;
 
 const NO_CYCLE_BODY: &str = "not reaches(self, self, next)";
 
+fn event_unit(body: &str) -> String {
+    unit_and_packages()
+        .0
+        .replace(
+            "invariant NoCycle",
+            "type EventFlag = Boolean;\ninvariant NoCycle",
+        )
+        .replace(NO_CYCLE_BODY, body)
+}
+
 /// The `NoCycle` request over `chain` with its body replaced by `body`.
 fn request_with_body(body: &str, chain: &[(&str, Option<&str>)]) -> ClauseRunRequest {
     let (mut request, _) = no_cycle_request(chain);
     // Assign the source rather than destructure it: `ClauseRunSource` is
     // `#[non_exhaustive]` and gains a variant under `quire-extraction`, so a
     // pattern is irrefutable in one build and refutable in the other.
-    let text = unit_and_packages().0.replace(NO_CYCLE_BODY, body);
+    let text = event_unit(body);
     request.source = ClauseRunSource::Program {
         identity: source(),
         path: "clause-run.native".to_owned(),
@@ -37,7 +47,7 @@ fn checked_implications(
     request: &ClauseRunRequest,
     body: &str,
 ) -> Vec<(SourceRegion, SourceRegion)> {
-    let text = unit_and_packages().0.replace(NO_CYCLE_BODY, body);
+    let text = event_unit(body);
     let composed = compose(
         source(),
         "clause-run.native",
@@ -299,7 +309,7 @@ fn run_observed(body: &str) -> ClauseRunReport {
         ordinary.binding.as_ref().map(|binding| &binding.package_id)
     );
     let request = request_with_body(body, chain);
-    let text = unit_and_packages().0.replace(NO_CYCLE_BODY, body);
+    let text = event_unit(body);
     let compiled = compose(
         source(),
         "clause-run.native",
@@ -350,7 +360,7 @@ fn observed_binder_families_report_actual_element_decisions() {
             &[Entered, Entered, Skipped, Skipped],
         ),
         (
-            "fold<Boolean>(acc, n in seq(i in 0 .. 3: i): n < 2 implies acc, identity: true)",
+            "fold<EventFlag>(acc, n in seq(i in 0 .. 3: i): n < 2 implies acc, identity: true)",
             &[Entered, Entered, Skipped, Skipped],
         ),
     ];
@@ -413,7 +423,7 @@ fn observed_empty_early_exit_duplicate_and_nested_elements_are_distinct() {
 #[test]
 fn observed_only_over_filter_keeps_the_uncharged_outer_visit_actual() {
     let report = run_observed(
-        "only(n in filter(n in seq(i in 0 .. 1: i): n = 0 implies false): true implies true)",
+        "only(n in M::all_nodes where (present(deref(n).next) implies false): true implies true)",
     );
     assert_eq!(
         states(&report),
@@ -438,7 +448,7 @@ fn observed_only_over_filter_keeps_the_uncharged_outer_visit_actual() {
 fn observed_calls_repeat_actual_function_body_contexts() {
     let body = "forall(n in M::all_nodes: hasNext(n) and hasNext(n))";
     let mut request = request_with_body(body, &[("a", Some("b")), ("b", None)]);
-    let text = unit_and_packages().0.replace(NO_CYCLE_BODY, body).replace(
+    let text = event_unit(body).replace(
         "{ present(deref(n).next) }",
         "{ present(deref(n).next) implies true }",
     );
@@ -483,6 +493,60 @@ fn observed_calls_repeat_actual_function_body_contexts() {
         produced(&report)[0].implication,
         produced(&report)[3].implication
     );
+}
+
+#[trace("TC-1269", "FR-109-AC-16", "FR-107-AC-22")]
+#[test]
+fn observed_nested_calls_keep_both_actual_parent_frames() {
+    let body = "forall(n in M::all_nodes: hasNext(n))";
+    let mut request = request_with_body(body, &[("a", Some("b")), ("b", None)]);
+    let text = event_unit(body).replace("{ present(deref(n).next) }", "{ nested(n) }");
+    let text = format!("{text}\nfunction nested using v(n: M::Node): Boolean pure {{ present(deref(n).next) implies true }}\n");
+    request.source = ClauseRunSource::Program {
+        identity: source(),
+        path: "clause-run.native".to_owned(),
+        bytes: text.into_bytes(),
+    };
+    let report = run_clause_observed(request, observation_limits()).unwrap();
+    assert_eq!(
+        states(&report),
+        [ConsequentState::Entered, ConsequentState::Skipped]
+    );
+    for event in produced(&report) {
+        let context = event.context.as_ref().unwrap();
+        let inner = &context.arena[context.index];
+        assert!(matches!(&inner.kind, ConsequentContextKind::Call { .. }));
+        let outer = &context.arena[inner.parent.expect("actual outer call")];
+        assert!(matches!(&outer.kind, ConsequentContextKind::Call { .. }));
+        let element = &context.arena[outer.parent.expect("actual element")];
+        assert!(matches!(
+            &element.kind,
+            ConsequentContextKind::Element { .. }
+        ));
+        assert!(element.parent.is_none());
+    }
+}
+
+#[trace("TC-1269", "FR-109-AC-13", "FR-109-AC-17", "FR-107-AC-23")]
+#[test]
+fn observed_undefined_only_does_not_treat_mapped_false_as_native_boolean() {
+    let body = "only(n in M::all_nodes: true implies true)";
+    let chain = &[("a", Some("b")), ("b", None)];
+    let ordinary = run_clause(request_with_body(body, chain)).unwrap();
+    assert_eq!(
+        ordinary.disposition.truth(),
+        Some(false),
+        "Only over two objects is a mapped undefined violation"
+    );
+    let observed =
+        run_clause_observed(request_with_body(body, chain), observation_limits()).unwrap();
+    assert_eq!(observed.disposition.truth(), ordinary.disposition.truth());
+    assert_eq!(
+        observed.consequent_source_events,
+        ConsequentSourceEvents::Unavailable
+    );
+    same_usage(&observed.usage, &ordinary.usage);
+    assert_eq!(observed.witness, ordinary.witness);
 }
 
 #[trace("TC-1269", "FR-109-AC-17", "FR-107-AC-23")]
@@ -549,12 +613,18 @@ fn observed_limits_refuse_whole_expansion_and_preserve_legacy_small_budget() {
     }
 }
 
-#[trace("TC-1269", "FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+#[trace(
+    "TC-1269",
+    "FR-107-AC-21",
+    "FR-107-AC-22",
+    "FR-107-AC-23",
+    "FR-109-AC-17"
+)]
 #[test]
 fn observed_source_and_admitted_package_share_native_recording() {
-    let body = "forall(n in seq(i in 0 .. 2: i): n = 0 implies true)";
+    let body = "forall(n in M::all_nodes: n = self implies true)";
     let request = request_with_body(body, &[("a", None)]);
-    let text = unit_and_packages().0.replace(NO_CYCLE_BODY, body);
+    let text = event_unit(body);
     let compiled = compose(
         source(),
         "clause-run.native",
@@ -644,6 +714,31 @@ fn observed_source_and_admitted_package_share_native_recording() {
     assert!(
         short.consequent_observation().unwrap().events().is_err(),
         "a non-Boolean native stop never advertises a complete stream"
+    );
+    let recording_only = ConsequentObservationLimits {
+        retained_bytes: 1_000_000,
+        work_units: 4,
+    };
+    let mut recording_meter = Meter::new(default_accounting(100_000));
+    let recording = package
+        .evaluate_clause_observed(&name, &observations, &mut recording_meter, recording_only)
+        .unwrap();
+    assert_eq!(
+        recording
+            .consequent_observation()
+            .unwrap()
+            .events()
+            .expect("one context, one pending task and two implication actions fit four units")
+            .len(),
+        1
+    );
+    let converted =
+        run_clause_observed(request_with_body(body, &[("a", None)]), recording_only).unwrap();
+    assert_eq!(converted.disposition.truth(), Some(true));
+    assert_eq!(
+        converted.consequent_source_events,
+        ConsequentSourceEvents::Refused(ConsequentEventRefusal::ObservationLimit),
+        "output conversion draws on the remaining native observation allowance"
     );
 }
 

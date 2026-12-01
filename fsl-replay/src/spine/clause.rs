@@ -1828,9 +1828,11 @@ pub fn run_clause_observed(
         false,
         None,
         None,
-        None,
+        ClauseObservers {
+            retain_source_map: None,
+            consequent_limits: Some(limits),
+        },
         &mut binding,
-        Some(limits),
     )?;
     report.binding = binding;
     Ok(report)
@@ -1946,9 +1948,11 @@ fn run_clause_reading_with_source_map(
         valuation,
         function_modes,
         behaviours,
-        retain_source_map,
+        ClauseObservers {
+            retain_source_map,
+            consequent_limits: None,
+        },
         &mut binding,
-        None,
     )?;
     report.binding = binding;
     Ok(report)
@@ -1956,6 +1960,11 @@ fn run_clause_reading_with_source_map(
 
 /// The run of one request from its unit's source; `binding` is set once the
 /// unit has compiled.
+struct ClauseObservers<'capture> {
+    retain_source_map: Option<&'capture mut dyn FnMut(&fsl_package::Emission)>,
+    consequent_limits: Option<ConsequentObservationLimits>,
+}
+
 #[ix_trace_rs::implements("NFR-141-AC-10")]
 #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-6")]
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
@@ -1965,10 +1974,13 @@ fn run_compiling(
     valuation: bool,
     function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
     behaviours: Option<(&DocumentRef, usize)>,
-    mut retain_source_map: Option<&mut dyn FnMut(&fsl_package::Emission)>,
+    observers: ClauseObservers<'_>,
     binding: &mut Option<Box<RunBinding>>,
-    consequent_limits: Option<ConsequentObservationLimits>,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
+    let ClauseObservers {
+        mut retain_source_map,
+        consequent_limits,
+    } = observers;
     let unit = request.source.unit();
     if unit.bytes.is_empty() {
         return Err(ClauseRunRefusal::EmptySource);
@@ -3364,7 +3376,11 @@ pub(crate) fn check_clause_admitted(
                 )
             ) {
                 if let Some(observation) = evaluation.take_consequent_observation() {
-                    consequent_source_events = observed_source_events(graph, observation);
+                    consequent_source_events = if evaluation.completed_boolean().is_some() {
+                        observed_source_events(graph, observation)
+                    } else {
+                        ConsequentSourceEvents::Unavailable
+                    };
                 }
             }
             match derive_separating_witness(graph, clause, &evaluation) {

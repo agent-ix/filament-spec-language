@@ -91,6 +91,17 @@ pub struct ClauseEvaluation {
 }
 
 impl ClauseEvaluation {
+    /// The actual completed native Boolean, before any public outcome mapping.
+    /// Undefined, refused and incomplete evaluations have no Boolean here.
+    #[implements("FR-107-AC-23", "FR-109-AC-17")]
+    pub fn completed_boolean(&self) -> Option<bool> {
+        match &self.evaluation.outcome {
+            filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+                Value::Boolean(value),
+            )) => Some(*value),
+            _ => None,
+        }
+    }
     /// The requested native consequent observation; absent for ordinary runs.
     #[implements("FR-107-AC-21", "FR-107-AC-22")]
     pub fn consequent_observation(&self) -> Option<&super::super::ConsequentObservation> {
@@ -105,24 +116,20 @@ impl ClauseEvaluation {
     #[implements("FR-107-AC-23")]
     pub(crate) fn new(
         evaluation: Evaluation,
-        mut trail: Trail,
+        trail: Trail,
         receiver_path: Option<RuntimeValuePath>,
     ) -> Self {
-        if let Some(observation) = trail.consequents.as_mut() {
-            if !matches!(
-                &evaluation.outcome,
-                filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(_)
-                ))
-            ) {
-                observation.fail(super::super::ConsequentObservationRefusal::Decision);
-            }
-        }
-        Self {
+        let mut evaluated = Self {
             evaluation,
             trail,
             receiver_path,
+        };
+        if evaluated.completed_boolean().is_none() {
+            if let Some(observation) = evaluated.trail.consequents.as_mut() {
+                observation.fail(super::super::ConsequentObservationRefusal::Decision);
+            }
         }
+        evaluated
     }
 
     /// FR-107 "The receiver path": the path of `self` under the clause's

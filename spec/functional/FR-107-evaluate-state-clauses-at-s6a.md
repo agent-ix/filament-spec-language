@@ -97,9 +97,11 @@ admit its logical owned bytes: Rust array capacity (including unused slots)
 plus copied identity-role and source-reference bytes; shared admitted backing
 is counted only by its retained handle. Bounded operand traversal SHALL use
 the existing nonallocating checked/reader child visitor, stopping before an
-unadmitted edge. Before each native observation action and each
-skipped-subtree node/edge is visited
-it SHALL admit one observation work unit. Cumulative admitted bytes bound
+unadmitted edge. The observer SHALL admit one work unit before each context
+creation, implication append/settlement, queued observation task, skipped
+subtree root/node/edge, shared output arena, converted output event, and source
+owner traversal root/node/edge. Restoring an already recorded parent context
+is structural bookkeeping and makes no observation charge. Cumulative admitted bytes bound
 both retained and temporary observation data; released bytes are not refunded.
 Event conversion SHALL draw on the same remaining byte/work allowance.
 Observation code SHALL check arithmetic and use fallible growth. Exhaustion,
