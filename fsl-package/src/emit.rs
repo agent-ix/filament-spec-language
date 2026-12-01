@@ -5146,6 +5146,7 @@ fn checked_term_data(
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     source_keys: &SourceDeclarationKeys,
+    canonical_keys: &[NodeKey],
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
     meter: &mut OutputMeter,
     use_budget: &mut impl use_locations::UseProducerBudget,
@@ -5179,6 +5180,8 @@ fn checked_term_data(
     term_data.use_locations = Some(use_locations::checked_use_locations(
         graph,
         producer_node_ids,
+        nodes,
+        canonical_keys,
         source_map,
         regions,
         meter,
@@ -9027,7 +9030,7 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::Inspection));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Index));
-    let emitted_node_ids = write_index_segments(
+    let (emitted_node_ids, canonical_keys) = write_index_segments(
         ids,
         &mut nodes,
         &mut source_map,
@@ -9107,6 +9110,7 @@ fn emit_package_nodes(
         &nodes,
         &source_map,
         &source_keys,
+        &canonical_keys,
         &regions,
         &mut meter,
         &mut use_budget,
@@ -12229,7 +12233,7 @@ fn write_index_segments(
     schedulability_rows: &mut [filament_contract_model::CheckedSchedulabilityClaimRow],
     foreign: &ForeignNodes,
     probe: &mut dyn EmitProbe,
-) -> Result<HashMap<NodeKey, CheckedNodeId>, EmitRefusal> {
+) -> Result<(HashMap<NodeKey, CheckedNodeId>, Vec<NodeKey>), EmitRefusal> {
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let is_operand = |segment: &Segment| matches!(segment, Segment::Node(_));
     // Retain the encoder's original operand keys. Rebuilding an independent
@@ -12422,7 +12426,7 @@ fn write_index_segments(
     }
     #[cfg(feature = "test-support")]
     probe.event(EmitProbeEvent::WriteIndexDiagnostics(diagnostics));
-    Ok(graph_wire)
+    Ok((graph_wire, graph_keys))
 }
 
 /// The inverse of [`write_index_segments`] over an admitted package's nodes:

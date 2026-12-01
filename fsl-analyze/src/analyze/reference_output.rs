@@ -14,7 +14,7 @@ pub(crate) struct StatisticalOutput {
     pub(crate) transition: Option<fsl_replay::ReferenceOutput>,
 }
 
-pub(super) fn identity_limits(limits: &super::AnalyzeLimits) -> IdentityLimits {
+pub(crate) fn identity_limits(limits: &super::AnalyzeLimits) -> IdentityLimits {
     IdentityLimits {
         input_bytes: limits
             .engines

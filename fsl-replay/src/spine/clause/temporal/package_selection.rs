@@ -315,41 +315,62 @@ fn evaluate_snapshots(
     } = trace
     {
         let evaluator_clause = clause.evaluator_view();
-        fsl_eval::temporal::evaluate_package_timed_for_use(
-            input.evaluator,
-            &evaluator_clause,
-            key,
-            positions,
-            (
-                prefix
-                    .iter()
-                    .chain(repeat)
-                    .map(|p| p.stamp.clone())
-                    .collect(),
-                period.as_ref().map(|period| {
-                    (
-                        u64::try_from(prefix.len()).unwrap_or(u64::MAX),
-                        period.clone(),
-                    )
-                }),
-                through.clone(),
+        let timing = (
+            prefix
+                .iter()
+                .chain(repeat)
+                .map(|p| p.stamp.clone())
+                .collect(),
+            period.as_ref().map(|period| {
+                (
+                    u64::try_from(prefix.len()).unwrap_or(u64::MAX),
+                    period.clone(),
+                )
+            }),
+            through.clone(),
+        );
+        match context.native_join_budget.as_ref() {
+            Some(shared) => fsl_eval::temporal::evaluate_package_timed_for_use(
+                input.evaluator,
+                &evaluator_clause,
+                key,
+                positions,
+                timing,
+                &mut meter,
+                &context.claim,
+                shared,
             ),
-            &mut meter,
-            &context.claim,
-            context.budget_owner()?,
-        )
+            None => fsl_eval::temporal::evaluate_package_timed(
+                input.evaluator,
+                &evaluator_clause,
+                key,
+                positions,
+                timing,
+                &mut meter,
+            ),
+        }
     } else {
         let evaluator_clause = clause.evaluator_view();
-        evaluate_package_positions_decisive_for_use(
-            input.evaluator,
-            &evaluator_clause,
-            key,
-            positions,
-            shape,
-            &mut meter,
-            &context.claim,
-            context.budget_owner()?,
-        )
+        match context.native_join_budget.as_ref() {
+            Some(shared) => evaluate_package_positions_decisive_for_use(
+                input.evaluator,
+                &evaluator_clause,
+                key,
+                positions,
+                shape,
+                &mut meter,
+                &context.claim,
+                shared,
+            ),
+            None => fsl_eval::temporal::evaluate_package_positions_decisive(
+                input.evaluator,
+                &evaluator_clause,
+                key,
+                positions,
+                shape,
+                &mut meter,
+            ),
+        }
     };
     let inactive = observed.inactive;
     // FR-330 Outputs: a violation carries the decisive record of the atom the
@@ -360,6 +381,17 @@ fn evaluate_snapshots(
         Some(fsl_eval::temporal::HoldsStop::Use(reason)) => return Err(context.use_failure(reason)),
         Some(fsl_eval::temporal::HoldsStop::Refused { at, evaluation }) => {
             (context.refused(evaluation)?, Some(at.index()))
+        }
+        Some(fsl_eval::temporal::HoldsStop::RefusedUse {
+            at,
+            evaluation,
+            slot,
+        }) => (
+            context.refused_at_slot(evaluation, &slot)?,
+            Some(at.index()),
+        ),
+        Some(fsl_eval::temporal::HoldsStop::UseAt { failure, slot }) => {
+            return Err(context.use_failure_at_slot(failure, &slot));
         }
         stopped => super::package_disposition(stopped, observed.result, inactive),
     };
@@ -561,7 +593,11 @@ fn run_model(
             admitted,
         );
     };
-    let letters = match system.package_clause_letters_for_use(clause, &context.claim) {
+    let prepared_letters = match context.native_join_budget.as_ref() {
+        Some(_) => system.package_clause_letters_for_use(clause, &context.claim),
+        None => system.package_clause_letters(clause, key),
+    };
+    let letters = match prepared_letters {
         Ok(letters) => letters,
         Err(fsl_eval::simulation::model::LettersRefusal::ReferenceBindingsAdmission(failure)) => {
             return stopped(ClauseDisposition::Admit(failure), admitted);
@@ -686,15 +722,13 @@ pub(super) fn decisive_over(
         clause: context.key.clone(),
         position: atom.atom.index(),
     };
-    let evaluation = {
-        let mut budget =
-            context
-                .budget_owner()?
-                .lock()
-                .map_err(|_| PackageSelectionNotRead::Selection {
-                    member: "clause.selection.native_join_budget",
-                    reason: "the caller's original native join budget is unavailable".to_owned(),
-                })?;
+    let evaluation = if let Some(owner) = context.native_join_budget.as_ref() {
+        let mut budget = owner
+            .lock()
+            .map_err(|_| PackageSelectionNotRead::Selection {
+                member: "clause.selection.native_join_budget",
+                reason: "the caller's original native join budget is unavailable".to_owned(),
+            })?;
         context
             .package
             .evaluate_holds_traced_for_use(
@@ -718,6 +752,22 @@ pub(super) fn decisive_over(
                 fsl_eval::value::TemporalUseFailure::Use(reason) => {
                     DecisiveUseRefusal::Attribution(context.attribution(atom.atom.index(), reason))
                 }
+            })?
+    } else {
+        context
+            .package
+            .evaluate_holds_traced(
+                &named,
+                HoldsBinders {
+                    over,
+                    captures: &[],
+                },
+                objects,
+                observation,
+                meter,
+            )
+            .map_err(|failure| {
+                DecisiveUseRefusal::Disposition(Box::new(super::package_call_disposition(failure)))
             })?
     };
     match &evaluation.evaluation.outcome {

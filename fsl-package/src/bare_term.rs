@@ -1682,9 +1682,9 @@ impl<'p> BarePackage<'p> {
         self.read_temporal_clause_form(claim, true)
     }
 
-    /// Candidate atom occurrences inside the explicitly selected claim's
-    /// declaration and native source. Structural sharing does not identify
-    /// a particular use; callers may compare supplied text, never pair ranks.
+    /// Select the same admitted whole-Formula use for a legacy caller whose
+    /// public contract has no native-join ledger. This is an unmetered metadata
+    /// read, not a new finite allowance or a second association validator.
     pub fn temporal_atom_sources(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -1693,55 +1693,55 @@ impl<'p> BarePackage<'p> {
         Vec<crate::occurrence_source::OccurrenceSource>,
         crate::occurrence_source::OccurrenceSourceRefusal,
     > {
-        use crate::occurrence_source::{occurrence_source, OccurrenceSourceRefusal};
-        use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
+        use crate::occurrence_source::{OccurrenceSource, OccurrenceSourceRefusal};
+        use filament_contract_model::{CheckedOccurrenceRole, CheckedUseLocationSlot};
+        if claim.origin().role().as_str() != "claim" {
+            return Err(OccurrenceSourceRefusal::UnknownOccurrence);
+        }
         let package = self.package();
         let node = self
             .temporal_clause_semantic_node(claim.node())
             .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?;
         let view = temporal_subject(package, &node.node_id)
             .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?;
-        let row = view
-            .name_row_of(&crate::checked_views::ClauseOccurrence {
-                node: node.node_id.clone(),
-                role: CheckedOccurrenceRole::Claim,
-                ordinal: claim.origin().ordinal(),
+        view.name_row_of(&crate::checked_views::ClauseOccurrence {
+            node: node.node_id.clone(),
+            role: CheckedOccurrenceRole::Claim,
+            ordinal: claim.origin().ordinal(),
+        })
+        .ok_or(OccurrenceSourceRefusal::UnknownOccurrence)?;
+        let visit =
+            u64::try_from(position).map_err(|_| OccurrenceSourceRefusal::UnknownOccurrence)?;
+        let rows = package
+            .checked_term_data()
+            .and_then(|data| data.use_locations.as_ref())
+            .ok_or(OccurrenceSourceRefusal::Use(
+                filament_contract_model::CheckedUseLocationReadError::Unavailable,
+            ))?;
+        let row = rows
+            .iter()
+            .find(|row| {
+                row.root.declaration == node.node_id
+                    && row.root.occurrence == claim.origin().ordinal()
+                    && row.root.slot == CheckedUseLocationSlot::Formula
+                    && row.visit == visit
             })
-            .ok_or(OccurrenceSourceRefusal::UnknownOccurrence)?;
-        let atom = view
-            .formula_graph()
-            .get(position)
-            .filter(|entry| entry.kind() == Some(FormulaOperation::Holds))
-            .ok_or(OccurrenceSourceRefusal::UnknownOccurrence)?;
-        let declaration = crate::checked_v2::source_region(&row.declaration_region)
+            .ok_or(OccurrenceSourceRefusal::Use(
+                filament_contract_model::CheckedUseLocationReadError::MissingRow,
+            ))?;
+        let application = self
+            .node_key(&row.application)
+            .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
+        let region = crate::checked_v2::source_region(&row.region)
             .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?;
-        let mut candidates = Vec::new();
-        for entry in package.source_map().iter().filter(|entry| {
-            entry.node_id == *atom.node && entry.role == CheckedOccurrenceRole::Expression
-        }) {
-            for region in &entry.regions {
-                let region = crate::checked_v2::source_region(region)
-                    .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?;
-                if region.source() == declaration.source()
-                    && region.start() >= declaration.start()
-                    && region.end() <= declaration.end()
-                {
-                    candidates.push(occurrence_source(
-                        package,
-                        atom.node,
-                        &CheckedOccurrence {
-                            role: entry.role.clone(),
-                            ordinal: entry.ordinal,
-                        },
-                        Some(&region),
-                    )?);
-                }
-            }
-        }
-        if candidates.is_empty() {
-            return Err(OccurrenceSourceRefusal::MissingRegion);
-        }
-        Ok(candidates)
+        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
+            application,
+            filament_exact::Origin::new(
+                filament_exact::Role::new(crate::checked_v2::role_spelling(&row.occurrence.role)),
+                row.occurrence.ordinal,
+            ),
+        );
+        Ok(vec![OccurrenceSource { occurrence, region }])
     }
 
     /// Visit the whole atom's original Formula row at its raw formula position.

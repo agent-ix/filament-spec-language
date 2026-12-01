@@ -4,8 +4,7 @@
 use filament_contract_model::{
     CheckedNodeId, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
 };
-use filament_exact::{Cancel, NodeKey};
-use fsl_semantics::check::wire_id::{StructuralKeyMaterializationError, StructuralKeys};
+use filament_exact::Cancel;
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
 use ix_trace_rs::implements;
 
@@ -14,7 +13,6 @@ use super::{EmitLimits, EmitRefusal};
 
 pub(super) struct UseEmissionBudget<'a> {
     ledger: NativeJoinBudget,
-    keys: StructuralKeys,
     cancel: &'a Cancel,
 }
 
@@ -26,7 +24,6 @@ impl<'a> UseEmissionBudget<'a> {
                 limits.use_location_work_units,
                 limits.use_location_storage,
             ),
-            keys: StructuralKeys::default(),
             cancel,
         }
     }
@@ -188,6 +185,7 @@ fn native_locus(locus: SourceUseLocus) -> NativeJoinLocus {
             SourceUseLocus::Record(_) => "use_locations.record",
             SourceUseLocus::SourceMap(_) => "use_locations.source_map",
             SourceUseLocus::OutputRow(_) => "use_locations.output_row",
+            SourceUseLocus::CanonicalNode(_) => "use_locations.canonical_node",
         },
     }
 }
@@ -217,32 +215,6 @@ impl SourceUseBudget for UseEmissionBudget<'_> {
 }
 
 impl UseProducerBudget for UseEmissionBudget<'_> {
-    #[implements("FR-531-AC-68")]
-    fn source_key(
-        &mut self,
-        node: &CheckedNodeId,
-        locus: SourceUseLocus,
-    ) -> Result<NodeKey, EmitRefusal> {
-        self.poll()?;
-        let key = self
-            .keys
-            .try_key(node, &mut self.ledger, native_locus(locus))
-            .map_err(|error| match error {
-                StructuralKeyMaterializationError::Budget { denied, .. } => self.denied(
-                    crate::NativeRowError::exhausted(denied, &self.ledger),
-                    locus,
-                ),
-                StructuralKeyMaterializationError::Wire(_) => {
-                    EmitRefusal::UseLocationInvariant { locus: Some(locus) }
-                }
-                StructuralKeyMaterializationError::Allocation(source) => {
-                    EmitRefusal::UseLocationKeyAllocation { source, locus }
-                }
-            })?;
-        self.poll()?;
-        Ok(key)
-    }
-
     #[implements("FR-531-AC-68")]
 
     fn node_copy(

@@ -4179,6 +4179,7 @@ fn package_clause_selections_timed_samples_match_source() {
     "FR-283-AC-19",
     "FR-531-AC-65",
     "FR-531-AC-66",
+    "FR-531-AC-70",
     "FR-267-AC-42"
 )]
 fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes() {
@@ -4543,6 +4544,44 @@ fn package_window_adapter_controls(
         full.disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })
     ));
+    let before_legacy = {
+        let owner = native_join_budget.lock().unwrap();
+        (owner.consumed(), owner.read_storage_consumed())
+    };
+    let legacy = replay::run_package_sampled_authenticated(
+        &replay::PackageSampledRequest {
+            package: &bare,
+            sources: &sources,
+            ledger: None,
+            progress_capacity: limits.progress.covered_positions,
+            evaluator: (&bare).into(),
+            name: "StampedPulse",
+            clause: Some((&source_clause, &key)),
+            types: model.input().types,
+            trace: &trace,
+            accounting,
+        },
+        package,
+    )
+    .expect("the legacy no-ledger entry keeps its supported native result");
+    let after_legacy = {
+        let owner = native_join_budget.lock().unwrap();
+        (owner.consumed(), owner.read_storage_consumed())
+    };
+    assert_eq!(
+        after_legacy, before_legacy,
+        "the no-ledger entry cannot consume or replace an unrelated original owner"
+    );
+    assert_eq!(
+        replay::write_clause_run_result(&legacy).unwrap(),
+        replay::write_clause_run_result(&full).unwrap(),
+        "the complete native result agrees with the explicit original-ledger entry"
+    );
+    let legacy_window = legacy.finite_window.as_ref().unwrap();
+    let full_window = full.finite_window.as_ref().unwrap();
+    assert_eq!(legacy_window.support, full_window.support);
+    assert_eq!(legacy_window.atom_regions, expected_regions);
+    assert_eq!(legacy_window.atom_regions, full_window.atom_regions);
     // FR-267 "Run identity wire": both library producers over the admitted
     // package bind it, and the claim they drove.
     let bound = full.binding.as_deref().expect("the sampled run binds");

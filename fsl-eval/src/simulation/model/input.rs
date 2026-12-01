@@ -4194,6 +4194,22 @@ mod tests {
         assert_eq!(clauses.len(), 2);
         assert_eq!(clauses[0].identity(), clauses[1].identity());
         assert_ne!(clauses[0].claim(), clauses[1].claim());
+        let filament_exact::ValueType::Composite(declaration) = &clauses[0].clause().over().1
+        else {
+            panic!("the actual checked over parameter names Sample");
+        };
+        let over = checked
+            .graph()
+            .evaluator_scope()
+            .types()
+            .record(
+                declaration.clone(),
+                vec![(
+                    "ok",
+                    filament_exact::FieldValue::Present(Value::Boolean(false)),
+                )],
+            )
+            .expect("the original type owner admits the Sample fixture");
         let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
         let mut joins = fsl_package::NativeJoinBudget::new(0, 0);
         let accounting = filament_exact::ScalarLimits {
@@ -4220,7 +4236,7 @@ mod tests {
                 let evaluation = checked
                     .evaluate_holds_for_use(
                         &atom,
-                        Value::Boolean(false),
+                        over.clone(),
                         &[],
                         &objects,
                         &mut meter,
@@ -4234,10 +4250,31 @@ mod tests {
                         Value::Boolean(true)
                     ))
                 ));
+                // Completed evaluations carry no failure locus. Exercise the
+                // same use's first unpaid primitive to observe its real site.
+                let mut stopped_meter = Meter::new(filament_exact::ScalarLimits {
+                    work_units: 0,
+                    ..accounting
+                });
+                let stopped = checked
+                    .evaluate_holds_for_use(
+                        &atom,
+                        over.clone(),
+                        &[],
+                        &objects,
+                        &mut stopped_meter,
+                        &claim,
+                        &mut joins,
+                    )
+                    .expect("the source callback retains its original accounting stop");
+                assert!(matches!(
+                    stopped.outcome,
+                    filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(_))
+                ));
                 locations.push(
-                    evaluation
-                        .location
-                        .expect("each written comparison has its own source location"),
+                    stopped.location.expect(
+                        "the first unpaid written primitive retains its actual source site",
+                    ),
                 );
             }
         }
@@ -4260,7 +4297,7 @@ mod tests {
             matches!(
                 checked.evaluate_holds_for_use(
                     &atom,
-                    Value::Boolean(false),
+                    over.clone(),
                     &[],
                     &objects,
                     &mut meter,

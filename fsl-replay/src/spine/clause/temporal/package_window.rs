@@ -74,6 +74,22 @@ impl<'a, 'p> Context<'a, 'p> {
                 reason: "the selected clause has no admitted name row".to_owned(),
             })?;
         let selected = claim(row.occurrence);
+        let declaration_node = package.temporal_clause_node(key).map_err(|_| {
+            Self::failure(
+                &selected,
+                None,
+                OccurrenceSourceRefusal::UnknownNode,
+                "/request/package/temporal_clause_names".to_owned(),
+            )
+        })?;
+        if row.declaration != *declaration_node {
+            return Err(Self::failure(
+                &selected,
+                None,
+                OccurrenceSourceRefusal::UnknownOccurrence,
+                "/request/package/temporal_clause_names".to_owned(),
+            ));
+        }
         let region = &row.declaration_region;
         let source = RawSourceRef::new(
             region.source.authority.as_ref(),
@@ -133,30 +149,16 @@ impl<'a, 'p> Context<'a, 'p> {
         atom: usize,
         reason: impl Into<UseSourceRefusal>,
     ) -> PackageSelectionNotRead {
-        let pointer = self
-            .package
-            .temporal_clause_node(self.key)
-            .ok()
-            .and_then(|id| {
-                fsl_package::checked_views::temporal_subject(self.package.package(), id).ok()
-            })
-            .and_then(|view| {
-                view.formula_graph()
-                    .get(atom)
-                    .map(|entry| entry.node.clone())
-            })
-            .map(|id| {
-                let rows = self.package.package().source_map();
-                match rows.iter().position(|entry| {
-                    entry.node_id == id
-                        && entry.role == filament_contract_model::CheckedOccurrenceRole::Expression
-                }) {
-                    Some(index) => format!("/request/package/source_map/{index}/regions"),
-                    None => format!("/request/package/source_map/{}", rows.len()),
-                }
-            })
-            .unwrap_or_else(|| "/request/package/temporal_clause_names".to_owned());
-        Self::failure(&self.claim, Some(atom), reason, pointer)
+        let mut failure = Self::failure(
+            &self.claim,
+            Some(atom),
+            reason,
+            "/request/package/checked_term_data/use_locations".to_owned(),
+        );
+        if let PackageSelectionNotRead::Attribution(attribution) = &mut failure {
+            attribution.slot = Some(filament_contract_model::CheckedUseLocationSlot::Formula);
+        }
+        failure
     }
 
     pub(super) fn budget_owner(
@@ -202,6 +204,32 @@ impl<'a, 'p> Context<'a, 'p> {
         slot: &filament_contract_model::CheckedUseLocationSlot,
     ) -> Result<Option<fsl_package::BareClauseTerm>, PackageSelectionNotRead> {
         use filament_contract_model::CheckedUseLocationSlot as Slot;
+        if self.native_join_budget.is_none() {
+            let selected = match slot {
+                Slot::Holds { formula_ordinal } => {
+                    let position = usize::try_from(*formula_ordinal).map_err(|_| {
+                        self.use_failure_at_slot(UseSourceRefusal::SizeOverflow, slot)
+                    })?;
+                    self.package.project_holds(self.key, position).map(Some)
+                }
+                Slot::ActivationGuard => self.package.project_guard(self.key),
+                Slot::Capture { index } => {
+                    let index = usize::try_from(*index).map_err(|_| {
+                        self.use_failure_at_slot(UseSourceRefusal::SizeOverflow, slot)
+                    })?;
+                    self.package.project_capture(self.key, index).map(Some)
+                }
+                _ => {
+                    return Err(self.use_failure_at_slot(
+                        OccurrenceSourceRefusal::UnknownOccurrence.into(),
+                        slot,
+                    ))
+                }
+            };
+            return selected.map_err(|_| {
+                self.use_failure_at_slot(OccurrenceSourceRefusal::UnknownNode.into(), slot)
+            });
+        }
         let mut budget =
             self.budget_owner()?
                 .lock()
@@ -294,6 +322,20 @@ impl<'a, 'p> Context<'a, 'p> {
         atom: usize,
         mut visit: impl FnMut(fsl_package::occurrence_source::OccurrenceSource) -> bool,
     ) -> Result<usize, PackageSelectionNotRead> {
+        if self.native_join_budget.is_none() {
+            let sources = self
+                .package
+                .temporal_atom_sources(&self.claim, atom)
+                .map_err(|reason| self.attribution(atom, reason))?;
+            let mut count = 0;
+            for source in sources {
+                count += 1;
+                if !visit(source) {
+                    break;
+                }
+            }
+            return Ok(count);
+        }
         let budget =
             self.native_join_budget
                 .as_ref()
@@ -364,64 +406,19 @@ impl<'a, 'p> Context<'a, 'p> {
         &self,
         position: usize,
     ) -> Result<fsl_package::BareClauseTerm, PackageSelectionNotRead> {
-        let owner =
-            self.native_join_budget
-                .as_ref()
-                .ok_or_else(|| PackageSelectionNotRead::Selection {
-                    member: "clause.selection.native_join_budget",
-                    reason: "the caller did not supply its original native join budget".to_owned(),
-                })?;
-        let mut budget = owner
-            .lock()
-            .map_err(|_| PackageSelectionNotRead::Selection {
-                member: "clause.selection.native_join_budget",
-                reason: "the caller's original native join budget is unavailable".to_owned(),
-            })?;
-        self.package
-            .project_holds_for_use(&self.claim, position, &mut budget)
-            .map_err(|failure| match failure {
-                fsl_package::BareUseProjectionRefusal::Use(reason) => {
-                    self.attribution(position, reason)
-                }
-                fsl_package::BareUseProjectionRefusal::Selection(_) => {
-                    self.attribution(position, OccurrenceSourceRefusal::UnknownNode)
-                }
-            })
+        let formula_ordinal = u64::try_from(position)
+            .map_err(|_| self.use_failure(UseSourceRefusal::SizeOverflow))?;
+        let slot = filament_contract_model::CheckedUseLocationSlot::Holds { formula_ordinal };
+        self.project_at_slot(&slot)?.ok_or_else(|| {
+            self.use_failure_at_slot(OccurrenceSourceRefusal::UnknownOccurrence.into(), &slot)
+        })
     }
 
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub(super) fn project_guard(
         &self,
     ) -> Result<Option<fsl_package::BareClauseTerm>, PackageSelectionNotRead> {
-        let owner =
-            self.native_join_budget
-                .as_ref()
-                .ok_or_else(|| PackageSelectionNotRead::Selection {
-                    member: "clause.selection.native_join_budget",
-                    reason: "the caller did not supply its original native join budget".to_owned(),
-                })?;
-        let mut budget = owner
-            .lock()
-            .map_err(|_| PackageSelectionNotRead::Selection {
-                member: "clause.selection.native_join_budget",
-                reason: "the caller's original native join budget is unavailable".to_owned(),
-            })?;
-        self.package
-            .project_guard_for_use(&self.claim, &mut budget)
-            .map_err(|failure| match failure {
-                fsl_package::BareUseProjectionRefusal::Use(reason) => Self::failure(
-                    &self.claim,
-                    None,
-                    reason,
-                    "/request/package/checked_term_data/use_locations".to_owned(),
-                ),
-                fsl_package::BareUseProjectionRefusal::Selection(_) => Self::failure(
-                    &self.claim,
-                    None,
-                    OccurrenceSourceRefusal::UnknownNode,
-                    "/request/package/checked_term_data/use_locations".to_owned(),
-                ),
-            })
+        self.project_at_slot(&filament_contract_model::CheckedUseLocationSlot::ActivationGuard)
     }
 
     pub fn classes(&self) -> Result<Vec<usize>, PackageSelectionNotRead> {
@@ -511,21 +508,37 @@ impl<'a, 'p> Context<'a, 'p> {
         classes: &[usize],
         meter: &mut Meter,
     ) -> Result<WindowRun, PackageSelectionNotRead> {
-        let observed = fsl_eval::temporal::evaluate_package_finite_window_for_use(
-            self.evaluator,
-            &self.evaluator_clause,
-            self.key,
-            positions,
-            trace,
-            fsl_eval::temporal::WindowValuations {
-                absent,
-                classes,
-                silent_from,
-            },
-            meter,
-            &self.claim,
-            self.budget_owner()?,
-        );
+        let observed = if let Some(budget) = self.native_join_budget.as_ref() {
+            fsl_eval::temporal::evaluate_package_finite_window_for_use(
+                self.evaluator,
+                &self.evaluator_clause,
+                self.key,
+                positions,
+                trace,
+                fsl_eval::temporal::WindowValuations {
+                    absent,
+                    classes,
+                    silent_from,
+                },
+                meter,
+                &self.claim,
+                budget.as_ref(),
+            )
+        } else {
+            fsl_eval::temporal::evaluate_package_finite_window(
+                self.evaluator,
+                &self.evaluator_clause,
+                self.key,
+                positions,
+                trace,
+                fsl_eval::temporal::WindowValuations {
+                    absent,
+                    classes,
+                    silent_from,
+                },
+                meter,
+            )
+        };
         let undefined = observed.undefined;
         if let Some(stop) = observed.stopped {
             return match stop {
@@ -864,16 +877,27 @@ pub(super) fn run(
                     member: "clause.selection.trace",
                     reason: "the progressed trace has a finite shape".to_owned(),
                 })?;
-            let mut observed = fsl_eval::temporal::evaluate_package_positions_decisive_for_use(
-                context.evaluator,
-                &context.evaluator_clause,
-                context.key,
-                positions,
-                shape,
-                meter,
-                &context.claim,
-                context.budget_owner()?,
-            );
+            let mut observed = if let Some(budget) = context.native_join_budget.as_ref() {
+                fsl_eval::temporal::evaluate_package_positions_decisive_for_use(
+                    context.evaluator,
+                    &context.evaluator_clause,
+                    context.key,
+                    positions,
+                    shape,
+                    meter,
+                    &context.claim,
+                    budget.as_ref(),
+                )
+            } else {
+                fsl_eval::temporal::evaluate_package_positions_decisive(
+                    context.evaluator,
+                    &context.evaluator_clause,
+                    context.key,
+                    positions,
+                    shape,
+                    meter,
+                )
+            };
             let search = match observed.stopped.take() {
                 Some(HoldsStop::Use(reason)) => return Err(context.use_failure(reason)),
                 Some(HoldsStop::UseAt { failure, slot }) => {
