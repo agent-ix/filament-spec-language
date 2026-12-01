@@ -153,6 +153,7 @@ impl BoundedMonitor {
         self.atom
     }
 
+    #[implements("FR-1051-AC-25", "FR-201-AC-13")]
     pub(super) fn horizon(&self) -> u64 {
         match self.shape {
             Shape::Eventually(horizon) | Shape::Always(horizon) => horizon,
@@ -404,6 +405,7 @@ fn nested_context(atom: FormulaNodeId) -> Result<Vec<u8>, MonitorError> {
     canonical(&value)
 }
 
+#[implements("FR-338-AC-4")]
 fn canonical(value: &Value) -> Result<Vec<u8>, MonitorError> {
     quire_canonical::to_vec(
         value,

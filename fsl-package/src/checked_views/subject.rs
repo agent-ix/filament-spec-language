@@ -561,7 +561,7 @@ pub fn temporal_subject<'p>(
 }
 
 /// The same bounded formula walk for a hyper clause's body wrapper.
-#[implements("FR-940-AC-39", "FR-940-AC-58")]
+#[implements("FR-940-AC-16", "FR-940-AC-17")]
 pub(super) fn formula_graph_of<'p>(
     package: &'p CheckedPackageV2,
     root: &CheckedNodeId,
@@ -571,7 +571,7 @@ pub(super) fn formula_graph_of<'p>(
 
 /// The shared bounded syntax walk, retaining the expression node of each
 /// `holds` use in the same pre-order as its formula arena.
-#[implements("FR-940-AC-39", "FR-940-AC-58")]
+#[implements("FR-940-AC-16", "FR-940-AC-17", "FR-940-AC-39", "FR-940-AC-58")]
 pub(crate) fn formula_graph_with_predicates<'p>(
     package: &'p CheckedPackageV2,
     root: &CheckedNodeId,
