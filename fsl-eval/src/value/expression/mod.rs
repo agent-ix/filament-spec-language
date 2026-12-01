@@ -54,7 +54,7 @@ pub(crate) use bare::{
 };
 pub(crate) use evaluate::reader_source::{
     package_constraint_reads, package_guard_reads, package_node_reads, package_operation_footprint,
-    package_term_reads, ProjectedClause,
+    package_slot_reads, package_term_reads, ProjectedClause,
 };
 use evaluate::{Machine, ReferenceOrigins};
 use filament_checked::model::hyper::StepRead;

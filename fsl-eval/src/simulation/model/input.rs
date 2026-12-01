@@ -2152,6 +2152,17 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         )
     }
 
+    /// FR-216-AC-6: an admitted protocol predicate's model reads over
+    /// every declaring-universe object, without specializing an over receiver.
+    fn package_protocol_slot_reads(
+        &self,
+        _model: &StateModel,
+        _name: &str,
+        _slot: &ProtocolSlot,
+    ) -> Result<BodyReads, ProtocolNodeReadError> {
+        Err(ProtocolNodeReadError::Footprint(NO_SOURCE_FOOTPRINT))
+    }
+
     /// FR-531: the exact identity row for one admitted package node.
     fn package_node_key(&self, _node: &CheckedNodeId) -> Option<NodeKey> {
         None
@@ -3874,6 +3885,25 @@ impl ModelEvaluator for BarePackage<'_> {
             &receivers,
         )
         .map_err(ProtocolNodeReadError::Footprint)
+    }
+
+    #[implements("FR-216-AC-6")]
+    fn package_protocol_slot_reads(
+        &self,
+        model: &StateModel,
+        name: &str,
+        slot: &ProtocolSlot,
+    ) -> Result<BodyReads, ProtocolNodeReadError> {
+        let selected = self.select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
+            slot.node.clone(), slot.member.clone(), slot.index,
+        ))?;
+        let projection = self.project_protocol_slot(&selected)?;
+        let parameters = selected.sources().iter()
+            .map(|source| (source.name().to_owned(), source.value_type().clone()))
+            .collect::<Vec<_>>();
+        let world = self.world()?;
+        crate::value::package_slot_reads(&projection, world.types(), model, name, &parameters)
+            .map_err(ProtocolNodeReadError::Footprint)
     }
 
     fn package_node_key(&self, node: &CheckedNodeId) -> Option<NodeKey> {

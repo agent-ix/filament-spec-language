@@ -362,3 +362,22 @@ pub(crate) fn package_node_reads(
         literals: fsl_semantics::source::footprint::reference_literals_of(root),
     })
 }
+
+/// FR-216-AC-6: model reads of an admitted protocol predicate, with every
+/// object binder ranging over its complete declaring universe.
+#[implements("FR-216-AC-6")]
+pub(crate) fn package_slot_reads(
+    projection: &fsl_package::ReaderProtocolProjection,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    model: &fsl_semantics::model::state::StateModel,
+    name: &str,
+    parameters: &[(String, ValueType)],
+) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintRefusal> {
+    let root = ReaderNode::root(projection);
+    Ok(BodyReads {
+        reads: fsl_semantics::source::footprint::derive_slot_reads_over(
+            types, model, name, parameters, root,
+        )?,
+        literals: fsl_semantics::source::footprint::reference_literals_of(root),
+    })
+}
