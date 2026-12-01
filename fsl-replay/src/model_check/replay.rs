@@ -3319,6 +3319,8 @@ pub struct ModelTraceRun {
     pub terminal_state: fsl_eval::simulation::StateKey,
     /// The original package call failure, before the letter engine boundary.
     pub call_failure: Option<filament_eval::CallFailure>,
+    /// The original exact-use projection failure, retained before letters drop.
+    pub use_failure: Option<fsl_package::occurrence_source::UseSourceRefusal>,
     /// What the FR-329 (or FR-328, for a finite prefix) evaluator returned.
     pub outcome: Result<TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
     /// The decisive atom of a violation, found on the same evaluator.
@@ -3447,6 +3449,7 @@ pub fn evaluate_model_trace(
         bound_over,
         terminal_state,
         call_failure: letters.take_call_failure(),
+        use_failure: letters.take_use_failure(),
         outcome,
         decisive,
         observation,

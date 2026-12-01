@@ -367,7 +367,7 @@ pub struct StructuralKeys {
 }
 
 /// Why a bounded structural-key conversion stopped.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum StructuralKeyMaterializationError {
     /// A reference is not a document-independent structural identity.
     #[error(transparent)]

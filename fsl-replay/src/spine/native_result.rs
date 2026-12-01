@@ -2336,7 +2336,14 @@ impl Disposition {
     ) -> Result<Self, NativeRunResultError> {
         let mut result = Self::new(value.stage(), Category::of(value.category()));
         result.truth = value.truth();
-        match value {
+        match value.semantic() {
+            ClauseDisposition::ConsumingSlot { .. } => {
+                unreachable!("semantic strips slot wrappers")
+            }
+            ClauseDisposition::UseSource { failure, .. } => {
+                let catalog = failure.catalog_code();
+                result.refusal = Some(RefusalRecord::new(catalog.code(), Some(catalog.cause())));
+            }
             ClauseDisposition::Compile(refusal) => {
                 let mut record = RefusalRecord::new(refusal.code().as_str(), refusal.cause());
                 record.locus = refusal.region().map(|region| {

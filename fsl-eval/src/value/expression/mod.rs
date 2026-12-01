@@ -897,6 +897,199 @@ pub struct HoldsAtom {
     pub position: usize,
 }
 
+/// An exact consuming-use projection or its unchanged evaluator call failed.
+#[derive(Debug, thiserror::Error)]
+pub enum TemporalUseFailure {
+    /// The evaluator's existing admission or execution failure.
+    #[error(transparent)]
+    Call(#[from] CallFailure),
+    /// The original consuming-use or native-accounting refusal.
+    #[error(transparent)]
+    Use(#[from] fsl_package::occurrence_source::UseSourceRefusal),
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn evaluate_holds_at_claim(
+    package: &CheckedPackage,
+    atom: &HoldsAtom,
+    over: Value,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    meter: &mut Meter,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+) -> Result<Evaluation, CallFailure> {
+    let (clause, condition, slots) = source_condition_for_use(package.graph(), atom, claim)?;
+    Machine::new(
+        package.graph().evaluator_scope(),
+        package.graph(),
+        objects,
+        meter,
+        package.graph().evaluator_dispatch_tables(),
+    )
+    .run(
+        condition.evaluator_node(),
+        slots,
+        holds_bindings(clause, over, captures),
+    )
+    .map_err(CallFailure::Fault)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn evaluate_model_holds_at_claim(
+    package: &CheckedPackage,
+    atom: &HoldsAtom,
+    over: Value,
+    absent_population: Option<&str>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    meter: &mut Meter,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+) -> Result<Evaluation, CallFailure> {
+    let (clause, condition, slots) = source_condition_for_use(package.graph(), atom, claim)?;
+    let reads = std::collections::BTreeMap::new();
+    let mut machine = Machine::with_pre(
+        package.graph().evaluator_scope(),
+        package.graph(),
+        objects,
+        None,
+        Some(&reads),
+        meter,
+        package.graph().evaluator_dispatch_tables(),
+    )
+    .with_reference_bindings(reference_bindings);
+    if let Some(population) = absent_population {
+        let Value::Reference(key) = &over else {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-125",
+                "absent-model-over-is-reference",
+            ))
+            .into());
+        };
+        machine = machine.with_absent_key(0, population.to_owned(), key.clone());
+        if clause.clause().trigger().is_some() {
+            machine = machine.with_absent_key(1, population.to_owned(), key.clone());
+        }
+    }
+    machine
+        .run(
+            condition.evaluator_node(),
+            slots,
+            holds_bindings(clause, over, captures),
+        )
+        .map_err(CallFailure::Fault)
+}
+
+/// Evaluate a source condition at its actual authored claim without a package join.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_holds_traced_at_claim(
+    package: &CheckedPackage,
+    atom: &HoldsAtom,
+    binders: HoldsBinders<'_>,
+    objects: &ObjectEnvironment,
+    observation: ObservationIdentity,
+    meter: &mut Meter,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+) -> Result<ClauseEvaluation, CallFailure> {
+    let HoldsBinders { over, captures } = binders;
+    let (clause, condition, slots) = source_condition_for_use(package.graph(), atom, claim)?;
+    // `over` is slot 0 and the condition's receiver: a value read from
+    // it is rooted at its declared object identity (FR-107 "The
+    // receiver path").
+    let subject = s6a::separation::ValuePathSubject::Object(over.clone());
+    let mut trail = s6a::separation::Trail::new(observation.clone(), None);
+    trail.receiver = Some(over.clone());
+    trail.bindings.push(Some(subject.clone()));
+    let (evaluation, trail) = Machine::new(
+        package.graph().evaluator_scope(),
+        package.graph(),
+        objects,
+        meter,
+        package.graph().evaluator_dispatch_tables(),
+    )
+    .with_trail(trail)
+    .run_traced(
+        condition.evaluator_node(),
+        slots,
+        holds_bindings(clause, Value::Reference(over.clone()), captures),
+    )
+    .map_err(CallFailure::Fault)?;
+    Ok(ClauseEvaluation::new(
+        evaluation,
+        trail,
+        Some(RuntimeValuePath {
+            observation,
+            subject,
+            steps: Vec::new(),
+        }),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn evaluate_guard_at_claim(
+    package: &CheckedPackage,
+    clause: &NodeKey,
+    over: Value,
+    objects: &ObjectEnvironment,
+    meter: &mut Meter,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+) -> Result<Evaluation, CallFailure> {
+    let (guard, slots) = source_clause_for_use(package.graph(), clause, claim)?
+        .guard()
+        .ok_or_else(|| CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause")))?;
+    Machine::new(
+        package.graph().evaluator_scope(),
+        package.graph(),
+        objects,
+        meter,
+        package.graph().evaluator_dispatch_tables(),
+    )
+    .run(guard.evaluator_node(), slots, vec![over.clone(), over])
+    .map_err(CallFailure::Fault)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn evaluate_model_guard_at_claim(
+    package: &CheckedPackage,
+    clause: &NodeKey,
+    over: Value,
+    absent_population: Option<&str>,
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    meter: &mut Meter,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+) -> Result<Evaluation, CallFailure> {
+    let (guard, slots) = source_clause_for_use(package.graph(), clause, claim)?
+        .guard()
+        .ok_or_else(|| CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause")))?;
+    let reads = std::collections::BTreeMap::new();
+    let mut machine = Machine::with_pre(
+        package.graph().evaluator_scope(),
+        package.graph(),
+        objects,
+        None,
+        Some(&reads),
+        meter,
+        package.graph().evaluator_dispatch_tables(),
+    )
+    .with_reference_bindings(reference_bindings);
+    if let Some(population) = absent_population {
+        let Value::Reference(key) = &over else {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-125",
+                "absent-model-over-is-reference",
+            ))
+            .into());
+        };
+        for slot in [0, 1] {
+            machine = machine.with_absent_key(slot, population.to_owned(), key.clone());
+        }
+    }
+    machine
+        .run(guard.evaluator_node(), slots, vec![over.clone(), over])
+        .map_err(CallFailure::Fault)
+}
+
 /// The most formula uses a pre-order walk of a source formula visits: the
 /// view's own bound (FR-515 `FormulaTooLarge`), so the source route names no
 /// atom the package's view could not list.
@@ -970,6 +1163,47 @@ fn source_clause<'g>(
                 "temporal-clause-resolved-by-package",
             ))
         })
+}
+
+fn source_clause_for_use<'g>(
+    graph: &'g fsl_semantics::CheckedGraph,
+    clause: &NodeKey,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+) -> Result<&'g fsl_semantics::source::TemporalClauseNode, CallFailure> {
+    graph
+        .temporal_clauses()
+        .iter()
+        .find(|node| {
+            node.identity() == *clause && claim.node() == clause && node.claim() == claim.origin()
+        })
+        .ok_or_else(|| {
+            CallFailure::Fault(InternalFault::new(
+                "FR-940",
+                "actual-temporal-claim-resolved",
+            ))
+        })
+}
+
+fn source_condition_for_use<'g>(
+    graph: &'g fsl_semantics::CheckedGraph,
+    atom: &HoldsAtom,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+) -> Result<
+    (
+        &'g fsl_semantics::source::TemporalClauseNode,
+        CheckedNode<'g>,
+        usize,
+    ),
+    CallFailure,
+> {
+    let clause = source_clause_for_use(graph, &atom.clause, claim)?;
+    let (condition, slots) = atom
+        .source_node(clause)
+        .and_then(|node| fsl_semantics::source::temporal_condition(clause, node.index()))
+        .ok_or_else(|| {
+            CallFailure::Fault(InternalFault::new("S6a", "holds-atom-resolved-by-clause"))
+        })?;
+    Ok((clause, condition, slots))
 }
 
 /// The source clause, checked condition and slot count of `atom`. A
@@ -1911,6 +2145,126 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure>;
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_holds_for_use(
+        &self,
+        atom: &HoldsAtom,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_holds(atom, over, captures, objects, meter)
+            .map_err(TemporalUseFailure::Call)
+    }
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_package_capture_for_use(
+        &self,
+        clause: &NodeKey,
+        index: usize,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_package_capture(clause, index, over, captures, objects, meter)
+            .map_err(TemporalUseFailure::Call)
+    }
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_model_holds_for_use(
+        &self,
+        atom: &HoldsAtom,
+        over: Value,
+        absent_population: Option<&str>,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_model_holds(
+            atom,
+            over,
+            absent_population,
+            captures,
+            objects,
+            reference_bindings,
+            meter,
+        )
+        .map_err(TemporalUseFailure::Call)
+    }
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_holds_traced_for_use(
+        &self,
+        atom: &HoldsAtom,
+        binders: HoldsBinders<'_>,
+        objects: &ObjectEnvironment,
+        observation: ObservationIdentity,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<ClauseEvaluation, TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_holds_traced(atom, binders, objects, observation, meter)
+            .map_err(TemporalUseFailure::Call)
+    }
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_guard(clause, over, objects, meter)
+            .map_err(TemporalUseFailure::Call)
+    }
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_model_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        absent_population: Option<&str>,
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_model_guard(
+            clause,
+            over,
+            absent_population,
+            objects,
+            reference_bindings,
+            meter,
+        )
+        .map_err(TemporalUseFailure::Call)
+    }
 
     /// FR-487 "Evaluating an atom": evaluate the condition of the `holds`
     /// atom `atom` of the hyper clause `clause`, with slot `k` bound from
@@ -3287,6 +3641,102 @@ impl CheckedPackageEvaluation for CheckedPackage {
         machine
             .run(guard.evaluator_node(), slots, vec![over.clone(), over])
             .map_err(CallFailure::Fault)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_holds_for_use(
+        &self,
+        atom: &HoldsAtom,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        _native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, TemporalUseFailure> {
+        evaluate_holds_at_claim(self, atom, over, captures, objects, meter, claim)
+            .map_err(TemporalUseFailure::Call)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_model_holds_for_use(
+        &self,
+        atom: &HoldsAtom,
+        over: Value,
+        absent_population: Option<&str>,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        _native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, TemporalUseFailure> {
+        evaluate_model_holds_at_claim(
+            self,
+            atom,
+            over,
+            absent_population,
+            captures,
+            objects,
+            reference_bindings,
+            meter,
+            claim,
+        )
+        .map_err(TemporalUseFailure::Call)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_holds_traced_for_use(
+        &self,
+        atom: &HoldsAtom,
+        binders: HoldsBinders<'_>,
+        objects: &ObjectEnvironment,
+        observation: ObservationIdentity,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        _native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<ClauseEvaluation, TemporalUseFailure> {
+        evaluate_holds_traced_at_claim(self, atom, binders, objects, observation, meter, claim)
+            .map_err(TemporalUseFailure::Call)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        _native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, TemporalUseFailure> {
+        evaluate_guard_at_claim(self, clause, over, objects, meter, claim)
+            .map_err(TemporalUseFailure::Call)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_model_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        absent_population: Option<&str>,
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        _native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, TemporalUseFailure> {
+        evaluate_model_guard_at_claim(
+            self,
+            clause,
+            over,
+            absent_population,
+            objects,
+            reference_bindings,
+            meter,
+            claim,
+        )
+        .map_err(TemporalUseFailure::Call)
     }
 
     fn evaluate_hyper_holds(

@@ -91,8 +91,19 @@ pub struct UseSourceCoordinate<'a> {
 }
 
 /// An exact-use read preserves its native allowance and original IR refusal.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum UseSourceRefusal {
+    /// A prepaid explicit collection reservation failed in its original units.
+    #[error("consuming-use reservation of {additional} additional entries failed: {source}")]
+    Allocation {
+        /// Additional entry capacity requested from the owning collection.
+        additional: u128,
+        /// Original opaque capacity/allocation error.
+        source: std::collections::TryReserveError,
+    },
+    /// A checked native size or capacity cannot be represented.
+    #[error("consuming-use size overflow")]
+    SizeOverflow,
     /// An admitted source association is unavailable.
     #[error(transparent)]
     Source(#[from] OccurrenceSourceRefusal),
@@ -111,116 +122,156 @@ pub enum UseSourceRefusal {
         native: NativeRowError,
     },
     /// Setup failed before IR exposed its successfully paid prefix.
-    #[error("consuming-use setup accounting is unavailable ({followup}): {original}")]
+    #[error("consuming-use reconstruction accounting is unavailable ({followup})")]
     SetupAccountingUnavailable {
-        /// The original IR setup refusal, without inferred tariff or prefix.
-        original: filament_contract_model::CheckedUseLocationReadError,
         /// The narrowly scoped owner followup supplying setup accounting.
         followup: &'static str,
     },
 }
 
-pub(crate) struct ValidatedUseRoot<'p> {
+impl UseSourceRefusal {
+    /// Stable cause spelling without allocating a diagnostic envelope.
+    pub fn catalog_cause(&self) -> &'static str {
+        use fsl_semantics::check::wire_id::StructuralKeyMaterializationError as Key;
+        match self {
+            Self::Native(error) | Self::CursorDenied { native: error, .. } => {
+                match error.denied() {
+                    Some(denied) => match denied.kind {
+                        filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
+                        filament_contract_model::NativeJoinChargeKind::Storage => {
+                            "exhausted_storage"
+                        }
+                    },
+                    None => "invalid-value",
+                }
+            }
+            Self::Key(Key::Budget { denied, .. }) => match denied.kind {
+                filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
+                filament_contract_model::NativeJoinChargeKind::Storage => "exhausted_storage",
+            },
+            Self::Key(Key::Allocation(_)) | Self::Allocation { .. } => "allocation-failed",
+            Self::SizeOverflow => "size-overflow",
+            Self::SetupAccountingUnavailable { .. } => "helper-unavailable",
+            Self::Source(_) | Self::Key(Key::Wire(_)) => "invalid-value",
+        }
+    }
+    /// The stable existing catalog family of the untouched owner refusal.
+    pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+        use fsl_foundation::Code;
+        use fsl_semantics::check::wire_id::StructuralKeyMaterializationError as Key;
+        let (code, cause) = match self {
+            Self::Native(error) | Self::CursorDenied { native: error, .. } => {
+                match error.denied() {
+                    Some(denied) => (
+                        Code::StageLimitExceeded,
+                        match denied.kind {
+                            filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
+                            filament_contract_model::NativeJoinChargeKind::Storage => {
+                                "exhausted_storage"
+                            }
+                        },
+                    ),
+                    None => (Code::InvalidPackage, "invalid-value"),
+                }
+            }
+            Self::Key(Key::Budget { denied, .. }) => (
+                Code::StageLimitExceeded,
+                match denied.kind {
+                    filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
+                    filament_contract_model::NativeJoinChargeKind::Storage => "exhausted_storage",
+                },
+            ),
+            Self::Key(Key::Allocation(_)) | Self::Allocation { .. } => {
+                (Code::ResourceExhausted, "allocation-failed")
+            }
+            Self::SizeOverflow => (Code::ResourceExhausted, "size-overflow"),
+            Self::SetupAccountingUnavailable { .. } => {
+                (Code::UnknownRequiredFeature, "helper-unavailable")
+            }
+            Self::Source(_) | Self::Key(Key::Wire(_)) => (Code::InvalidPackage, "invalid-value"),
+        };
+        filament_semantic_value::catalog::CatalogCode::new(code.as_str(), cause)
+    }
+}
+
+/// One immutable, strictly admitted root range, without a second semantic walk.
+pub(crate) struct AdmittedUseRows<'p> {
     rows: &'p [filament_contract_model::CheckedUseSemanticLocation],
 }
 
-impl ValidatedUseRoot<'_> {
-    pub(crate) fn rows(&self) -> &[filament_contract_model::CheckedUseSemanticLocation] {
+impl<'p> AdmittedUseRows<'p> {
+    pub(crate) fn rows(&self) -> &'p [filament_contract_model::CheckedUseSemanticLocation] {
         self.rows
     }
 }
 
-/// Drain the fixed-allowance IR cursor exclusively. All FSL bookkeeping is
-/// prepaid before lending the remaining work; no ID/path copy or other native
-/// work charge interleaves with cursor advances. Only borrowed rows survive.
-#[implements("FR-531-AC-65", "FR-531-AC-67")]
-pub(crate) fn validate_use_root<'p>(
+/// Select one exact root from the provider's already admitted typed sidecar.
+/// Every row inspection belongs to the invocation's original allowance.
+pub(crate) fn admitted_use_rows<'p>(
     package: &'p CheckedPackageV2,
     root: &filament_contract_model::CheckedUseLocationRoot,
     budget: &mut NativeJoinBudget,
-) -> Result<ValidatedUseRoot<'p>, UseSourceRefusal> {
-    use filament_contract_model::CheckedUseLocationReadError as CursorError;
-    let locus = native_row::start(budget, "consuming_use_locations")?;
+) -> Result<AdmittedUseRows<'p>, UseSourceRefusal> {
+    use filament_contract_model::CheckedUseLocationReadError as ReadError;
+    let locus = native_row::start(budget, "admitted_use_rows")?;
     let all = package
         .checked_term_data()
         .and_then(|data| data.use_locations.as_deref())
-        .ok_or(OccurrenceSourceRefusal::Use(CursorError::Unavailable))?;
-    let mut bounds = None;
+        .ok_or(OccurrenceSourceRefusal::Use(ReadError::Unavailable))?;
+    let mut first = None;
+    let mut end = 0;
+    let mut closed = false;
     for (index, row) in all.iter().enumerate() {
         native_row::work(budget, locus, 1)?;
         if row.root == *root {
-            let (start, _) = bounds.unwrap_or((index, index));
-            bounds = Some((start, index + 1));
+            if closed {
+                return Err(OccurrenceSourceRefusal::Use(ReadError::MissingRow).into());
+            }
+            first.get_or_insert(index);
+            end = index + 1;
+        } else if first.is_some() {
+            closed = true;
         }
     }
-    let selected = bounds.map_or(&all[..0], |(start, end)| &all[start..end]);
-    native_row::work(budget, locus, 1 + selected.len() as u128)?;
-    let remaining = budget.work_limit() - budget.consumed().work;
-    let mut cursor = package
-        .use_locations(root, remaining)
-        .map_err(use_setup_failure)?;
-    let mut seen = 0_usize;
-    let mut consistent = true;
-    let mut failed = None;
-    loop {
-        match cursor.next_location() {
-            Ok(Some(view)) => {
-                consistent &= selected
-                    .get(seen)
-                    .is_some_and(|row| std::ptr::eq(row, view.row));
-                match seen.checked_add(1) {
-                    Some(next) => seen = next,
-                    None => consistent = false,
-                }
-            }
-            Ok(None) => break,
-            Err(original) => {
-                failed = Some(original);
-                break;
-            }
-        }
-    }
-    let paid = cursor.consumed_work();
-    drop(cursor);
-    native_row::work(budget, locus, u128::from(paid))?;
-    if let Some(original) = failed {
-        if let CursorError::WorkExhausted { consumed, .. } = original {
-            let amount = consumed
-                .checked_sub(paid)
-                .ok_or(OccurrenceSourceRefusal::Use(CursorError::MissingRow))?;
-            if let Err(native) = native_row::work(budget, locus, u128::from(amount)) {
-                return Err(UseSourceRefusal::CursorDenied { original, native });
-            }
-        }
-        return Err(OccurrenceSourceRefusal::Use(original).into());
-    }
-    if !consistent || seen != selected.len() {
-        return Err(OccurrenceSourceRefusal::Use(CursorError::MissingRow).into());
-    }
-    Ok(ValidatedUseRoot { rows: selected })
+    Ok(AdmittedUseRows {
+        rows: first.map_or(&all[..0], |start| &all[start..end]),
+    })
 }
 
-/// IR's current setup error lacks consumed-work metadata. Keep this exact
-/// boundary unavailable until its owner supplies the paid prefix.
-#[implements("FR-531-AC-69")]
-fn use_setup_failure(
-    original: filament_contract_model::CheckedUseLocationReadError,
-) -> UseSourceRefusal {
-    UseSourceRefusal::SetupAccountingUnavailable {
-        original,
-        followup: "QSL-3930",
-    }
+/// Copy only the selected row's admitted source facts, sharing the existing
+/// structural-key owner across every visit in a projection.
+pub(crate) fn source_from_use_row(
+    package: &CheckedPackageV2,
+    row: &filament_contract_model::CheckedUseSemanticLocation,
+    keys: &mut fsl_semantics::check::wire_id::StructuralKeys,
+    budget: &mut NativeJoinBudget,
+) -> Result<OccurrenceSource, UseSourceRefusal> {
+    let locus = native_row::start(budget, "consuming_use_source")?;
+    let structural = package
+        .structural_key(&row.application)
+        .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
+    let node = keys.try_key(structural, budget, locus)?;
+    let role = crate::checked_v2::role_spelling(&row.occurrence.role);
+    native_row::text(budget, locus, role)?;
+    native_row::text(budget, locus, &row.region.source.authority)?;
+    native_row::text(budget, locus, &row.region.source.identity)?;
+    let region = crate::checked_v2::source_region(&row.region)
+        .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?;
+    Ok(OccurrenceSource {
+        occurrence: OccurrenceKey::new(node, Origin::new(Role::new(role), row.occurrence.ordinal)),
+        region,
+    })
 }
 
-/// Resolve a raw consuming visit using its admitted explicit selected region.
-/// Successful cursor accounting completes before any key or source copy.
+/// Resolve one explicit visit without repeating provider admission or entering
+/// an opaque cursor setup whose failed paid prefix cannot be retained.
 #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
 pub(crate) fn use_source(
     package: &CheckedPackageV2,
     coordinate: UseSourceCoordinate<'_>,
     budget: &mut NativeJoinBudget,
 ) -> Result<OccurrenceSource, UseSourceRefusal> {
-    let selected = validate_use_root(package, coordinate.root, budget)?;
+    let selected = admitted_use_rows(package, coordinate.root, budget)?;
     let index = usize::try_from(coordinate.visit).map_err(|_| {
         OccurrenceSourceRefusal::Use(
             filament_contract_model::CheckedUseLocationReadError::MissingRow,
@@ -233,22 +284,91 @@ pub(crate) fn use_source(
         .ok_or(OccurrenceSourceRefusal::Use(
             filament_contract_model::CheckedUseLocationReadError::MissingRow,
         ))?;
-    let locus = native_row::start(budget, "consuming_use_source")?;
-    let structural = package
-        .structural_key(&row.application)
-        .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
-    let node = fsl_semantics::check::wire_id::StructuralKeys::default()
-        .try_key(structural, budget, locus)?;
-    let role = crate::checked_v2::role_spelling(&row.occurrence.role);
-    native_row::text(budget, locus, role)?;
-    native_row::text(budget, locus, &row.region.source.authority)?;
-    native_row::text(budget, locus, &row.region.source.identity)?;
-    let region = crate::checked_v2::source_region(&row.region)
-        .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?;
-    Ok(OccurrenceSource {
-        occurrence: OccurrenceKey::new(node, Origin::new(Role::new(role), row.occurrence.ordinal)),
-        region,
-    })
+    source_from_use_row(
+        package,
+        row,
+        &mut fsl_semantics::check::wire_id::StructuralKeys::default(),
+        budget,
+    )
+}
+
+/// Incrementally decode the admitted source-relative path. The caller supplies
+/// a legitimate projection root; no declaration name or index is inferred.
+pub(crate) struct UsePathState {
+    current: filament_semantic_value::location::ExpressionLocation,
+    failed: bool,
+}
+
+impl UsePathState {
+    pub(crate) fn new(root: filament_semantic_value::location::ExpressionLocation) -> Self {
+        Self {
+            current: root,
+            failed: false,
+        }
+    }
+
+    fn copy_origin(
+        location: &filament_semantic_value::location::ExpressionLocation,
+        budget: &mut NativeJoinBudget,
+        locus: NativeJoinLocus,
+    ) -> Result<(), NativeRowError> {
+        use filament_semantic_value::location::ExpressionOwner as Owner;
+        match &location.origin {
+            Owner::Body { function, .. } | Owner::Measure { function, .. } => {
+                native_row::text(budget, locus, function)
+            }
+            Owner::TypeDeclaration { name } => native_row::text(budget, locus, name),
+            Owner::StateClause { clause, .. } => native_row::text(budget, locus, clause),
+            Owner::ModelOperationClause { operation, .. } => {
+                native_row::text(budget, locus, operation)
+            }
+            Owner::Expression | Owner::ProtocolAttempt { .. } => Ok(()),
+        }
+    }
+
+    pub(crate) fn advance(
+        &mut self,
+        delta: &filament_contract_model::CheckedUseLocation,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<filament_semantic_value::location::ExpressionLocation, UseSourceRefusal> {
+        let result = (|| {
+            use filament_contract_model::CheckedUseLocationReadError as ReadError;
+            let missing = || OccurrenceSourceRefusal::Use(ReadError::MissingRow);
+            if self.failed {
+                return Err(missing().into());
+            }
+            let locus = native_row::start(budget, "consuming_use_path")?;
+            Self::copy_origin(&self.current, budget, locus)?;
+            let mut current = self.current.clone();
+            for _ in 0..delta.up {
+                native_row::work(budget, locus, 1)?;
+                Self::copy_origin(&current, budget, locus)?;
+                current = current.parent().ok_or_else(missing)?;
+            }
+            for step in &delta.down {
+                native_row::work(budget, locus, 1)?;
+                let index = match step {
+                    filament_contract_model::CheckedKeyOrdinal::Safe(value) => {
+                        usize::try_from(*value).map_err(|_| missing())?
+                    }
+                    filament_contract_model::CheckedKeyOrdinal::BeyondSafe(text) => {
+                        native_row::work(budget, locus, text.len() as u128)?;
+                        text.parse::<usize>().map_err(|_| missing())?
+                    }
+                };
+                native_row::items(budget, locus, 1)?;
+                Self::copy_origin(&current, budget, locus)?;
+                current = current.child(index);
+            }
+            Self::copy_origin(&current, budget, locus)?;
+            self.current = current.clone();
+            Ok(current)
+        })();
+        if result.is_err() {
+            self.failed = true;
+        }
+        result
+    }
 }
 
 /// Read the exact source region of an explicit occurrence in its owning

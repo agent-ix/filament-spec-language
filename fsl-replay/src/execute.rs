@@ -154,6 +154,15 @@ pub enum PackageReadRefusal {
 /// refusal, with its typed cause; none carries a partial result.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayRefusal {
+    /// Exact consuming-use projection failed; preserve the native replay result
+    /// or original refusal without publishing it as a completed verdict.
+    #[error("consuming-use source projection refused: {failure}")]
+    ConsumingUse {
+        /// The original typed projection failure.
+        failure: Box<fsl_package::occurrence_source::UseSourceRefusal>,
+        /// Replay's original result, retained for diagnosis.
+        original: Result<Box<crate::ModelTraceReplayResult>, Box<ReplayRefusal>>,
+    },
     /// FR-071: the request did not decode -- an unknown version, an input
     /// absent from the byte provision, or an encoding above the reader
     /// bound.
@@ -688,6 +697,9 @@ impl ReplayRefusal {
     /// otherwise.
     pub fn code(&self) -> Code {
         match self {
+            Self::ConsumingUse { failure, .. } => {
+                Code::from_code(failure.catalog_code().code()).unwrap_or(Code::RuntimeInvariant)
+            }
             Self::Request(refusal) => refusal.code(),
             Self::Package(refusal) => refusal.code(),
             Self::PackageWithIdentity { refusal, .. } => refusal.code(),
@@ -792,6 +804,7 @@ impl ReplayRefusal {
     /// or request check names one.
     pub fn cause(&self) -> Option<&str> {
         match self {
+            Self::ConsumingUse { failure, .. } => Some(failure.catalog_cause()),
             Self::Request(refusal) => refusal.cause(),
             Self::Package(refusal) | Self::PackageWithIdentity { refusal, .. } => {
                 if refusal.code() == Code::MissingImport {
@@ -891,6 +904,7 @@ impl ReplayRefusal {
     #[ix_trace_rs::string_edge]
     pub fn pointer(&self) -> Option<Cow<'static, str>> {
         match self {
+            Self::ConsumingUse { .. } => Some(Cow::Borrowed("/checked_term_data/use_locations")),
             Self::Recompile {
                 pointer: Some(pointer),
                 ..

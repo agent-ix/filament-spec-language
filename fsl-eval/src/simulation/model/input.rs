@@ -578,6 +578,12 @@ pub enum PendingPackageForm {
 /// Why the package route built no package form of a temporal clause (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingClauseForm {
+    /// Exact clause-use projection retains its original native or source refusal.
+    #[error(transparent)]
+    Use(fsl_package::BareClauseFormRefusal),
+    /// The retained invocation ledger cannot be borrowed after poisoning.
+    #[error("the original native join budget is unavailable")]
+    BudgetUnavailable,
     /// The clause's facts were not read from the package.
     #[error("the package form of the clause was not read: {0:?}")]
     Read(fsl_package::BareClauseRefusal),
@@ -597,7 +603,10 @@ impl PendingClauseForm {
             Self::Read(fsl_package::BareClauseRefusal::Pending { fact, node }) => {
                 Some((fact, node))
             }
-            Self::Read(fsl_package::BareClauseRefusal::Selection(_)) | Self::Build(_) => None,
+            Self::Read(fsl_package::BareClauseRefusal::Selection(_))
+            | Self::Build(_)
+            | Self::Use(_)
+            | Self::BudgetUnavailable => None,
         }
     }
 }
@@ -1047,10 +1056,18 @@ impl<'p> PackageModelInput<'p> {
         PendingClauseForm,
     > {
         let clause = claim.node();
-        let mut form = self
-            .package
-            .temporal_clause_run_form(claim)
-            .map_err(PendingClauseForm::Read)?;
+        let mut form = if let Some((shared, _)) = self.reference_budget.as_ref() {
+            let mut budget = shared
+                .lock()
+                .map_err(|_| PendingClauseForm::BudgetUnavailable)?;
+            self.package
+                .temporal_clause_run_form_for_use(claim, &mut budget)
+                .map_err(PendingClauseForm::Use)?
+        } else {
+            self.package
+                .temporal_clause_run_form(claim)
+                .map_err(PendingClauseForm::Read)?
+        };
         let pending = |fact| -> Result<PendingClauseForm, PendingClauseForm> {
             let node = self
                 .package
@@ -1117,10 +1134,18 @@ impl<'p> PackageModelInput<'p> {
         ),
         PendingClauseForm,
     > {
-        let mut form = self
-            .package
-            .temporal_clause_run_form(claim)
-            .map_err(PendingClauseForm::Read)?;
+        let mut form = if let Some((shared, _)) = self.reference_budget.as_ref() {
+            let mut budget = shared
+                .lock()
+                .map_err(|_| PendingClauseForm::BudgetUnavailable)?;
+            self.package
+                .temporal_clause_run_form_for_use(claim, &mut budget)
+                .map_err(PendingClauseForm::Use)?
+        } else {
+            self.package
+                .temporal_clause_run_form(claim)
+                .map_err(PendingClauseForm::Read)?
+        };
         if let ValueType::Reference(object) = &form.over.1 {
             form.populations = self.model.overlapping_populations(object.clone());
         }
@@ -1562,6 +1587,109 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure>;
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_holds_for_use(
+        &self,
+        atom: &crate::value::HoldsAtom,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_holds(atom, over, captures, objects, meter)
+            .map_err(crate::value::TemporalUseFailure::Call)
+    }
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_package_capture_for_use(
+        &self,
+        clause: &NodeKey,
+        index: usize,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_package_capture(clause, index, over, captures, objects, meter)
+            .map_err(crate::value::TemporalUseFailure::Call)
+    }
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_model_holds_for_use(
+        &self,
+        atom: &crate::value::HoldsAtom,
+        over: Value,
+        absent_population: Option<&str>,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_model_holds(
+            atom,
+            over,
+            absent_population,
+            captures,
+            objects,
+            reference_bindings,
+            meter,
+        )
+        .map_err(crate::value::TemporalUseFailure::Call)
+    }
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_guard(clause, over, objects, meter)
+            .map_err(crate::value::TemporalUseFailure::Call)
+    }
+
+    /// Evaluate using the actual consuming claim and original native ledger.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_model_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        absent_population: Option<&str>,
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        let _ = (claim, native_budget);
+        self.evaluate_model_guard(
+            clause,
+            over,
+            absent_population,
+            objects,
+            reference_bindings,
+            meter,
+        )
+        .map_err(crate::value::TemporalUseFailure::Call)
+    }
 
     /// Reference literals reachable from the clause's projected conditions and guard.
     /// An unread condition retains its evaluator refusal when evaluated.
@@ -2281,6 +2409,127 @@ impl ModelEvaluator for CheckedPackage {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_holds_for_use(
+        &self,
+        atom: &crate::value::HoldsAtom,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_holds_for_use(
+            self,
+            atom,
+            over,
+            captures,
+            objects,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_package_capture_for_use(
+        &self,
+        clause: &NodeKey,
+        index: usize,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_package_capture_for_use(
+            self,
+            clause,
+            index,
+            over,
+            captures,
+            objects,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_model_holds_for_use(
+        &self,
+        atom: &crate::value::HoldsAtom,
+        over: Value,
+        absent_population: Option<&str>,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_model_holds_for_use(
+            self,
+            atom,
+            over,
+            absent_population,
+            captures,
+            objects,
+            reference_bindings,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_guard_for_use(
+            self,
+            clause,
+            over,
+            objects,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_model_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        absent_population: Option<&str>,
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_model_guard_for_use(
+            self,
+            clause,
+            over,
+            absent_population,
+            objects,
+            reference_bindings,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
     fn temporal_reference_literals(
         &self,
         clause: &CheckedTemporalClause,
@@ -2925,6 +3174,127 @@ impl ModelEvaluator for BarePackage<'_> {
             objects,
             reference_bindings,
             meter,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_holds_for_use(
+        &self,
+        atom: &crate::value::HoldsAtom,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_holds_for_use(
+            self,
+            atom,
+            over,
+            captures,
+            objects,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_package_capture_for_use(
+        &self,
+        clause: &NodeKey,
+        index: usize,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_package_capture_for_use(
+            self,
+            clause,
+            index,
+            over,
+            captures,
+            objects,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_model_holds_for_use(
+        &self,
+        atom: &crate::value::HoldsAtom,
+        over: Value,
+        absent_population: Option<&str>,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_model_holds_for_use(
+            self,
+            atom,
+            over,
+            absent_population,
+            captures,
+            objects,
+            reference_bindings,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_guard_for_use(
+            self,
+            clause,
+            over,
+            objects,
+            meter,
+            claim,
+            native_budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_model_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        absent_population: Option<&str>,
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_model_guard_for_use(
+            self,
+            clause,
+            over,
+            absent_population,
+            objects,
+            reference_bindings,
+            meter,
+            claim,
+            native_budget,
         )
     }
 
@@ -3790,6 +4160,90 @@ mod tests {
         )
         .unwrap();
         (fsl_package::CheckedPackage::link(graph), packages)
+    }
+
+    #[trace("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[test]
+    fn actual_claim_context_keeps_equal_declarations_and_raw_formula_uses_distinct() {
+        use crate::value::{CheckedPackageEvaluation, HoldsAtom};
+        use filament_exact::{Meter, Origin, Role, Value};
+        use filament_semantic_value::provenance::OccurrenceKey;
+        let extra = "record Sample { ok: Boolean; }\n\
+            temporal First using ep over (s: Sample) clock \"events\" on origin { holds(1 + 1 = 2) and holds(1 + 1 = 2) }\n\
+            temporal Second using ep over (s: Sample) clock \"events\" on origin { holds(1 + 1 = 2) and holds(1 + 1 = 2) }\n";
+        let (checked, _) = owner_fixture(
+            "profile ep = \"filament.temporal.event-position.false-extension/v1\";",
+            extra,
+        );
+        let clauses = checked.graph().temporal_clauses();
+        assert_eq!(clauses.len(), 2);
+        assert_eq!(clauses[0].identity(), clauses[1].identity());
+        assert_ne!(clauses[0].claim(), clauses[1].claim());
+        let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
+        let mut joins = fsl_package::NativeJoinBudget::new(0, 0);
+        let mut locations = Vec::new();
+        for clause in clauses {
+            let claim = OccurrenceKey::new(clause.identity(), clause.claim().clone());
+            for position in [1, 2] {
+                let atom = HoldsAtom {
+                    clause: clause.identity(),
+                    position,
+                };
+                let mut meter = Meter::new(filament_exact::ScalarLimits::default());
+                let evaluation = checked
+                    .evaluate_holds_for_use(
+                        &atom,
+                        Value::Boolean(false),
+                        &[],
+                        &objects,
+                        &mut meter,
+                        &claim,
+                        &mut joins,
+                    )
+                    .expect("the authentic source owner supplies its original body");
+                assert!(matches!(
+                    evaluation.outcome,
+                    filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+                        Value::Boolean(true)
+                    ))
+                ));
+                locations.push(
+                    evaluation
+                        .location
+                        .expect("each written comparison has its own source location"),
+                );
+            }
+        }
+        for (index, location) in locations.iter().enumerate() {
+            assert!(
+                !locations[..index].contains(location),
+                "equal declarations and uses retain their own source location"
+            );
+        }
+        let wrong = OccurrenceKey::new(
+            clauses[1].identity(),
+            Origin::new(Role::new("claim"), u64::MAX),
+        );
+        let atom = HoldsAtom {
+            clause: clauses[1].identity(),
+            position: 2,
+        };
+        let mut meter = Meter::new(filament_exact::ScalarLimits::default());
+        assert!(
+            matches!(
+                checked.evaluate_holds_for_use(
+                    &atom,
+                    Value::Boolean(false),
+                    &[],
+                    &objects,
+                    &mut meter,
+                    &wrong,
+                    &mut joins,
+                ),
+                Err(crate::value::TemporalUseFailure::Call(_))
+            ),
+            "a foreign occurrence never falls back to the first equal declaration"
+        );
     }
 
     fn owner_request<'a>(

@@ -1587,11 +1587,13 @@ impl ItemDetail {
             unusable_counterexample: record.unusable_counterexample,
             hybrid_certificate: record.hybrid_certificate.clone(),
             hybrid_disagreement: record.hybrid_disagreement.clone(),
-            task_search: record
-                .task_product
-                .as_deref()
-                .and_then(|report| report.backend_task_search.as_ref()
-                    .map(|wire| wire.form().clone()).or_else(|| report.task_search.clone())),
+            task_search: record.task_product.as_deref().and_then(|report| {
+                report
+                    .backend_task_search
+                    .as_ref()
+                    .map(|wire| wire.form().clone())
+                    .or_else(|| report.task_search.clone())
+            }),
             task_certificate: record.task_product.as_deref().and_then(|report| {
                 let proof = report.proof.as_ref()?;
                 matches!(
@@ -1601,8 +1603,13 @@ impl ItemDetail {
                     )
                 )
                 .then_some(())?;
-                report.backend_certificate.as_ref().map(|wire| wire.form())
-                    .or(proof.certificate.as_ref())?.get("task_product").cloned()
+                report
+                    .backend_certificate
+                    .as_ref()
+                    .map(|wire| wire.form())
+                    .or(proof.certificate.as_ref())?
+                    .get("task_product")
+                    .cloned()
             }),
         }
     }
@@ -2483,6 +2490,13 @@ pub struct Disposed {
 /// What an engine reports for one item. Only the crate's item adapters
 /// construct one, from the engine's own layer-6 settlement.
 pub(crate) enum EngineReport {
+    /// One original native report with an exact consuming-use refusal.
+    /// Only consuming_use constructs this, at most once per report.
+    ConsumingUse {
+        original: Box<EngineReport>,
+        failure: Box<fsl_package::occurrence_source::UseSourceRefusal>,
+        claim: OccurrenceKey,
+    },
     /// EN-1's replay-gated hyperproperty settlement.
     Hyper(
         Box<fsl_replay::HyperRecord>,
@@ -2523,7 +2537,11 @@ pub(crate) enum EngineReport {
     StateGraph(Box<GraphReport>),
     /// EN-6's record, settled by FR-235's map, or a timed refinement's by
     /// FR-144's rows over EN-6's causes.
-    Zone(Box<ZoneCheckRecord>, Option<ObjectReference>, Option<fsl_replay::ReferenceOutput>),
+    Zone(
+        Box<ZoneCheckRecord>,
+        Option<ObjectReference>,
+        Option<fsl_replay::ReferenceOutput>,
+    ),
     /// EN-5's report, settled by FR-203 and the exact certificate check.
     Exact(Box<exact::ExactReport>),
     /// EN-7's outcome, settled by FR-248's map once its evidence was
@@ -2772,10 +2790,15 @@ impl<'a> AnalyzeItem<'a> {
         work: impl FnOnce(&Cancel, Option<&OccurrenceKey>) -> EngineReport + 'a,
     ) -> Self {
         Self {
-            index, kind, family, mode,
+            index,
+            kind,
+            family,
+            mode,
             disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
-            work: Some(ItemWork::Engine(Box::new(move |cancel, _, claim| work(cancel, claim)))),
+            work: Some(ItemWork::Engine(Box::new(move |cancel, _, claim| {
+                work(cancel, claim)
+            }))),
             required: false,
             claim: None,
             hybrid: false,
@@ -2800,7 +2823,9 @@ impl<'a> AnalyzeItem<'a> {
             mode,
             disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
-            work: Some(ItemWork::Engine(Box::new(move |cancel, engine, _| work(cancel, engine)))),
+            work: Some(ItemWork::Engine(Box::new(move |cancel, engine, _| {
+                work(cancel, engine)
+            }))),
             required: false,
             claim: None,
             hybrid: false,
@@ -3915,6 +3940,26 @@ fn settle(
         )
     };
     match report {
+        EngineReport::ConsumingUse {
+            original,
+            failure,
+            claim,
+        } => {
+            let mut original = settle(index, kind, engine, *original);
+            let refused = settle(
+                index,
+                kind,
+                engine,
+                EngineReport::Refused(Refusal::ReferenceOutput(Box::new(
+                    fsl_replay::ReferenceOutputError::UseSource(failure),
+                ))),
+            );
+            original.settlement = refused.settlement;
+            original.reference_output_error = refused.reference_output_error;
+            original.backend_counterexample = None;
+            original.claim = Some(claim);
+            original
+        }
         EngineReport::Hyper(hyper, wire) => {
             let terminal_record = TerminalRecord::of_hyper(index, backend.clone(), &hyper)
                 .unwrap_or_else(|_| TerminalRecord::failed(index, backend));

@@ -151,6 +151,24 @@ pub trait AnalysisView: sealed::Sealed {
         crate::occurrence_source::body_source(self.package(), coordinate, selected, work_limit)
     }
 
+    /// Bounded independent path reconstruction is unavailable in the nominated
+    /// provider cohort. Refuse before provider entry so no uncertain paid prefix
+    /// can escape or be reused; exact admitted-row source lookup remains usable.
+    fn use_location_cursor<'p>(
+        &'p self,
+        _root: &filament_contract_model::CheckedUseLocationRoot,
+        _budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<
+        filament_contract_model::CheckedUseLocations<'p>,
+        crate::occurrence_source::UseSourceRefusal,
+    > {
+        Err(
+            crate::occurrence_source::UseSourceRefusal::SetupAccountingUnavailable {
+                followup: "QSL-3930",
+            },
+        )
+    }
+
     /// Resolve one exact consuming root/visit under the invocation's original
     /// native allowance. The admitted row selects its source region explicitly.
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]

@@ -46,6 +46,9 @@ use crate::value::{
 /// Why a clause has no [`ClauseLetters`].
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum LettersRefusal {
+    /// Exact consuming-use evaluation requires the invocation's original ledger.
+    #[error("the original native join budget is unavailable")]
+    NativeJoinBudgetUnavailable,
     /// Package hyper reference literals need an authenticated binding projection.
     #[error("package hyper reference literal bindings are not implemented")]
     PackageHyperReferences,
@@ -121,6 +124,7 @@ pub struct ClauseLetters<'s, 'a> {
     observations: Cell<u64>,
     /// Original package call stop, retained beyond the letter engine boundary.
     call_failure: RefCell<Option<filament_eval::CallFailure>>,
+    use_failure: RefCell<Option<fsl_package::occurrence_source::UseSourceRefusal>>,
 }
 
 /// The clause a [`ClauseLetters`] reads: the source route's checked node, or
@@ -131,6 +135,7 @@ enum ClauseSource<'s> {
     Package {
         clause: &'s CheckedTemporalClause,
         key: &'s NodeKey,
+        use_claim: Option<&'s filament_semantic_value::provenance::OccurrenceKey>,
     },
 }
 
@@ -244,6 +249,7 @@ impl<'a> ModelSystem<'a> {
             observed: RefCell::new(None),
             observations: Cell::new(0),
             call_failure: RefCell::new(None),
+            use_failure: RefCell::new(None),
         })
     }
 
@@ -262,7 +268,27 @@ impl<'a> ModelSystem<'a> {
         clause: &'s CheckedTemporalClause,
         key: &'s NodeKey,
     ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
-        self.letters(ClauseSource::Package { clause, key })
+        self.letters(ClauseSource::Package {
+            clause,
+            key,
+            use_claim: None,
+        })
+    }
+
+    /// Prepare letters for the actual package claim under the retained invocation ledger.
+    pub fn package_clause_letters_for_use<'s>(
+        &'s self,
+        clause: &'s CheckedTemporalClause,
+        claim: &'s filament_semantic_value::provenance::OccurrenceKey,
+    ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
+        if self.input().reference_budget().is_none() {
+            return Err(LettersRefusal::NativeJoinBudgetUnavailable);
+        }
+        self.letters(ClauseSource::Package {
+            clause,
+            key: claim.node(),
+            use_claim: Some(claim),
+        })
     }
 
     fn letters<'s>(
@@ -290,7 +316,7 @@ impl<'a> ModelSystem<'a> {
                 )
                 .map_err(LettersRefusal::ReferenceBindingsAdmission)?
             }
-            (ClauseSource::Package { clause, key }, _) => self
+            (ClauseSource::Package { clause, key, .. }, _) => self
                 .reference_bindings
                 .with_literals(
                     self.evaluator()
@@ -319,6 +345,7 @@ impl<'a> ModelSystem<'a> {
             observed: RefCell::new(None),
             observations: Cell::new(0),
             call_failure: RefCell::new(None),
+            use_failure: RefCell::new(None),
         })
     }
 }
@@ -346,6 +373,21 @@ impl ClauseLetters<'_, '_> {
         self.call_failure.borrow_mut().take()
     }
 
+    /// Take the original consuming-use refusal before the engine stop is interpreted.
+    pub fn take_use_failure(&self) -> Option<fsl_package::occurrence_source::UseSourceRefusal> {
+        self.use_failure.borrow_mut().take()
+    }
+
+    fn use_stop(&self, failure: crate::value::TemporalUseFailure) -> AtomStop {
+        match failure {
+            crate::value::TemporalUseFailure::Call(failure) => self.call_stop(failure),
+            crate::value::TemporalUseFailure::Use(failure) => {
+                *self.use_failure.borrow_mut() = Some(failure);
+                fault("package-consuming-use-stopped")
+            }
+        }
+    }
+
     fn call_stop(&self, failure: filament_eval::CallFailure) -> AtomStop {
         if let filament_eval::CallFailure::Fault(fault) = failure {
             return AtomStop::Fault(fault);
@@ -368,7 +410,7 @@ impl ClauseLetters<'_, '_> {
     ) -> Result<AtomReading, AtomStop> {
         let node = match self.node {
             ClauseSource::Source(node) => node,
-            ClauseSource::Package { key, .. } => {
+            ClauseSource::Package { key, use_claim, .. } => {
                 let observed = self.observe(state)?;
                 let bound = self.bound(&observed.rows, instance);
                 let absent = bound.is_none().then_some(instance.population.node.as_str());
@@ -376,9 +418,34 @@ impl ClauseLetters<'_, '_> {
                     Some(bound) => bound,
                     None => self.key_reference(instance)?,
                 };
-                return reading(
-                    &self
+                let evaluation = if let Some(claim) = use_claim {
+                    let (shared, _) = self
                         .system
+                        .input()
+                        .reference_budget()
+                        .ok_or_else(|| fault("original-native-join-budget-is-retained"))?;
+                    let mut budget = shared
+                        .lock()
+                        .map_err(|_| fault("native-join-budget-lock"))?;
+                    self.system
+                        .evaluator()
+                        .evaluate_model_holds_for_use(
+                            &crate::value::HoldsAtom {
+                                clause: key.clone(),
+                                position: atom.index(),
+                            },
+                            Value::Reference(over),
+                            absent,
+                            captures,
+                            &observed.observation.environment,
+                            &self.reference_bindings,
+                            meter,
+                            claim,
+                            &mut budget,
+                        )
+                        .map_err(|failure| self.use_stop(failure))?
+                } else {
+                    self.system
                         .evaluator()
                         .evaluate_model_holds(
                             &crate::value::HoldsAtom {
@@ -393,8 +460,8 @@ impl ClauseLetters<'_, '_> {
                             meter,
                         )
                         .map_err(|failure| self.call_stop(failure))?
-                        .outcome,
-                );
+                };
+                return reading(&evaluation.outcome);
             }
         };
         let (body, slots) = fsl_semantics::source::temporal_condition(node, atom.index())
@@ -730,7 +797,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     ) -> Result<AtomReading, AtomStop> {
         let node = match self.node {
             ClauseSource::Source(node) => node,
-            ClauseSource::Package { key, .. } => {
+            ClauseSource::Package { key, use_claim, .. } => {
                 let observed = self.observe(state)?;
                 let bound = self.bound(&observed.rows, instance);
                 let absent = bound.is_none().then_some(instance.population.node.as_str());
@@ -738,9 +805,30 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                     Some(bound) => bound,
                     None => self.key_reference(instance)?,
                 };
-                return reading(
-                    &self
+                let evaluation = if let Some(claim) = use_claim {
+                    let (shared, _) = self
                         .system
+                        .input()
+                        .reference_budget()
+                        .ok_or_else(|| fault("original-native-join-budget-is-retained"))?;
+                    let mut budget = shared
+                        .lock()
+                        .map_err(|_| fault("native-join-budget-lock"))?;
+                    self.system
+                        .evaluator()
+                        .evaluate_model_guard_for_use(
+                            key,
+                            Value::Reference(over),
+                            absent,
+                            &observed.observation.environment,
+                            &self.reference_bindings,
+                            meter,
+                            claim,
+                            &mut budget,
+                        )
+                        .map_err(|failure| self.use_stop(failure))?
+                } else {
+                    self.system
                         .evaluator()
                         .evaluate_model_guard(
                             key,
@@ -751,8 +839,8 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                             meter,
                         )
                         .map_err(|failure| self.call_stop(failure))?
-                        .outcome,
-                );
+                };
+                return reading(&evaluation.outcome);
             }
         };
         let (body, slots) = node
@@ -838,7 +926,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
         let node = match self.node {
             ClauseSource::Source(node) => node,
-            ClauseSource::Package { clause, key } => {
+            ClauseSource::Package { clause, key, .. } => {
                 if clause.captures().len() > 0 {
                     return Err(PACKAGE_FOOTPRINT);
                 }

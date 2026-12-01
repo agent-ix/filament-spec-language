@@ -9,7 +9,9 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ClockConfiguration, TemporalForm,
 };
 
-use super::temporal_clause::{check_graph, fixture_clock, compile, compile_with, declared, declared_on, evidence, unit, EVENT};
+use super::temporal_clause::{
+    check_graph, compile, compile_with, declared, declared_on, evidence, fixture_clock, unit, EVENT,
+};
 use super::*;
 use crate::checked_views::{instance_bound_atoms, temporal_subject};
 
@@ -709,7 +711,7 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
         },
         &mut original,
     )
-    .expect("successfully constructed cursor uses original allowance");
+    .expect("admitted row selection uses original allowance");
     assert_eq!(
         source.region.start() as u64,
         row["region"]["start"].as_u64().unwrap()
@@ -729,20 +731,44 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
         original.consumed().work > before.work,
         "same original ledger retains cumulative work"
     );
-    let mut missing = root;
+    let mut missing = root.clone();
     missing.slot = CheckedUseLocationSlot::Capture { index: u64::MAX };
-    assert!(matches!(
-        use_source(
-            &admitted,
-            UseSourceCoordinate {
-                root: &missing,
-                visit: 0
-            },
-            &mut original
-        ),
-        Err(UseSourceRefusal::SetupAccountingUnavailable {
-            original: filament_contract_model::CheckedUseLocationReadError::MissingRoot,
-            followup: "QSL-3930",
-        })
-    ));
+    for _ in 0..2 {
+        let before = original.consumed().work;
+        assert!(matches!(
+            use_source(
+                &admitted,
+                UseSourceCoordinate {
+                    root: &missing,
+                    visit: 0
+                },
+                &mut original
+            ),
+            Err(UseSourceRefusal::Source(
+                crate::occurrence_source::OccurrenceSourceRefusal::Use(
+                    filament_contract_model::CheckedUseLocationReadError::MissingRow
+                )
+            ))
+        ));
+        assert!(
+            original.consumed().work > before,
+            "missing-row scans stay on the same original ledger"
+        );
+    }
+    use crate::AnalysisView;
+    let view = crate::BarePackage::new(&admitted);
+    let before = original.consumed();
+    for _ in 0..2 {
+        assert!(matches!(
+            view.use_location_cursor(&root, &mut original),
+            Err(UseSourceRefusal::SetupAccountingUnavailable {
+                followup: "QSL-3930"
+            })
+        ));
+        assert_eq!(
+            original.consumed(),
+            before,
+            "unavailable reconstruction never enters the provider or creates uncertain spend"
+        );
+    }
 }

@@ -533,7 +533,7 @@ fn execute_clause(
     }
     .map_err(|refusal| not_read(refusal.to_string()))?;
     let model = model.with_reference_budget(
-        native_join_budget,
+        std::sync::Arc::clone(&native_join_budget),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let package = bare.package();
@@ -546,12 +546,12 @@ fn execute_clause(
                     claim,
                     filament_semantic_value::checking::CheckingLimits::default().nodes(),
                 )
-                .map_err(|refusal| not_read(refusal.to_string()))?;
+                .map_err(clause_form_not_read)?;
             Ok::<_, RunCause>((source_clause, claim.node().clone()))
         })
         .transpose()?;
     let report = match &work.over {
-        None => *fsl_replay::spine::run_package_sampled_authenticated(
+        None => *fsl_replay::spine::run_package_sampled_authenticated_with_budget(
             &fsl_replay::spine::PackageSampledRequest {
                 package: bare,
                 sources,
@@ -565,6 +565,7 @@ fn execute_clause(
                 accounting: work.accounting,
             },
             bare.package(),
+            native_join_budget,
         )
         .map_err(selection_not_read)?,
         Some(over) => {
@@ -603,37 +604,40 @@ fn package_binding(
         .ok_or_else(|| RunCause::TlFault("an admitted clause node has a key".to_owned()))
 }
 
+fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm) -> RunCause {
+    use fsl_eval::simulation::model::PendingClauseForm;
+    let error = match refusal {
+        PendingClauseForm::Use(refusal) => {
+            fsl_replay::ReferenceOutputError::UseForm(Box::new(refusal))
+        }
+        PendingClauseForm::BudgetUnavailable => fsl_replay::ReferenceOutputError::BudgetUnavailable,
+        other => return invalid("clause.selection", other.to_string()),
+    };
+    let code = error.catalog_code();
+    RunCause::AnalyzePackage {
+        code: fsl_foundation::Code::from_code(code.code())
+            .unwrap_or(fsl_foundation::Code::RuntimeInvariant),
+        cause: Some(code.cause().to_owned()),
+        pointer: Some(error.pointer().to_owned()),
+        message: error.to_string(),
+    }
+}
+
 fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> RunCause {
     use fsl_replay::spine::PackageSelectionNotRead;
     match refusal {
         PackageSelectionNotRead::Selection { member, reason } => invalid(member, reason),
         PackageSelectionNotRead::Run(refusal) => RunCause::SpineRun(refusal),
-        PackageSelectionNotRead::Attribution(failure) => match &failure.reason {
-            fsl_package::occurrence_source::UseSourceRefusal::Source(
-                fsl_package::occurrence_source::OccurrenceSourceRefusal::UnknownNode
-                | fsl_package::occurrence_source::OccurrenceSourceRefusal::UnknownOccurrence
-                | fsl_package::occurrence_source::OccurrenceSourceRefusal::UnknownRegion
-                | fsl_package::occurrence_source::OccurrenceSourceRefusal::MissingRegion
-                | fsl_package::occurrence_source::OccurrenceSourceRefusal::AmbiguousRegion,
-            ) => RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::InvalidPackage,
-                cause: Some("invalid-value".to_owned()),
+        PackageSelectionNotRead::Attribution(failure) => {
+            let code = failure.reason.catalog_code();
+            RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::from_code(code.code())
+                    .unwrap_or(fsl_foundation::Code::RuntimeInvariant),
+                cause: Some(code.cause().to_owned()),
                 pointer: Some(failure.pointer),
                 message: format!("package source attribution: {}", failure.reason),
-            },
-            fsl_package::occurrence_source::UseSourceRefusal::Source(
-                fsl_package::occurrence_source::OccurrenceSourceRefusal::Body(_)
-                | fsl_package::occurrence_source::OccurrenceSourceRefusal::Use(_),
-            )
-            | fsl_package::occurrence_source::UseSourceRefusal::Native(_)
-            | fsl_package::occurrence_source::UseSourceRefusal::Key(_)
-            | fsl_package::occurrence_source::UseSourceRefusal::CursorDenied { .. }
-            | fsl_package::occurrence_source::UseSourceRefusal::SetupAccountingUnavailable {
-                ..
-            } => RunCause::ClauseOutput(
-                fsl_replay::spine::NativeRunResultError::SourceAttributionInvariant(failure),
-            ),
-        },
+            }
+        }
     }
 }
 

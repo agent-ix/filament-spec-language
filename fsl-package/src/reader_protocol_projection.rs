@@ -54,6 +54,95 @@ pub struct ReaderProtocolProjection {
 }
 
 impl ReaderProtocolProjection {
+    /// Pair original consuming applications in wire visit order. Function
+    /// bodies keep the locations selected by their own admitted body owner.
+    pub(crate) fn pair_use(
+        &mut self,
+        package: &CheckedPackageV2,
+        root: &filament_contract_model::CheckedUseLocationRoot,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<(), crate::bare_term::BareUseProjectionRefusal> {
+        use crate::occurrence_source::{
+            admitted_use_rows, source_from_use_row, OccurrenceSourceRefusal, UsePathState,
+            UseSourceRefusal,
+        };
+        let missing = || {
+            UseSourceRefusal::Source(OccurrenceSourceRefusal::Use(
+                filament_contract_model::CheckedUseLocationReadError::MissingRow,
+            ))
+        };
+        let rows = admitted_use_rows(package, root, budget)?;
+        let locus = crate::native_row::start(budget, "consuming_use_projection")?;
+        let mut pending = Vec::new();
+        crate::native_row::items(budget, locus, self.nodes.len())?;
+        pending
+            .try_reserve_exact(self.nodes.len())
+            .map_err(|source| UseSourceRefusal::Allocation {
+                additional: self.nodes.len() as u128,
+                source,
+            })?;
+        pending.push(self.root);
+        let mut keys = fsl_semantics::check::wire_id::StructuralKeys::default();
+        let mut path = UsePathState::new(Location::root(Origin::Expression));
+        let mut visit = 0_usize;
+        while let Some(position) = pending.pop() {
+            crate::native_row::work(budget, locus, 1)?;
+            for part in 0..3 {
+                let node = self.nodes.get(position).ok_or_else(missing)?;
+                let application = match part {
+                    0 => node.absorbed.as_ref(),
+                    1 => node.use_absorbed.as_ref(),
+                    _ => node.term.as_ref(),
+                };
+                let Some(application) = application else {
+                    continue;
+                };
+                crate::native_row::work(budget, locus, 1)?;
+                let expected_visit =
+                    u64::try_from(visit).map_err(|_| UseSourceRefusal::SizeOverflow)?;
+                let row = rows
+                    .rows()
+                    .get(visit)
+                    .filter(|row| row.visit == expected_visit && row.application == *application)
+                    .ok_or_else(missing)?;
+                let location = path.advance(&row.location, budget)?;
+                if part == 2 && !node.captured_body {
+                    let source = source_from_use_row(package, row, &mut keys, budget)?;
+                    let target = &mut self.nodes[position];
+                    target.location = Some(location);
+                    target.occurrence = Some(source.occurrence);
+                    target.selected_region = Some(source.region);
+                }
+                visit = visit.checked_add(1).ok_or(UseSourceRefusal::SizeOverflow)?;
+            }
+            let node = &self.nodes[position];
+            let required = pending
+                .len()
+                .checked_add(node.children.len())
+                .ok_or(UseSourceRefusal::SizeOverflow)?;
+            if required > pending.capacity() {
+                let target = pending
+                    .capacity()
+                    .checked_mul(2)
+                    .map(|target| target.max(required))
+                    .ok_or(UseSourceRefusal::SizeOverflow)?;
+                let additional = target - pending.len();
+                crate::native_row::items(budget, locus, target - pending.capacity())?;
+                pending.try_reserve_exact(additional).map_err(|source| {
+                    UseSourceRefusal::Allocation {
+                        additional: additional as u128,
+                        source,
+                    }
+                })?;
+            }
+            pending.extend(node.children.iter().rev().copied());
+        }
+        if visit != rows.rows().len() {
+            return Err(missing().into());
+        }
+        Ok(())
+    }
+
     /// Resolve runtime representations against the closed declarations. A
     /// native-authenticated reference needs no object population environment.
     /// Whether any projected value requires a runtime type absent from the
@@ -215,6 +304,13 @@ impl ReaderProtocolProjection {
             .iter()
             .filter(|node| node.location.as_ref() == Some(location))
         {
+            if let Some(region) = &node.selected_region {
+                if selected.as_ref().is_some_and(|previous| previous != region) {
+                    return Err(crate::occurrence_source::OccurrenceSourceRefusal::AmbiguousRegion);
+                }
+                selected = Some(region.clone());
+                continue;
+            }
             let Some(application) = &node.term else {
                 continue;
             };
@@ -1970,6 +2066,26 @@ impl<'wire> BareWalker<'wire> {
         Ok(projection)
     }
 
+    /// Project a byte-owned expression without manufacturing a native source
+    /// declaration index. Its exact use rows supply locations separately.
+    pub(crate) fn project_term_at_unlocated(
+        &self,
+        root: &NodeKey,
+        binders: &[NodeKey],
+        level_offset: usize,
+    ) -> Result<ReaderProtocolProjection, WalkFailure> {
+        let mut projection = self.slot(&SlotRequest {
+            root: root.clone(),
+            origin: String::new(),
+            binders: binders.to_vec(),
+            level_offset,
+        })?;
+        projection
+            .locate_function_bodies(self.index.admitted)
+            .map_err(WalkFailure::Fault)?;
+        Ok(projection)
+    }
+
     /// The number of rows each type-declaration origin holds for each
     /// application, by origin name.
     pub(crate) fn origin_rows(&self) -> BTreeMap<&'wire str, BTreeMap<CheckedNodeId, usize>> {
@@ -2686,9 +2802,11 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             children,
             term,
             absorbed: None,
+            use_absorbed: None,
             type_argument,
             occurrence: self.sole_expression_occurrence(id, node),
             captured_body: false,
+            selected_region: None,
             body_walk_node: crate::emit::body_locations::is_walk_node(node),
             key: Some(self.index.key(id)?),
         }))
@@ -3829,6 +3947,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 .find(|field| field.name() == field_name.as_ref())
                 .ok_or_else(|| fault("reader-source-object-field-is-direct"))?;
             let operand = self.node(operand_id)?;
+            let use_deref = matches!(&operand.body, CheckedTerm::Application { operation, .. } if operation.identity() == Some("filament.op.model.deref"));
             let explicit_deref = matches!(
                 read_form,
                 Some(filament_contract_model::CheckedFieldReadForm::ExplicitDeref)
@@ -3852,6 +3971,10 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             if explicit_deref && context == Context::Root {
                 if let Some(node) = self.nodes.get_mut(child) {
                     node.absorbed = Some(operand_id.clone());
+                }
+            } else if context == Context::Root && use_deref {
+                if let Some(node) = self.nodes.get_mut(child) {
+                    node.use_absorbed = Some(operand_id.clone());
                 }
             }
             return Ok((
@@ -3890,6 +4013,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         if object_owner.is_some() {
             // A model attribute reads the reference under its `model.deref`.
             let operand = self.node(operand_id)?;
+            let use_deref = matches!(&operand.body, CheckedTerm::Application { operation, .. } if operation.identity() == Some("filament.op.model.deref"));
             let explicit_deref = matches!(
                 read_form,
                 Some(filament_contract_model::CheckedFieldReadForm::ExplicitDeref)
@@ -3943,6 +4067,10 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             if explicit_deref && context == Context::Root {
                 if let Some(node) = self.nodes.get_mut(child) {
                     node.absorbed = Some(operand_id.clone());
+                }
+            } else if context == Context::Root && use_deref {
+                if let Some(node) = self.nodes.get_mut(child) {
+                    node.use_absorbed = Some(operand_id.clone());
                 }
             }
             return Ok((
@@ -5402,6 +5530,8 @@ struct ReaderProjectedNode {
     /// The admitted occurrence bound to this particular walk position.
     occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
     captured_body: bool,
+    /// The explicitly selected region of this exact consuming use.
+    selected_region: Option<fsl_foundation::source::provenance::SourceRegion>,
     /// Whether the admitted function-body location walk follows this node.
     body_walk_node: bool,
     /// The shared key already rebuilt by the owning admitted index. A row
@@ -5412,6 +5542,9 @@ struct ReaderProjectedNode {
     /// A quantity conversion the walk visits directly above this node,
     /// which the enclosing equality's admitted decision applies itself.
     absorbed: Option<CheckedNodeId>,
+    /// An introduced dereference retained by the generic use walk; legacy
+    /// protocol/body channels retain their existing authored-term walk.
+    use_absorbed: Option<CheckedNodeId>,
     /// The declaration key of the alias the source wrote as this aggregate's
     /// type argument (FSpec FR-322 "Named type arguments").
     type_argument: Option<Box<str>>,
@@ -5427,9 +5560,11 @@ impl ReaderProjectedNode {
             children: Vec::new(),
             term: None,
             absorbed: None,
+            use_absorbed: None,
             type_argument: None,
             occurrence: None,
             captured_body: false,
+            selected_region: None,
             body_walk_node: false,
             key: None,
         }
@@ -5524,6 +5659,192 @@ mod order_tests {
 
     fn key(name: &str) -> NodeKey {
         NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
+    }
+
+    #[trace("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67", "FR-531-AC-69")]
+    #[test]
+    fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
+        use filament_contract_model::{
+            CheckedUseLocationRoot, CheckedUseLocationSlot, NativeJoinBudget,
+        };
+        use filament_semantic_value::provenance::OccurrenceKey;
+        let (text, checked) = crate::emit::tests::package_from_text(
+            "profile t = \"filament.temporal.event-position.false-extension/v1\";\n\
+             record Counter { ok: Boolean; }\n\
+             temporal A using t over (c: Counter) clock \"events\" on origin { holds( c.ok ) and holds(c.ok) }\n\
+             temporal B using t over (c: Counter) clock \"events\" on origin { holds(c.ok) and holds( c.ok ) }\n",
+        );
+        let selections = checked
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .map(|clause| {
+                crate::emit::TemporalClockSelection::new(
+                    checked.graph().source().clone(),
+                    clause.clause().span(),
+                    filament_contract_model::ClockConfiguration::EventPosition {
+                        sequence_authority: "sequence".into(),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        let emission = crate::emit::emit_checked_with_temporal_selections(
+            &checked,
+            &selections,
+            crate::checked::EmitLimits::new(1 << 20),
+        )
+        .unwrap();
+        let admitted = match filament_contract_model::read_checked_package(
+            emission.package().bytes(),
+            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            emission.evidence(),
+        ) {
+            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            other => panic!("authentic consuming rows admit: {other:?}"),
+        };
+        let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let identities = emission
+            .identity_rows(&admitted, &mut supply_budget)
+            .unwrap();
+        let package = crate::BarePackage::new(&admitted)
+            .with_supply(
+                crate::BareSupply {
+                    identities: &identities,
+                    equality: None,
+                },
+                &mut supply_budget,
+            )
+            .unwrap();
+        let names = admitted.temporal_clause_names().unwrap();
+        assert_eq!(names.len(), 2);
+        let graph = crate::checked_v2::wire_graph(&admitted).unwrap();
+        let mut regions = Vec::new();
+        for name in names {
+            let claim = OccurrenceKey::new(
+                graph.key(&name.declaration).unwrap(),
+                filament_exact::Origin::new(filament_exact::Role::new("claim"), name.occurrence),
+            );
+            let subject =
+                crate::checked_views::temporal_subject(&admitted, &name.declaration).unwrap();
+            for (position, formula) in
+                subject
+                    .formula_graph()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, formula)| {
+                        formula.kind() == Some(crate::checked_views::FormulaOperation::Holds)
+                    })
+            {
+                let root = CheckedUseLocationRoot {
+                    declaration: name.declaration.clone(),
+                    occurrence: name.occurrence,
+                    slot: CheckedUseLocationSlot::Holds {
+                        formula_ordinal: u64::try_from(position).unwrap(),
+                    },
+                };
+                let expected = admitted
+                    .checked_term_data()
+                    .unwrap()
+                    .use_locations
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row.root == root && row.visit == 0)
+                    .unwrap();
+                let mut measured = NativeJoinBudget::new(10_000_000, 10_000_000);
+                let term = package
+                    .project_holds_for_use(&claim, position, &mut measured)
+                    .unwrap();
+                let projection = term.projection();
+                let location = projection.location(projection.root()).unwrap();
+                let region = projection
+                    .source_at_location(&package, location)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    region,
+                    crate::checked_v2::source_region(&expected.region).unwrap()
+                );
+                assert_eq!(
+                    projection.nodes[projection.root()]
+                        .occurrence
+                        .as_ref()
+                        .unwrap()
+                        .origin()
+                        .ordinal(),
+                    expected.occurrence.ordinal
+                );
+                let spend = measured.consumed();
+                package
+                    .project_holds_for_use(
+                        &claim,
+                        position,
+                        &mut NativeJoinBudget::new(spend.work, spend.storage),
+                    )
+                    .unwrap();
+                assert!(matches!(
+                    package.project_holds_for_use(
+                        &claim,
+                        position,
+                        &mut NativeJoinBudget::new(spend.work - 1, spend.storage)
+                    ),
+                    Err(crate::bare_term::BareUseProjectionRefusal::Use(
+                        crate::occurrence_source::UseSourceRefusal::Native(_)
+                    ))
+                ));
+                assert!(matches!(
+                    package.project_holds_for_use(
+                        &claim,
+                        position,
+                        &mut NativeJoinBudget::new(spend.work, spend.storage - 1)
+                    ),
+                    Err(crate::bare_term::BareUseProjectionRefusal::Use(
+                        crate::occurrence_source::UseSourceRefusal::Native(_)
+                    ))
+                ));
+                let mut whole = None;
+                package
+                    .visit_temporal_atom_sources_with_budget(
+                        &claim,
+                        position,
+                        &mut measured,
+                        |source| {
+                            whole = Some(source.region);
+                            false
+                        },
+                    )
+                    .unwrap();
+                let whole = whole.unwrap();
+                let formula_row = admitted
+                    .checked_term_data()
+                    .unwrap()
+                    .use_locations
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .find(|row| {
+                        row.root.declaration == name.declaration
+                            && row.root.occurrence == name.occurrence
+                            && row.root.slot == CheckedUseLocationSlot::Formula
+                            && row.visit == u64::try_from(position).unwrap()
+                    })
+                    .unwrap();
+                assert_eq!(formula_row.application, *formula.node);
+                assert_eq!(
+                    whole,
+                    crate::checked_v2::source_region(&formula_row.region).unwrap()
+                );
+                assert!(text[usize::try_from(whole.start()).unwrap()
+                    ..usize::try_from(whole.end()).unwrap()]
+                    .starts_with("holds("));
+                regions.push(whole);
+            }
+        }
+        assert_eq!(regions.len(), 4);
+        assert!(
+            regions.windows(2).all(|pair| pair[0] != pair[1]),
+            "equal nodes retain distinct authored use regions"
+        );
     }
 
     /// Source-emitted population parameters retain their exact optional maximum.

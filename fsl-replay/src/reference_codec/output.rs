@@ -9,6 +9,15 @@ use std::sync::Arc;
 /// The original typed refusal of backend carrier cataloging or conversion.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReferenceOutputError {
+    /// The exact package clause form projection retained its owner refusal.
+    #[error(transparent)]
+    UseForm(Box<fsl_package::BareClauseFormRefusal>),
+    /// The original invocation ledger cannot be borrowed after poisoning.
+    #[error("the original invocation native-join ledger is unavailable")]
+    BudgetUnavailable,
+    /// Original admitted consuming-use/source reader refusal.
+    #[error(transparent)]
+    UseSource(#[from] Box<fsl_package::occurrence_source::UseSourceRefusal>),
     /// The genuine runtime's structural/native declaration join refused.
     #[error(transparent)]
     Catalog(#[from] fsl_package::ReferenceCatalogError),
@@ -30,7 +39,32 @@ impl ReferenceOutputError {
     /// The shared run boundary's existing code and cause for this refusal.
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
         use crate::spine;
+        if let Self::UseSource(cause) = self {
+            return cause.catalog_code();
+        }
         let (code, cause) = match self {
+            Self::UseSource(_) => unreachable!("handled above"),
+            Self::UseForm(cause) => {
+                use fsl_package::BareClauseFormRefusal as Form;
+                match cause.as_ref() {
+                    Form::Use(error) => return error.catalog_code(),
+                    Form::Native(error) => {
+                        return fsl_package::occurrence_source::UseSourceRefusal::Native(*error)
+                            .catalog_code()
+                    }
+                    Form::Allocation(_) => (
+                        fsl_foundation::Code::ResourceExhausted,
+                        Some("allocation-failed"),
+                    ),
+                    Form::Form(_) | Form::View(_) => {
+                        (fsl_foundation::Code::InvalidPackage, Some("invalid-value"))
+                    }
+                }
+            }
+            Self::BudgetUnavailable => (
+                fsl_foundation::Code::RuntimeInvariant,
+                Some("invocation-ledger-unavailable"),
+            ),
             Self::Catalog(cause) => (
                 spine::catalog_error_code(cause),
                 spine::catalog_error_cause(cause),
@@ -39,8 +73,10 @@ impl ReferenceOutputError {
                 spine::reference_error_code(cause),
                 spine::reference_error_cause(cause),
             ),
-            Self::ZoneWire(_) | Self::TaskShape(_) | Self::TaskWire(_) =>
-                (fsl_foundation::Code::InvalidRuntimeInput, Some("invalid-value")),
+            Self::ZoneWire(_) | Self::TaskShape(_) | Self::TaskWire(_) => (
+                fsl_foundation::Code::InvalidRuntimeInput,
+                Some("invalid-value"),
+            ),
         };
         filament_semantic_value::catalog::CatalogCode::new(code.as_str(), cause.unwrap_or(""))
     }
@@ -48,7 +84,9 @@ impl ReferenceOutputError {
     /// The shared codec's full member pointer, empty for catalog admission.
     pub fn pointer(&self) -> &str {
         match self {
-            Self::Catalog(_) => "",
+            Self::Catalog(_) | Self::BudgetUnavailable => "",
+            Self::UseForm(_) => "/checked_term_data/use_locations",
+            Self::UseSource(_) => "/checked_term_data/use_locations",
             Self::Codec(cause) => crate::spine::reference_error_pointer(cause),
             Self::ZoneWire(crate::ZoneCertificateWireError::Shape(cause))
             | Self::TaskShape(cause) => &cause.pointer,
@@ -59,7 +97,9 @@ impl ReferenceOutputError {
     /// The original caller cancellation, without replacement or display parsing.
     pub fn cancellation(&self) -> Option<filament_exact::CancelCause> {
         match self {
-            Self::Catalog(_) => None,
+            Self::Catalog(_) | Self::UseSource(_) | Self::UseForm(_) | Self::BudgetUnavailable => {
+                None
+            }
             Self::Codec(cause) => crate::spine::reference_cancel_cause(cause),
             Self::ZoneWire(_) | Self::TaskShape(_) | Self::TaskWire(_) => None,
         }
@@ -98,7 +138,9 @@ pub fn with_model_output_context<T>(
     // Admission is one native phase. Do not hold its lock while a codec or
     // a caller callback is running under the retained normalization owners.
     let catalog = {
-        let mut budget = budget.lock().expect("invocation native-join ledger lock");
+        let mut budget = budget
+            .lock()
+            .map_err(|_| ReferenceOutputError::BudgetUnavailable)?;
         let model = system.reference_model();
         match system.input().reference_source_owner() {
             Some(source) => {
@@ -473,16 +515,25 @@ mod tests {
             let trace = json!({"states": [state], "steps": [{"transition": transition}]});
             let cancel = Cancel::new();
             let mut budget = Budget::measured();
-            let mut scope = codec.scope(&mut budget, &cancel, 64,
-                quire_canonical::Limits::new(1_000_000));
-            let trace = scope.convert_output_at(&trace, ReferenceOutputKind::SimulationTrace,
-                "/traces/0").unwrap();
+            let mut scope = codec.scope(
+                &mut budget,
+                &cancel,
+                64,
+                quire_canonical::Limits::new(1_000_000),
+            );
+            let trace = scope
+                .convert_output_at(&trace, ReferenceOutputKind::SimulationTrace, "/traces/0")
+                .unwrap();
             let item = json!({"request_index": 1, "traces": [trace],
                 "findings": [{"self": reference}]});
-            let item = scope.encode_output(&item, ReferenceOutputKind::Simulation).unwrap();
+            let item = scope
+                .encode_output(&item, ReferenceOutputKind::Simulation)
+                .unwrap();
             assert_eq!(item["traces"][0]["states"][0], state);
-            for reference in [&item["traces"][0]["steps"][0]["transition"]["receiver"],
-                &item["findings"][0]["self"]] {
+            for reference in [
+                &item["traces"][0]["steps"][0]["transition"]["receiver"],
+                &item["findings"][0]["self"],
+            ] {
                 assert!(reference["object_type"]["path"].is_array(), "{reference}");
                 assert_eq!(reference["identity"], "6162");
             }
@@ -490,11 +541,14 @@ mod tests {
                 "release": transition, "source_transition": transition});
             let input = json!({"request_index": 1, "backend": "en-6", "counterexample": {
                 "prefix": [{"transition": task_step, "post_state": state}], "loop": []}});
-            let output = scope.encode_output(&input, ReferenceOutputKind::TaskCounterexample).unwrap();
+            let output = scope
+                .encode_output(&input, ReferenceOutputKind::TaskCounterexample)
+                .unwrap();
             assert_eq!(output["request_index"], 1);
             assert_eq!(output["counterexample"]["prefix"][0]["post_state"], state);
             for arm in ["release", "source_transition"] {
-                let reference = &output["counterexample"]["prefix"][0]["transition"][arm]["receiver"];
+                let reference =
+                    &output["counterexample"]["prefix"][0]["transition"][arm]["receiver"];
                 assert!(reference["object_type"]["path"].is_array(), "{reference}");
                 assert_eq!(reference["identity"], "6162");
             }
@@ -624,7 +678,9 @@ impl ReferenceScope<'_, '_, '_, '_> {
             }
             Kind::Transition => self.output_transition(value)?,
             Kind::SimulationTrace => self.output_steps(value, "steps", false)?,
-            Kind::TaskCounterexample => self.output_member(value, "counterexample", Kind::Temporal)?,
+            Kind::TaskCounterexample => {
+                self.output_member(value, "counterexample", Kind::Temporal)?
+            }
             Kind::Simulation => {
                 if let Some(findings) = value.get_mut("findings").and_then(Value::as_array_mut) {
                     self.resource_member("findings", |scope| {

@@ -2217,6 +2217,16 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             },
         )
         .map_err(|refusal| match refusal {
+            ClauseItemRefusal::Use(refusal) => {
+                PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(Box::new(
+                    fsl_replay::ReferenceOutputError::UseForm(Box::new(refusal)),
+                )))
+            }
+            ClauseItemRefusal::BudgetUnavailable => {
+                PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(Box::new(
+                    fsl_replay::ReferenceOutputError::BudgetUnavailable,
+                )))
+            }
             ClauseItemRefusal::Build(refusal) => PackageRunError::ClauseBuild {
                 node: fsl_semantics::check::wire_id::structural_id(claim.node()),
                 refusal,

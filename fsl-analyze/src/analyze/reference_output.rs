@@ -5,10 +5,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::Setting;
-use fsl_replay::{
-    ReferenceCodecError, ReferenceFailure,
-    ReferenceOutputError, ReferenceScope,
-};
+use fsl_replay::{ReferenceCodecError, ReferenceFailure, ReferenceOutputError, ReferenceScope};
 use ix_trace_rs::implements;
 
 #[derive(Default)]
@@ -46,7 +43,8 @@ pub(crate) fn with_system<T>(
     action: impl FnOnce(&mut ReferenceScope<'_, '_, '_, '_>) -> Result<T, ReferenceCodecError>,
 ) -> Result<Option<T>, ReferenceOutputError> {
     with_system_context(system, cancel, action)?
-        .transpose().map_err(ReferenceOutputError::Codec)
+        .transpose()
+        .map_err(ReferenceOutputError::Codec)
 }
 
 #[implements("FR-940-AC-61")]
@@ -248,7 +246,14 @@ pub(super) fn refinement(
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     cancel: &Cancel,
 ) -> Result<Option<fsl_replay::ReferenceOutput>, super::Refusal> {
-    refinement_for_systems(&systems.concrete, &systems.abstract_system, payload, mapped, Some(claim), cancel)
+    refinement_for_systems(
+        &systems.concrete,
+        &systems.abstract_system,
+        payload,
+        mapped,
+        Some(claim),
+        cancel,
+    )
 }
 
 #[implements("FR-940-AC-61", "FR-277-AC-14")]
@@ -261,7 +266,8 @@ pub(super) fn refinement_for_systems(
     cancel: &Cancel,
 ) -> Result<Option<fsl_replay::ReferenceOutput>, super::Refusal> {
     if concrete_system.input().reference_budget().is_none()
-        && abstract_system.input().reference_budget().is_none() {
+        && abstract_system.input().reference_budget().is_none()
+    {
         return Ok(None);
     }
     use fsl_replay::ReferenceOutputKind;
@@ -310,4 +316,22 @@ pub(super) fn refinement_for_systems(
             .into(),
         ))
     })
+}
+
+/// Keep the native report for audit while its delivery retains the original
+/// typed source-use stop. Repeated wrapping preserves the first failure and
+/// cannot construct a recursive report chain.
+pub(crate) fn consuming_use(
+    report: super::EngineReport,
+    failure: fsl_package::occurrence_source::UseSourceRefusal,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+) -> super::EngineReport {
+    if matches!(&report, super::EngineReport::ConsumingUse { .. }) {
+        return report;
+    }
+    super::EngineReport::ConsumingUse {
+        original: Box::new(report),
+        failure: Box::new(failure),
+        claim: claim.clone(),
+    }
 }

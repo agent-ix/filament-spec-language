@@ -85,6 +85,12 @@ impl Default for ClauseLimits {
 /// Why no clause item was made.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ClauseItemRefusal {
+    /// Exact clause-use form projection retains the original refusal.
+    #[error(transparent)]
+    Use(fsl_package::BareClauseFormRefusal),
+    /// The original native invocation ledger was poisoned.
+    #[error("the original native join budget is unavailable")]
+    BudgetUnavailable,
     /// The selected package clause retains the builder's exact refusal.
     #[error(transparent)]
     Build(fsl_semantics::check::PackageClauseRefusal),
@@ -122,6 +128,8 @@ impl From<fsl_eval::simulation::model::PendingClauseForm> for ClauseItemRefusal 
                 Self::UnknownClause
             }
             PendingClauseForm::Build(refusal) => Self::Build(refusal),
+            PendingClauseForm::Use(refusal) => Self::Use(refusal),
+            PendingClauseForm::BudgetUnavailable => Self::BudgetUnavailable,
         }
     }
 }
@@ -326,7 +334,14 @@ impl<'a> ClauseSubject<'a> {
             .map_err(ReplayRefusal::Admission)?
             .with_proof_bounds(&self.proof_bounds);
         let letters = system.clause_letters(self.node).map_err(|_| broken())?;
-        self.replay(payload, &letters)
+        let original = self.replay(payload, &letters);
+        match letters.take_use_failure() {
+            Some(failure) => Err(ReplayRefusal::ConsumingUse {
+                failure: Box::new(failure),
+                original: original.map(Box::new).map_err(Box::new),
+            }),
+            None => original,
+        }
     }
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
@@ -974,8 +989,8 @@ impl<'a> PackageClauseSubject<'a> {
                     Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
                     Err(failure) => return EngineReport::Refused(admission(&failure)),
                 };
-                let Ok(letters) =
-                    system.package_clause_letters(&subject.source_clause, &subject.key)
+                let Ok(letters) = system
+                    .package_clause_letters_for_use(&subject.source_clause, &subject.occurrence)
                 else {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
@@ -1027,6 +1042,12 @@ impl<'a> PackageClauseSubject<'a> {
                     },
                     cancel,
                 );
+                let report = match letters.take_use_failure() {
+                    Some(failure) => {
+                        super::reference_output::consuming_use(report, failure, &subject.occurrence)
+                    }
+                    None => report,
+                };
                 match report {
                     EngineReport::Model(model) => {
                         let over = model
@@ -1091,9 +1112,16 @@ impl<'a> PackageClauseSubject<'a> {
             .map_err(ReplayRefusal::Admission)?
             .with_proof_bounds(&self.proof_bounds);
         let letters = system
-            .package_clause_letters(&self.source_clause, &self.key)
+            .package_clause_letters_for_use(&self.source_clause, &self.occurrence)
             .map_err(|_| broken())?;
-        self.replay(payload, &letters)
+        let original = self.replay(payload, &letters);
+        match letters.take_use_failure() {
+            Some(failure) => Err(ReplayRefusal::ConsumingUse {
+                failure: Box::new(failure),
+                original: original.map(Box::new).map_err(Box::new),
+            }),
+            None => original,
+        }
     }
 
     /// FR-128's replay of `payload` over the package bytes and the handoff
@@ -1378,15 +1406,15 @@ impl<'a> PackageProtocolWork<'a> {
                     Ok(system) => system,
                     Err(failure) => return EngineReport::Refused(admission(&failure)),
                 };
-                let clause_letters;
-                let letters: &dyn ModelLetters = match self.clause.as_ref() {
-                    Some(clause) => {
-                        clause_letters = match system.package_clause_letters(clause, &self.key) {
-                            Ok(letters) => letters,
-                            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-                        };
-                        &clause_letters
-                    }
+                let clause_letters = match self.clause.as_ref() {
+                    Some(clause) => match system.package_clause_letters_for_use(clause, &self.occurrence) {
+                        Ok(letters) => Some(letters),
+                        Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    },
+                    None => None,
+                };
+                let letters: &dyn ModelLetters = match clause_letters.as_ref() {
+                    Some(letters) => letters,
                     None => &NoLetters,
                 };
                 let make_item = || match self.clause.as_ref() {
@@ -1460,7 +1488,7 @@ impl<'a> PackageProtocolWork<'a> {
                 let replay = Box::new(|payload: &TemporalCounterexample<ProtocolTransition>| {
                     self.replay(&trace, letters, payload)
                 });
-                settle_protocol_item(
+                let report = settle_protocol_item(
                     ProtocolItem {
                         request,
                         certificate,
@@ -1469,7 +1497,11 @@ impl<'a> PackageProtocolWork<'a> {
                     },
                     constraint.as_deref(),
                     cancel,
-                )
+                );
+                match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) {
+                    Some(failure) => super::reference_output::consuming_use(report, failure, &self.occurrence),
+                    None => report,
+                }
             },
         )
         .claimed(claim)
