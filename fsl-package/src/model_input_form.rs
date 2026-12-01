@@ -49,7 +49,7 @@ impl UnreadModelForm {
     }
 }
 
-#[implements("FR-940-AC-39", "FR-940-AC-30")]
+#[implements("FR-940-AC-39", "FR-940-AC-30", "FR-940-AC-13")]
 fn unread(package: &BarePackage<'_>, node: &CheckedSemanticNodeV2) -> Option<UnreadModelForm> {
     let kind = CheckedNodeTag::from_wire(&node.node_tag)
         .and_then(|tag| CheckedNodeKind::decode(tag, &node.semantic_form))?;
