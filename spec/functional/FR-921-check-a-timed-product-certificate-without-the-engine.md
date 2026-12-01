@@ -344,6 +344,7 @@ An omitted constant cannot justify a coarser claimed scale.
 | FR-921-AC-29 | With zero work or insufficient storage/scalar/state/edge capacity, and cancellation in the actual premise/expansion/component/solve/recipe/codec phases, the checker stops with the corresponding typed outcome before a verdict or acceptance. | Test |
 | FR-921-AC-30 | The checker accepts the honest observed-reset-position two-phase lower/upper documents and independently rebuilds exactly x when unread y carries and unread z fully resets. Omitted observed clocks, extra z, a forged literal-reset discriminator or an unreset retained age cannot establish acceptance; all actual source operations/draws/posts remain checked. | Test |
 | FR-921-AC-31 | FR-196-AC-27's honest scale-2 evidence is accepted after independent static provenance reconstruction. Changing the claimed scale to 1 cannot be accepted; disabled fresh constructors and absent slots do not remove their constants from the LCD. | Test |
+| FR-921-AC-32 | General native key admission uses FR-196's closed control/COMMIT codec and rejects malformed stage, role, reference, clock-place, fraction, corner and pending shapes before numerical rows. A structurally valid key still requires independent original-subject reconstruction; it cannot establish source coverage or lawful race commitment by itself. | Test |
 
 ## Dependencies
 

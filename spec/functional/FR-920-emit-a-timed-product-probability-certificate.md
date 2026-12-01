@@ -377,6 +377,15 @@ retained-clock closure; it does not supply a mask. Unknown projection values
 and extra members remain malformed, and neither projection falls back to the
 legacy probability family.
 
+### General shared key codec
+
+The `region-corner-envelope/v1` family SHALL use FR-196's shared General key,
+COMMIT and seven typed controls, with the exact closed transport contract in
+FSpec FR-725. Writers and readers SHALL use the same native control and Schedule
+owners. A generic JSON monitor or an ordinary timed-key parser SHALL NOT admit
+this family implicitly. Structural codec admission establishes neither a
+source transition nor a numerical certificate condition.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -391,6 +400,7 @@ legacy probability family.
 | FR-920-AC-8 | A reset-epsilon document has exactly one scoped anchor for each open selected root action in both top and every component policy, none for closed or intermediate actions. Missing, duplicated, unselected, wrong-interval or noninterior anchors reject; an empty anchors array rejects while the corresponding closed-only fixed/v1 document accepts. | Test |
 | FR-920-AC-9 | Nonnull instance or activation in a staged raw key is rejected. An otherwise honest origin-shaped certificate offered for either on-each claim of FR-204-AC-46 is rejected by independent original-claim binding before numerical checks; the on-origin counterpart retains its accepted result. | Test |
 | FR-920-AC-10 | Both declared reset-position projection values round trip through the typed conditional codec; reset-position/v1 preserves its existing bytes and premises. Unknown values still reject at projection, with no extra clock mask or legacy-family fallback. | Test |
+| FR-920-AC-11 | The seven General controls and distinct COMMIT role use one shared native codec with original activation and authenticated clock-place identities. Malformed controls, roles, key references and pending shapes reject without falling back to the ordinary or reset-position family; their legacy round trips retain their bytes. | Test |
 
 ## Dependencies
 

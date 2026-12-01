@@ -1368,6 +1368,44 @@ liveness, reachability or a selected policy. Generic data literals no longer
 contain these clock components after checking and SHALL NOT replace this
 source. The checker independently reconstructs this set (FR-921).
 
+## General region-corner long-run keys
+
+For FSpec FR-725's `region-corner-envelope/v1` projection, the shared native
+region-key owner SHALL preserve the complete eight-slot probability product
+key, original instance and activation, authenticated `clock_place` identities,
+joint fraction ranks and canonical corner order. Existing reset-position and
+ordinary timed keys retain their existing encodings and admission rules.
+
+The shared typed monitor owner SHALL admit exactly these alternatives:
+
+| Stage | Monitor |
+| --- | --- |
+| Ready | `["delay-long-run","region-ready",b]` |
+| Free | `["delay-long-run","region-free",b,K_ready]` |
+| Given | `["delay-long-run","region-given",b,K_ready,G]` |
+| Fire | `["delay-long-run","region-fire",b,K_ready,G,T]` |
+| Wait | `["delay-long-run","region-wait",b,K_fire]` |
+| Tied | `["delay-long-run","region-tied",b,K_fire,R_remaining]` |
+| Operation | `["delay-long-run","region-operation",b,K_physical_pre,S]` |
+
+Here `b` is the held actual-position predicate bit; while waiting for activation
+it is the false inactive sentinel. Each `K` is the existing unpadded URL-safe
+base64 encoding of a complete canonical key, not a raw post-state action body.
+`S` is the existing canonical Schedule triple. `G` is Schedule-sorted pairs of
+Schedule and nonnegative LCD-scaled integer delay; `T` and `R_remaining` are
+nonempty, distinct, Schedule-sorted lists. The Fire reference retains the
+original tie set and conditioned given vector through every subsequent tied
+step. Operation retains the physical pre-state and existing current-draw
+pending form. None of these accounting stages creates a predicate position.
+
+The native claim-clock owner SHALL distinguish `COMMIT` from both deadline
+and elapsed roles. It encodes `["commit",B,integer,fractionClass]` using
+canonical decimal strings, cap `B+1`, and the last corner coordinate. `B` is
+the least conditioned given delay, or zero for an all-free plan. It measures
+elapsed time since the one plan commitment; source reconstruction establishes
+its reset, evolution and removal. The shared codec checks shape and canonical
+identity, without treating these fields as evidence of source-law validity.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -1399,6 +1437,7 @@ source. The checker independently reconstructs this set (FR-921).
 | FR-196-AC-25 | Keys that differ in source root, complete scheduled identity, interval endpoint approach or current draw remain distinct; a D with no current draw, a B with a pending draw, or a supplied L that the dense lock classifier cannot reach is rejected as malformed. | Test |
 | FR-196-AC-26 | The observed reset-position two-phase product retains every actual operation, current draw and post choice while its R/B/D/L region keys contain exactly the canonical retained x field and no unread y or unrelated fully reset z. Its existing shared region/corner encoder and original source identity are preserved. | Test |
 | FR-196-AC-27 | In the reset two-phase ratio fixture with an initially empty Timer sequence, an unreachable operation assigning a fresh Timer clock 4500 us contributes 9/2 ms to the static constants. The canonical LCD is 2 although all guards, invariants and direct resets use whole milliseconds; the exact upper ratio remains 3/4 with independently accepted evidence. | Test |
+| FR-196-AC-28 | All seven General controls round trip through the shared typed owner, preserving original activation, complete key references, Schedule identities and conditioned delay/tie order. Wrong arity, role, noncanonical delay, duplicate or unordered schedule, foreign clock identity shape and invalid joint fraction/corner order reject; existing ordinary and reset-position key bytes are unchanged. | Test |
 
 ## Dependencies
 
