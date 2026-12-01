@@ -443,13 +443,14 @@ pub fn derive_atom_reads(
 /// # Errors
 ///
 /// As [`derive_atom_reads`].
+#[implements("FR-337-AC-14")]
 pub fn derive_guard_reads(
     graph: &FslCheckedGraph,
     model: &StateModel,
     parameters: &[(String, ValueType)],
     condition: CheckedNode<'_>,
 ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(graph.scope().types(), model)?;
+    let reader = Reader::for_graph(graph, model)?;
     let scope = BodyScope {
         name: "guard",
         receivers: &[0],
