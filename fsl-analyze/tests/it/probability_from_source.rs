@@ -1453,6 +1453,12 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
     assert!(witness.evidence().paths.len() >= 2);
     let one_tenth =
         Rational::new(Integer::from(1_i64), Integer::from(10_i64)).expect("nonzero denominator");
+    let specified_mass = Rational::new(Integer::from(291_i64), Integer::from(2500_i64))
+        .expect("nonzero denominator");
+    assert!(
+        witness.mass().expect("replay recomputes path-set mass") >= &specified_mass,
+        "the replayed path set must include at least the AC-40 mass of 291/2500"
+    );
     assert!(
         witness.mass().expect("replay recomputes path-set mass") > &one_tenth,
         "the two disjoint early failure paths have mass 3/50 + 141/2500 = 291/2500"
