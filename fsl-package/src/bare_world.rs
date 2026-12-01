@@ -363,6 +363,23 @@ impl BarePackage<'_> {
                 ),
             ));
         }
+        for row in identities.model_tuple_rows() {
+            let Some(tuple) = self
+                .model_tuples
+                .iter()
+                .find(|tuple| tuple.node_key() == &row.node_key)
+            else {
+                continue;
+            };
+            composites.push((
+                &row.structural_node,
+                CompositeDeclaration::new(
+                    tuple.node_key().clone(),
+                    tuple.original_identity(),
+                    CompositeShape::Tuple(tuple.positions().to_vec()),
+                ),
+            ));
+        }
         for tuple in identities.source_tuple_rows() {
             if tuple
                 .positions

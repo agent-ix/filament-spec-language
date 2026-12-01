@@ -4236,6 +4236,21 @@ pub(crate) fn node_value_type(
     let own = index.node(id).map(|node| &node.semantic_type);
     let at = error.at.as_deref();
     let scalar_at = at.filter(|failed| *failed == id || own == Some(failed));
+    if matches!(
+        error.code,
+        Code::UnsupportedExactType
+            | Code::UnresolvedSelectedDeclaration
+            | Code::UnavailableIdentityWitness
+    ) {
+        if let Some(tuple) = scalar_at.and_then(|declaration| {
+            index
+                .identities
+                .model_tuple_rows()
+                .find(|row| row.structural_node == *declaration)
+        }) {
+            return Ok(ValueType::Composite(tuple.node_key.clone()));
+        }
+    }
     if unresolved {
         if let Some(declaration) = own.and_then(|declaration| index.node(declaration)) {
             if declaration.node_tag.as_ref() == "bounded_domain"

@@ -101,6 +101,8 @@ pub struct BarePackage<'p> {
     /// The selected object declarations the bare environment declares, or
     /// the refusal of their projection, retained for admission (FR-533).
     objects: Result<Vec<filament_semantic_value::declaration::ObjectTypeDeclaration>, ()>,
+    /// Authenticated model tuples projected once with the selected objects.
+    pub(crate) model_tuples: Vec<filament_contract_model::SelectedTypeTuple>,
     /// The one selected model-owned Call declaration used by raw snapshot
     /// admission and subsequent reads, when configured for a model input.
     pub(crate) call_model: Option<filament_semantic_value::declaration::ObjectTypeDeclaration>,
@@ -138,6 +140,7 @@ impl<'p> BarePackage<'p> {
             units: crate::bare_units::UnitDefinitions::default(),
             owner: std::sync::Arc::new(()),
             objects: Ok(Vec::new()),
+            model_tuples: Vec::new(),
             call_model: None,
             source_enums: None,
             populations: Ok(BTreeMap::new()),
@@ -501,11 +504,33 @@ impl<'p> BarePackage<'p> {
             .and_then(|supply| supply.equality)
             .map(|equality| equality.source_units())
             .unwrap_or(&[]);
+        let tuple_rows = self
+            .supply
+            .as_ref()
+            .map(|supply| supply.identities.model_tuples())
+            .unwrap_or(&[]);
         match self
             .package
-            .project_selected_type_declarations(identities, &[], source_units, budget)
+            .project_selected_type_declarations(identities, tuple_rows, source_units, budget)
         {
             Ok(declarations) => {
+                let copy_tuples = |budget: &mut NativeJoinBudget| {
+                    let locus = crate::native_row::start(budget, "model_tuple_world")?;
+                    crate::native_row::items(budget, locus, declarations.tuples().len())?;
+                    let mut tuples = Vec::new();
+                    for tuple in declarations.tuples() {
+                        crate::native_row::work(budget, locus, 1)?;
+                        crate::native_row::text(budget, locus, tuple.original_identity())?;
+                        crate::native_row::items(budget, locus, tuple.positions().len())?;
+                        for position in tuple.positions() {
+                            crate::native_row::value_type(budget, locus, position)?;
+                        }
+                        tuples.push(tuple.clone());
+                    }
+                    Ok::<_, crate::NativeRowError>(tuples)
+                };
+                self.model_tuples = copy_tuples(budget)
+                    .map_err(|error| crate::NativeJoinFailure::Rows(error).with_budget(budget))?;
                 self.objects = Ok(declarations
                     .objects()
                     .iter()
@@ -550,6 +575,7 @@ impl<'p> BarePackage<'p> {
                     return Err(crate::NativeJoinFailure::from(refusal).with_budget(budget));
                 }
                 self.objects = Err(());
+                self.model_tuples.clear();
                 Ok(())
             }
         }
