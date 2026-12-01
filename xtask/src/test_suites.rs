@@ -3375,6 +3375,10 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         process_state(pid).is_some()
     }
 
+    // The ix-build macOS sandbox denies `ps` (EPERM), so it cannot expose a
+    // child in the exited-but-unwaited state. Keep this process-state assertion
+    // on Linux, where the probe is available.
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_liveness_probe_sees_an_exited_child_until_it_is_waited_for() {
         let mut child = Command::new("true").spawn().expect("spawn true");
