@@ -26,34 +26,22 @@
 //!   `(- t)`, `(* 1 t)` is `t`, `(* 0 t)` is 0 and `(- (- t))` is `t`;
 //! - `mod` of two literals is SMT-LIB's Euclidean remainder, in `[0, |n|)`.
 
+use std::convert::Infallible;
+
 use filament_exact::{Integer, NonZeroInteger};
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 
 use crate::smt::script::{Comparison, Term};
 
 impl Term {
     /// This term in FR-315's refinement-query normal form.
+    ///
+    /// The rewriting runs bottom up on the fold's heap stack, so a term of
+    /// any depth normalizes on a small fixed native stack.
     #[must_use]
     pub fn normal(self) -> Self {
-        match self {
-            Self::Cond(value) => Self::Bool(value),
-            Self::Bool(_) | Self::Int(_) | Self::Const(_) => self,
-            Self::Not(inner) => negation(inner.normal()),
-            Self::And(terms) => junction(true, terms.into_iter().map(Self::normal)),
-            Self::Or(terms) => junction(false, terms.into_iter().map(Self::normal)),
-            Self::Implies(left, right) => {
-                junction(false, [negation(left.normal()), right.normal()])
-            }
-            Self::Equal(left, right) => equality(left.normal(), right.normal()),
-            Self::Compare(op, left, right) => comparison(op, left.normal(), right.normal()),
-            Self::Add(terms) => linear_form(sum(terms.into_iter().map(Self::normal))),
-            Self::Subtract(left, right) => linear_form(difference(left.normal(), right.normal())),
-            Self::Negate(inner) => linear_form(opposite(inner.normal())),
-            Self::Scale(factor, inner) => linear_form(product(factor, inner.normal())),
-            Self::Modulo(inner, divisor) => remainder(inner.normal(), divisor),
-            Self::If(condition, then, otherwise) => {
-                choice(condition.normal(), then.normal(), otherwise.normal())
-            }
-        }
+        let Ok(normal) = fold(&mut Normalizing, self);
+        normal
     }
 
     fn constant_value(&self) -> Option<bool> {
@@ -64,12 +52,102 @@ impl Term {
     }
 }
 
+/// What a term rewrites to once its sub-terms are normal.
+enum Rewrite {
+    Not,
+    And,
+    Or,
+    Implies,
+    Equal,
+    Compare(Comparison),
+    Add,
+    Subtract,
+    Negate,
+    Scale(Integer),
+    Modulo(Integer),
+    If,
+}
+
+/// [`Term::normal`] as a fold: a term's sub-terms are moved out on entry and
+/// normalized first, and its rewrite combines them on exit.
+struct Normalizing;
+
+impl Fold for Normalizing {
+    type Node = Term;
+    type Frame = Rewrite;
+    type Out = Term;
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        mut term: Term,
+        kids: &mut Kids<'_, '_, Term>,
+    ) -> Result<Entered<Rewrite, Term>, Infallible> {
+        let rewrite = match &mut term {
+            Term::Cond(value) => return Ok(Entered::Done(Term::Bool(*value))),
+            Term::Bool(_) | Term::Int(_) | Term::Const(_) => return Ok(Entered::Done(term)),
+            Term::Not(_) => Rewrite::Not,
+            Term::And(_) => Rewrite::And,
+            Term::Or(_) => Rewrite::Or,
+            Term::Implies(..) => Rewrite::Implies,
+            Term::Equal(..) => Rewrite::Equal,
+            Term::Compare(op, ..) => Rewrite::Compare(*op),
+            Term::Add(_) => Rewrite::Add,
+            Term::Subtract(..) => Rewrite::Subtract,
+            Term::Negate(_) => Rewrite::Negate,
+            Term::Scale(factor, _) => Rewrite::Scale(std::mem::replace(factor, Integer::zero())),
+            Term::Modulo(_, divisor) => {
+                Rewrite::Modulo(std::mem::replace(divisor, Integer::zero()))
+            }
+            Term::If(..) => Rewrite::If,
+        };
+        term.take_operands(kids);
+        Ok(Entered::Open(rewrite))
+    }
+
+    fn exit(&mut self, rewrite: Rewrite, kids: &mut [Term]) -> Result<Term, Infallible> {
+        // The rewrite of a variant takes exactly the sub-terms entry named.
+        let next = &mut kids.iter_mut().map(Term::take);
+        let mut operand = || next.next().unwrap_or(Term::Bool(false));
+        Ok(match rewrite {
+            Rewrite::Not => negation(operand()),
+            Rewrite::And => junction(true, next),
+            Rewrite::Or => junction(false, next),
+            Rewrite::Implies => {
+                let left = negation(operand());
+                junction(false, [left, operand()])
+            }
+            Rewrite::Equal => {
+                let left = operand();
+                equality(left, operand())
+            }
+            Rewrite::Compare(op) => {
+                let left = operand();
+                comparison(op, left, operand())
+            }
+            Rewrite::Add => linear_form(sum(next)),
+            Rewrite::Subtract => {
+                let left = operand();
+                linear_form(difference(left, operand()))
+            }
+            Rewrite::Negate => linear_form(opposite(operand())),
+            Rewrite::Scale(factor) => linear_form(product(factor, operand())),
+            Rewrite::Modulo(divisor) => remainder(operand(), divisor),
+            Rewrite::If => {
+                let condition = operand();
+                let then = operand();
+                choice(condition, then, operand())
+            }
+        })
+    }
+}
+
 /// `(not t)` of a normal `t`.
-fn negation(term: Term) -> Term {
-    match term {
-        Term::Bool(value) | Term::Cond(value) => Term::Bool(!value),
-        Term::Not(inner) => *inner,
-        other => Term::Not(Box::new(other)),
+fn negation(mut term: Term) -> Term {
+    match &mut term {
+        Term::Bool(value) | Term::Cond(value) => Term::Bool(!*value),
+        Term::Not(inner) => inner.take(),
+        _ => Term::Not(Box::new(term)),
     }
 }
 
@@ -78,18 +156,22 @@ fn junction(conjunction: bool, terms: impl IntoIterator<Item = Term>) -> Term {
     let mut kept: Vec<Term> = Vec::new();
     let mut pending: Vec<Term> = terms.into_iter().collect();
     pending.reverse();
-    while let Some(term) = pending.pop() {
-        match term {
-            Term::And(inner) if conjunction => pending.extend(inner.into_iter().rev()),
-            Term::Or(inner) if !conjunction => pending.extend(inner.into_iter().rev()),
-            constant @ (Term::Bool(_) | Term::Cond(_)) => {
-                if constant.constant_value() != Some(conjunction) {
+    while let Some(mut term) = pending.pop() {
+        match &mut term {
+            Term::And(inner) if conjunction => {
+                pending.extend(std::mem::take(inner).into_iter().rev())
+            }
+            Term::Or(inner) if !conjunction => {
+                pending.extend(std::mem::take(inner).into_iter().rev())
+            }
+            Term::Bool(_) | Term::Cond(_) => {
+                if term.constant_value() != Some(conjunction) {
                     return Term::Bool(!conjunction);
                 }
             }
-            other => {
-                if !kept.contains(&other) {
-                    kept.push(other);
+            _ => {
+                if !kept.contains(&term) {
+                    kept.push(term);
                 }
             }
         }
@@ -143,17 +225,17 @@ fn comparison(op: Comparison, left: Term, right: Term) -> Term {
 /// A relation's sides with a sum's last literal summand moved to a literal
 /// on the other side: `(+ t c) ~ d` is `t ~ d-c`, `d ~ (+ t c)` is
 /// `d-c ~ t`.
-fn shifted(left: Term, right: Term) -> (Term, Term) {
-    match (left, right) {
+fn shifted(mut left: Term, mut right: Term) -> (Term, Term) {
+    match (&mut left, &mut right) {
         (Term::Add(terms), Term::Int(bound)) => {
-            let (rest, moved) = split_literal(terms);
+            let (rest, moved) = split_literal(std::mem::take(terms));
             (rest, Term::Int(bound.sub(&moved)))
         }
         (Term::Int(bound), Term::Add(terms)) => {
-            let (rest, moved) = split_literal(terms);
+            let (rest, moved) = split_literal(std::mem::take(terms));
             (Term::Int(bound.sub(&moved)), rest)
         }
-        sides => sides,
+        _ => (left, right),
     }
 }
 
@@ -177,11 +259,11 @@ fn sum(terms: impl IntoIterator<Item = Term>) -> Term {
     let mut literal = Integer::zero();
     let mut pending: Vec<Term> = terms.into_iter().collect();
     pending.reverse();
-    while let Some(term) = pending.pop() {
-        match term {
-            Term::Add(inner) => pending.extend(inner.into_iter().rev()),
-            Term::Int(value) => literal = literal.add(&value),
-            other => kept.push(other),
+    while let Some(mut term) = pending.pop() {
+        match &mut term {
+            Term::Add(inner) => pending.extend(std::mem::take(inner).into_iter().rev()),
+            Term::Int(value) => literal = literal.add(value),
+            _ => kept.push(term),
         }
     }
     if !literal.is_zero() {
@@ -191,11 +273,11 @@ fn sum(terms: impl IntoIterator<Item = Term>) -> Term {
         0 => Term::Int(Integer::zero()),
         1 => kept.remove(0),
         2 => {
-            let second = kept.remove(1);
+            let mut second = kept.remove(1);
             let first = kept.remove(0);
-            match second {
-                Term::Negate(subtrahend) => difference(first, *subtrahend),
-                second => Term::Add(vec![first, second]),
+            match &mut second {
+                Term::Negate(subtrahend) => difference(first, subtrahend.take()),
+                _ => Term::Add(vec![first, second]),
             }
         }
         _ => Term::Add(kept),
@@ -203,11 +285,11 @@ fn sum(terms: impl IntoIterator<Item = Term>) -> Term {
 }
 
 /// `(- t)` of a normal `t`.
-fn opposite(term: Term) -> Term {
-    match term {
+fn opposite(mut term: Term) -> Term {
+    match &mut term {
         Term::Int(value) => Term::Int(value.neg()),
-        Term::Negate(twice) => *twice,
-        other => Term::Negate(Box::new(other)),
+        Term::Negate(twice) => twice.take(),
+        _ => Term::Negate(Box::new(term)),
     }
 }
 
@@ -223,27 +305,33 @@ fn remainder(term: Term, divisor: Integer) -> Term {
 
 /// `(- l r)` of normal `l` and `r`.
 fn difference(left: Term, right: Term) -> Term {
-    match (left, right) {
-        (Term::Int(l), Term::Int(r)) => Term::Int(l.sub(&r)),
-        (left, Term::Int(r)) if r.is_zero() => left,
-        (Term::Int(l), right) if l.is_zero() => opposite(right),
-        (left, right) if left == right => Term::Int(Integer::zero()),
-        (left, right) => Term::Subtract(Box::new(left), Box::new(right)),
+    match (&left, &right) {
+        (Term::Int(l), Term::Int(r)) => Term::Int(l.sub(r)),
+        (_, Term::Int(r)) if r.is_zero() => left,
+        (Term::Int(l), _) if l.is_zero() => opposite(right),
+        _ if left == right => Term::Int(Integer::zero()),
+        _ => Term::Subtract(Box::new(left), Box::new(right)),
     }
 }
 
-/// `(* factor t)` of a normal `t`.
-fn product(factor: Integer, term: Term) -> Term {
-    if factor.is_zero() {
-        return Term::Int(Integer::zero());
-    }
-    if factor == Integer::one() {
-        return term;
-    }
-    match term {
-        Term::Int(value) => Term::Int(factor.mul(&value)),
-        Term::Scale(inner, base) => product(factor.mul(&inner), *base),
-        other => Term::Scale(factor, Box::new(other)),
+/// `(* factor t)` of a normal `t`: a nested product multiplies into
+/// `factor`, one layer per turn of the loop.
+fn product(mut factor: Integer, mut term: Term) -> Term {
+    loop {
+        if factor.is_zero() {
+            return Term::Int(Integer::zero());
+        }
+        if factor == Integer::one() {
+            return term;
+        }
+        match &mut term {
+            Term::Int(value) => return Term::Int(factor.mul(value)),
+            Term::Scale(inner, base) => {
+                factor = factor.mul(inner);
+                term = base.take();
+            }
+            _ => return Term::Scale(factor, Box::new(term)),
+        }
     }
 }
 
@@ -251,41 +339,38 @@ fn product(factor: Integer, term: Term) -> Term {
 /// Unsupported arithmetic shapes remain opaque atoms, and no product of two
 /// non-constant terms is formed.
 fn linear_form(term: Term) -> Term {
-    fn collect(
-        term: Term,
-        factor: Integer,
-        atoms: &mut Vec<(Term, Integer)>,
-        constant: &mut Integer,
-    ) {
+    // Each pending entry is a sub-term and the coefficient it is read at;
+    // operands are pushed last first, so they are taken left to right.
+    let mut atoms: Vec<(Term, Integer)> = Vec::new();
+    let mut constant = Integer::zero();
+    let mut pending = vec![(term, Integer::one())];
+    while let Some((mut term, factor)) = pending.pop() {
         if factor.is_zero() {
-            return;
+            continue;
         }
-        match term {
-            Term::Int(value) => *constant = constant.add(&factor.mul(&value)),
-            Term::Add(terms) => {
-                for term in terms {
-                    collect(term, factor.clone(), atoms, constant);
-                }
-            }
+        match &mut term {
+            Term::Int(value) => constant = constant.add(&factor.mul(value)),
+            Term::Add(terms) => pending.extend(
+                std::mem::take(terms)
+                    .into_iter()
+                    .rev()
+                    .map(|term| (term, factor.clone())),
+            ),
             Term::Subtract(left, right) => {
-                collect(*left, factor.clone(), atoms, constant);
-                collect(*right, factor.neg(), atoms, constant);
+                pending.push((right.take(), factor.neg()));
+                pending.push((left.take(), factor));
             }
-            Term::Negate(inner) => collect(*inner, factor.neg(), atoms, constant),
-            Term::Scale(scale, inner) => collect(*inner, factor.mul(&scale), atoms, constant),
-            atom => {
-                if let Some((_, coefficient)) = atoms.iter_mut().find(|(seen, _)| *seen == atom) {
+            Term::Negate(inner) => pending.push((inner.take(), factor.neg())),
+            Term::Scale(scale, inner) => pending.push((inner.take(), factor.mul(scale))),
+            _ => {
+                if let Some((_, coefficient)) = atoms.iter_mut().find(|(seen, _)| *seen == term) {
                     *coefficient = coefficient.add(&factor);
                 } else {
-                    atoms.push((atom, factor));
+                    atoms.push((term, factor));
                 }
             }
         }
     }
-
-    let mut atoms = Vec::new();
-    let mut constant = Integer::zero();
-    collect(term, Integer::one(), &mut atoms, &mut constant);
     atoms.sort_by(|(left, _), (right, _)| left.text().as_bytes().cmp(right.text().as_bytes()));
     let mut terms = Vec::new();
     for (atom, coefficient) in atoms {
@@ -307,16 +392,16 @@ fn linear_form(term: Term) -> Term {
         0 => Term::Int(Integer::zero()),
         1 => terms.remove(0),
         2 => {
-            let second = terms.remove(1);
-            let first = terms.remove(0);
-            match (first, second) {
-                (Term::Negate(negative), positive) if is_unit_coefficient(&positive) => {
-                    difference(positive, *negative)
+            let mut second = terms.remove(1);
+            let mut first = terms.remove(0);
+            match (&mut first, &mut second) {
+                (Term::Negate(negative), positive) | (positive, Term::Negate(negative))
+                    if is_unit_coefficient(positive) =>
+                {
+                    let negative = negative.take();
+                    difference(positive.take(), negative)
                 }
-                (positive, Term::Negate(negative)) if is_unit_coefficient(&positive) => {
-                    difference(positive, *negative)
-                }
-                (first, second) => Term::Add(vec![first, second]),
+                _ => Term::Add(vec![first, second]),
             }
         }
         _ => Term::Add(terms),
@@ -580,5 +665,312 @@ mod tests {
             "(and p t)"
         );
         assert_eq!(normal(ite(c("p"), c("x"), c("y"))), "(ite p x y)");
+    }
+}
+
+#[cfg(test)]
+mod walk_tests {
+    use filament_exact::Integer;
+    use ix_trace_rs::trace;
+
+    use super::{
+        choice, comparison, difference, equality, is_unit_coefficient, junction, negation,
+        opposite, remainder, sum,
+    };
+    use crate::smt::script::{Comparison, Term};
+
+    /// The recursive [`Term::normal`] body replaced, kept as its oracle. The
+    /// rewrite helpers it calls hold no walk, except `linear_form` and
+    /// `product`, whose recursive bodies are kept here too.
+    fn normal_recursive(mut term: Term) -> Term {
+        match &mut term {
+            Term::Cond(value) => Term::Bool(*value),
+            Term::Bool(_) | Term::Int(_) | Term::Const(_) => term,
+            Term::Not(inner) => negation(normal_recursive(inner.take())),
+            Term::And(terms) => junction(
+                true,
+                std::mem::take(terms).into_iter().map(normal_recursive),
+            ),
+            Term::Or(terms) => junction(
+                false,
+                std::mem::take(terms).into_iter().map(normal_recursive),
+            ),
+            Term::Implies(left, right) => {
+                let left = negation(normal_recursive(left.take()));
+                junction(false, [left, normal_recursive(right.take())])
+            }
+            Term::Equal(left, right) => {
+                let left = normal_recursive(left.take());
+                equality(left, normal_recursive(right.take()))
+            }
+            Term::Compare(op, left, right) => {
+                let left = normal_recursive(left.take());
+                comparison(*op, left, normal_recursive(right.take()))
+            }
+            Term::Add(terms) => {
+                linear_form_recursive(sum(std::mem::take(terms).into_iter().map(normal_recursive)))
+            }
+            Term::Subtract(left, right) => {
+                let left = normal_recursive(left.take());
+                linear_form_recursive(difference(left, normal_recursive(right.take())))
+            }
+            Term::Negate(inner) => linear_form_recursive(opposite(normal_recursive(inner.take()))),
+            Term::Scale(factor, inner) => {
+                let factor = factor.clone();
+                linear_form_recursive(product_recursive(factor, normal_recursive(inner.take())))
+            }
+            Term::Modulo(inner, divisor) => {
+                let divisor = divisor.clone();
+                remainder(normal_recursive(inner.take()), divisor)
+            }
+            Term::If(condition, then, otherwise) => {
+                let condition = normal_recursive(condition.take());
+                let then = normal_recursive(then.take());
+                choice(condition, then, normal_recursive(otherwise.take()))
+            }
+        }
+    }
+
+    /// The recursive `product` body replaced.
+    fn product_recursive(factor: Integer, mut term: Term) -> Term {
+        if factor.is_zero() {
+            return Term::Int(Integer::zero());
+        }
+        if factor == Integer::one() {
+            return term;
+        }
+        match &mut term {
+            Term::Int(value) => Term::Int(factor.mul(value)),
+            Term::Scale(inner, base) => product_recursive(factor.mul(inner), base.take()),
+            _ => Term::Scale(factor, Box::new(term)),
+        }
+    }
+
+    /// The recursive `linear_form` body replaced, its `collect` recursion
+    /// kept.
+    fn linear_form_recursive(term: Term) -> Term {
+        fn collect(
+            mut term: Term,
+            factor: Integer,
+            atoms: &mut Vec<(Term, Integer)>,
+            constant: &mut Integer,
+        ) {
+            if factor.is_zero() {
+                return;
+            }
+            match &mut term {
+                Term::Int(value) => *constant = constant.add(&factor.mul(value)),
+                Term::Add(terms) => {
+                    for term in std::mem::take(terms) {
+                        collect(term, factor.clone(), atoms, constant);
+                    }
+                }
+                Term::Subtract(left, right) => {
+                    collect(left.take(), factor.clone(), atoms, constant);
+                    collect(right.take(), factor.neg(), atoms, constant);
+                }
+                Term::Negate(inner) => collect(inner.take(), factor.neg(), atoms, constant),
+                Term::Scale(scale, inner) => {
+                    let factor = factor.mul(scale);
+                    collect(inner.take(), factor, atoms, constant);
+                }
+                _ => {
+                    if let Some((_, coefficient)) = atoms.iter_mut().find(|(seen, _)| *seen == term)
+                    {
+                        *coefficient = coefficient.add(&factor);
+                    } else {
+                        atoms.push((term, factor));
+                    }
+                }
+            }
+        }
+
+        let mut atoms = Vec::new();
+        let mut constant = Integer::zero();
+        collect(term, Integer::one(), &mut atoms, &mut constant);
+        atoms.sort_by(|(left, _), (right, _)| left.text().as_bytes().cmp(right.text().as_bytes()));
+        let mut terms = Vec::new();
+        for (atom, coefficient) in atoms {
+            if coefficient.is_zero() {
+                continue;
+            }
+            terms.push(if coefficient == Integer::one() {
+                atom
+            } else if coefficient == Integer::from(-1_i64) {
+                Term::Negate(Box::new(atom))
+            } else {
+                Term::Scale(coefficient, Box::new(atom))
+            });
+        }
+        if !constant.is_zero() {
+            terms.push(Term::Int(constant));
+        }
+        match terms.len() {
+            0 => Term::Int(Integer::zero()),
+            1 => terms.remove(0),
+            2 => {
+                let mut second = terms.remove(1);
+                let mut first = terms.remove(0);
+                if let Term::Negate(negative) = &mut first {
+                    if is_unit_coefficient(&second) {
+                        let negative = negative.take();
+                        return difference(second, negative);
+                    }
+                }
+                if let Term::Negate(negative) = &mut second {
+                    if is_unit_coefficient(&first) {
+                        let negative = negative.take();
+                        return difference(first, negative);
+                    }
+                }
+                Term::Add(vec![first, second])
+            }
+            _ => Term::Add(terms),
+        }
+    }
+
+    /// The recursive `Term::print` body replaced, kept as its oracle.
+    fn print_recursive(term: &Term, out: &mut String) {
+        fn integer(value: &Integer, out: &mut String) {
+            let text = value.to_string();
+            match text.strip_prefix('-') {
+                Some(magnitude) => {
+                    out.push_str("(- ");
+                    out.push_str(magnitude);
+                    out.push(')');
+                }
+                None => out.push_str(&text),
+            }
+        }
+        fn apply<'t>(head: &str, operands: impl IntoIterator<Item = &'t Term>, out: &mut String) {
+            out.push('(');
+            out.push_str(head);
+            for operand in operands {
+                out.push(' ');
+                print_recursive(operand, out);
+            }
+            out.push(')');
+        }
+        match term {
+            Term::Bool(value) | Term::Cond(value) => {
+                out.push_str(if *value { "true" } else { "false" });
+            }
+            Term::Int(value) => integer(value, out),
+            Term::Const(symbol) => out.push_str(symbol),
+            Term::Not(inner) => apply("not", [inner.as_ref()], out),
+            Term::And(terms) => apply("and", terms, out),
+            Term::Or(terms) => apply("or", terms, out),
+            Term::Implies(left, right) => apply("=>", [left.as_ref(), right.as_ref()], out),
+            Term::Equal(left, right) => apply("=", [left.as_ref(), right.as_ref()], out),
+            Term::Compare(op, left, right) => {
+                let spelling = match op {
+                    Comparison::Less => "<",
+                    Comparison::LessOrEqual => "<=",
+                    Comparison::Greater => ">",
+                    Comparison::GreaterOrEqual => ">=",
+                };
+                apply(spelling, [left.as_ref(), right.as_ref()], out);
+            }
+            Term::Add(terms) => apply("+", terms, out),
+            Term::Subtract(left, right) => apply("-", [left.as_ref(), right.as_ref()], out),
+            Term::Negate(inner) => apply("-", [inner.as_ref()], out),
+            Term::Scale(factor, inner) => {
+                out.push_str("(* ");
+                integer(factor, out);
+                out.push(' ');
+                print_recursive(inner, out);
+                out.push(')');
+            }
+            Term::Modulo(inner, divisor) => {
+                out.push_str("(mod ");
+                print_recursive(inner, out);
+                out.push(' ');
+                integer(divisor, out);
+                out.push(')');
+            }
+            Term::If(condition, then, otherwise) => apply(
+                "ite",
+                [condition.as_ref(), then.as_ref(), otherwise.as_ref()],
+                out,
+            ),
+        }
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).expect("bound fits")).expect("fits")
+        }
+
+        fn integer(&mut self) -> Integer {
+            Integer::from(i64::try_from(self.below(7)).expect("small") - 3)
+        }
+    }
+
+    /// A random term of at most `depth` levels over three constants, small
+    /// literals and every operator.
+    fn random(rng: &mut Rng, depth: usize) -> Term {
+        let choice = if depth == 0 {
+            rng.below(4)
+        } else {
+            rng.below(17)
+        };
+        let boxed = |rng: &mut Rng| Box::new(random(rng, depth - 1));
+        let many = |rng: &mut Rng| (0..rng.below(4)).map(|_| random(rng, depth - 1)).collect();
+        match choice {
+            0 => Term::Bool(rng.below(2) == 0),
+            1 => Term::Cond(rng.below(2) == 0),
+            2 => Term::Int(rng.integer()),
+            3 => Term::constant(["a", "b", "c"][rng.below(3)]),
+            4 => Term::Not(boxed(rng)),
+            5 => Term::And(many(rng)),
+            6 => Term::Or(many(rng)),
+            7 => Term::Implies(boxed(rng), boxed(rng)),
+            8 => Term::Equal(boxed(rng), boxed(rng)),
+            9 => {
+                let op = [
+                    Comparison::Less,
+                    Comparison::LessOrEqual,
+                    Comparison::Greater,
+                    Comparison::GreaterOrEqual,
+                ][rng.below(4)];
+                Term::Compare(op, boxed(rng), boxed(rng))
+            }
+            10 | 11 => Term::Add(many(rng)),
+            12 => Term::Subtract(boxed(rng), boxed(rng)),
+            13 => Term::Negate(boxed(rng)),
+            14 => Term::Scale(rng.integer(), boxed(rng)),
+            15 => Term::Modulo(boxed(rng), rng.integer()),
+            _ => Term::If(boxed(rng), boxed(rng), boxed(rng)),
+        }
+    }
+
+    /// Normalizing and printing on the heap stack equal the recursive
+    /// bodies on random terms of every operator: the same normal form, and
+    /// the same text for the term and for its normal form.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn normal_and_print_match_the_recursive_bodies() {
+        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+        let mut changed = 0;
+        for _ in 0..4000 {
+            let depth = 1 + rng.below(5);
+            let term = random(&mut rng, depth);
+            let mut expected_text = String::new();
+            print_recursive(&term, &mut expected_text);
+            assert_eq!(term.text(), expected_text);
+            let normal = term.clone().normal();
+            let expected = normal_recursive(term);
+            let mut normal_text = String::new();
+            print_recursive(&expected, &mut normal_text);
+            assert_eq!(normal.text(), normal_text);
+            assert!(normal == expected, "{normal:?} against {expected:?}");
+            changed += usize::from(normal_text != expected_text);
+        }
+        assert!(changed > 1000, "the generator rewrites terms: {changed}");
     }
 }

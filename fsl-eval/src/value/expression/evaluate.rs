@@ -5422,13 +5422,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// Whether `operand` reads a slot FR-106 check 6.5 witnessed out of
     /// range: an `Attribute` node whose latest read was witnessed, seen
     /// through `value(..)`.
-    fn reads_witnessed(&self, operand: N) -> bool {
-        match operand.kind() {
-            NodeKind::Attribute { .. } => operand
-                .location()
-                .is_some_and(|location| self.witnessed_reads.contains(location)),
-            NodeKind::Value(inner) => self.reads_witnessed(operand.at(*inner)),
-            _ => false,
+    fn reads_witnessed(&self, mut operand: N) -> bool {
+        loop {
+            match operand.kind() {
+                NodeKind::Attribute { .. } => {
+                    return operand
+                        .location()
+                        .is_some_and(|location| self.witnessed_reads.contains(location));
+                }
+                NodeKind::Value(inner) => operand = operand.at(*inner),
+                _ => return false,
+            }
         }
     }
 
@@ -5968,13 +5972,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// Whether `node` is a relationship navigation, possibly under `value`,
     /// `pre` or a coercion.
-    fn navigated(node: N) -> bool {
-        match node.kind() {
-            NodeKind::Navigate { .. } => true,
-            NodeKind::Value(operand) | NodeKind::Pre(operand) | NodeKind::Coerce(operand, _) => {
-                Self::navigated(node.at(*operand))
+    fn navigated(mut node: N) -> bool {
+        loop {
+            match node.kind() {
+                NodeKind::Navigate { .. } => return true,
+                NodeKind::Value(operand)
+                | NodeKind::Pre(operand)
+                | NodeKind::Coerce(operand, _) => node = node.at(*operand),
+                _ => return false,
             }
-            _ => false,
         }
     }
 
@@ -5989,31 +5995,42 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// The path of the value `node` evaluated to, when it has one: a clause
     /// binding, a quantifier element, a selection or the payload of an
     /// optional value read from one.
-    fn located(&self, node: N) -> Option<RuntimeValuePath> {
+    fn located(&self, mut node: N) -> Option<RuntimeValuePath> {
         let trail = self.trail.as_ref()?;
-        match node.kind() {
-            NodeKind::Local(slot) => trail.element_paths.get(slot).cloned().or_else(|| {
-                let subject = trail.bindings.get(*slot)?.clone()?;
-                Some(RuntimeValuePath {
-                    observation: trail.observation.clone(),
-                    subject,
-                    steps: Vec::new(),
-                })
-            }),
-            NodeKind::Attribute { .. } | NodeKind::Field { .. } => node
-                .location()
-                .and_then(|location| trail.selection_path(location))
-                .cloned(),
-            NodeKind::Value(operand) => {
-                let mut path = self.located(node.at(*operand))?;
-                path.steps.push(ValuePathStep::OptionValue);
-                Some(path)
+        // Each `value(..)` layer above the located node appends one
+        // `OptionValue` step once the inner path is known.
+        let mut option_layers = 0_usize;
+        let mut path = loop {
+            match node.kind() {
+                NodeKind::Local(slot) => {
+                    break trail.element_paths.get(slot).cloned().or_else(|| {
+                        let subject = trail.bindings.get(*slot)?.clone()?;
+                        Some(RuntimeValuePath {
+                            observation: trail.observation.clone(),
+                            subject,
+                            steps: Vec::new(),
+                        })
+                    })?;
+                }
+                NodeKind::Attribute { .. } | NodeKind::Field { .. } => {
+                    break node
+                        .location()
+                        .and_then(|location| trail.selection_path(location))
+                        .cloned()?;
+                }
+                NodeKind::Value(operand) => {
+                    option_layers += 1;
+                    node = node.at(*operand);
+                }
+                NodeKind::Pre(operand) | NodeKind::Coerce(operand, _) => node = node.at(*operand),
+                _ => return None,
             }
-            NodeKind::Pre(operand) | NodeKind::Coerce(operand, _) => {
-                self.located(node.at(*operand))
-            }
-            _ => None,
-        }
+        };
+        path.steps.extend(core::iter::repeat_n(
+            ValuePathStep::OptionValue,
+            option_layers,
+        ));
+        Some(path)
     }
 
     /// FR-107 "Read paths": the quantifier element at `position` of

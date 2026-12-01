@@ -10,6 +10,7 @@
 //! renamed in its receiver and its reference arguments.
 
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
@@ -17,6 +18,7 @@ use filament_exact::{
     FieldValue, ObjectId, ObjectReference, OptionValue, UnionValue, UniverseId, Value,
 };
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::model::state::{ModelState, StateObject};
 use ix_trace_rs::implements;
 use quire_canonical::Limits;
@@ -104,28 +106,130 @@ impl Renaming<'_> {
     /// `value` with every reference renamed; a set or bag is re-sorted into
     /// its canonical-key order.
     ///
+    /// The value is rebuilt bottom-up on an explicit heap stack
+    /// ([`Renamed`]), so a value of any nesting depth uses a fixed native
+    /// stack.
+    ///
     /// # Errors
     ///
     /// `runtime_invariant`/`established-invariant-broken` when two elements
     /// of a renamed set or bag have no canonical-key order.
     fn value(&self, value: &Value) -> Result<Value, ExpansionStop> {
-        Ok(match value {
-            Value::Reference(reference) => self
-                .reference(reference)
-                .map_or_else(|| value.clone(), Value::Reference),
-            Value::Option(option) => OptionValue::from_admitted(
-                option.payload_type().clone(),
-                option
-                    .payload()
-                    .map(|payload| self.value(payload))
-                    .transpose()?,
-            ),
+        fold(
+            &mut Renamed {
+                renaming: self,
+                values: PhantomData,
+            },
+            value,
+        )
+    }
+
+    fn object(&self, object: &StateObject) -> Result<StateObject, ExpansionStop> {
+        Ok(StateObject {
+            type_identity: object.type_identity.clone(),
+            fields: object
+                .fields
+                .iter()
+                .map(|(field, value)| Ok((field.clone(), self.value(value)?)))
+                .collect::<Result<_, ExpansionStop>>()?,
+        })
+    }
+
+    fn key<'k>(&'k self, population: &DeclarationKey, key: &'k str) -> &'k str {
+        self.moved
+            .iter()
+            .find(|(_, moved, _)| *moved == population)
+            .and_then(|(_, _, map)| map.get(key))
+            .map_or(key, String::as_str)
+    }
+}
+
+/// [`Renaming::value`] as a bottom-up fold: a container is rebuilt in its
+/// `exit` from its renamed children, in the order the recursive rebuild
+/// visited them, so the first unordered set or bag stops the walk at the
+/// same point.
+struct Renamed<'r, 'p, 'v> {
+    renaming: &'r Renaming<'p>,
+    values: PhantomData<&'v Value>,
+}
+
+/// Moves a finished child value out of the fold's result stack.
+fn take(kid: &mut Value) -> Value {
+    std::mem::replace(kid, Value::Boolean(false))
+}
+
+impl<'v> Fold for Renamed<'_, '_, 'v> {
+    type Node = &'v Value;
+    type Frame = &'v Value;
+    type Out = Value;
+    type Err = ExpansionStop;
+
+    fn enter(
+        &mut self,
+        value: &'v Value,
+        kids: &mut Kids<'_, '_, &'v Value>,
+    ) -> Result<Entered<&'v Value, Value>, ExpansionStop> {
+        match value {
+            Value::Reference(reference) => Ok(Entered::Done(
+                self.renaming
+                    .reference(reference)
+                    .map_or_else(|| value.clone(), Value::Reference),
+            )),
+            Value::Option(option) => match option.payload() {
+                Some(payload) => {
+                    kids.push(payload);
+                    Ok(Entered::Open(value))
+                }
+                None => Ok(Entered::Done(OptionValue::from_admitted(
+                    option.payload_type().clone(),
+                    None,
+                ))),
+            },
             Value::Collection(collection) => {
-                let mut elements = collection
-                    .elements()
-                    .iter()
-                    .map(|element| self.value(element))
-                    .collect::<Result<Vec<Value>, _>>()?;
+                kids.extend(collection.elements());
+                Ok(Entered::Open(value))
+            }
+            Value::Composite(composite) => {
+                kids.extend(composite.slots().iter().filter_map(|slot| match slot {
+                    FieldValue::Present(value) => Some(value),
+                    FieldValue::Absent | FieldValue::Null => None,
+                }));
+                Ok(Entered::Open(value))
+            }
+            Value::Union(union) => {
+                kids.extend(union.payload());
+                Ok(Entered::Open(value))
+            }
+            Value::Map(map) => {
+                kids.extend(map.entries().iter().map(|(_, value)| value));
+                Ok(Entered::Open(value))
+            }
+            Value::Boolean(_)
+            | Value::Integer(_)
+            | Value::Rational(_)
+            | Value::Decimal(_)
+            | Value::Float(_)
+            | Value::Quantity(_)
+            | Value::Text(_)
+            | Value::String(_)
+            | Value::Bytes(_)
+            | Value::JsonObject(_)
+            | Value::Uuid(_)
+            | Value::Timestamp(_)
+            | Value::Enum(_)
+            | Value::ClockReference(_)
+            | Value::Population(_) => Ok(Entered::Done(value.clone())),
+        }
+    }
+
+    fn exit(&mut self, value: &'v Value, kids: &mut [Value]) -> Result<Value, ExpansionStop> {
+        let mut kids = kids.iter_mut().map(take);
+        Ok(match value {
+            Value::Option(option) => {
+                OptionValue::from_admitted(option.payload_type().clone(), kids.next())
+            }
+            Value::Collection(collection) => {
+                let mut elements: Vec<Value> = kids.collect();
                 if matches!(
                     collection.collection_type().kind(),
                     CollectionKind::Set | CollectionKind::Bag
@@ -147,67 +251,30 @@ impl Renaming<'_> {
                 let slots = composite
                     .slots()
                     .iter()
-                    .map(|slot| {
-                        Ok(match slot {
-                            FieldValue::Present(value) => FieldValue::Present(self.value(value)?),
-                            FieldValue::Absent => FieldValue::Absent,
-                            FieldValue::Null => FieldValue::Null,
-                        })
+                    .map(|slot| match slot {
+                        FieldValue::Present(_) => FieldValue::Present(
+                            kids.next().expect("each present slot has a renamed value"),
+                        ),
+                        FieldValue::Absent => FieldValue::Absent,
+                        FieldValue::Null => FieldValue::Null,
                     })
-                    .collect::<Result<Vec<FieldValue>, ExpansionStop>>()?;
+                    .collect::<Vec<FieldValue>>();
                 from_admitted_slots(composite.declaration().clone(), slots.into_boxed_slice())
             }
-            Value::Union(union) => UnionValue::from_admitted(
-                union.member().clone(),
-                union
-                    .payload()
-                    .iter()
-                    .map(|value| self.value(value))
-                    .collect::<Result<Vec<Value>, _>>()?,
-            ),
+            Value::Union(union) => {
+                UnionValue::from_admitted(union.member().clone(), kids.collect())
+            }
             Value::Map(map) => {
                 let entries = map
                     .entries()
                     .iter()
-                    .map(|(key, value)| Ok((key.clone(), self.value(value)?)))
-                    .collect::<Result<Vec<_>, ExpansionStop>>()?;
+                    .zip(kids)
+                    .map(|((key, _), value)| (key.clone(), value))
+                    .collect();
                 from_admitted_map(map.map_type().clone(), entries).map_err(|_| stop(BROKEN))?
             }
-            Value::Boolean(_)
-            | Value::Integer(_)
-            | Value::Rational(_)
-            | Value::Decimal(_)
-            | Value::Float(_)
-            | Value::Quantity(_)
-            | Value::Text(_)
-            | Value::String(_)
-            | Value::Bytes(_)
-            | Value::JsonObject(_)
-            | Value::Uuid(_)
-            | Value::Timestamp(_)
-            | Value::Enum(_)
-            | Value::ClockReference(_)
-            | Value::Population(_) => value.clone(),
+            _ => unreachable!("only a container value is entered as open"),
         })
-    }
-
-    fn object(&self, object: &StateObject) -> Result<StateObject, ExpansionStop> {
-        Ok(StateObject {
-            type_identity: object.type_identity.clone(),
-            fields: object
-                .fields
-                .iter()
-                .map(|(field, value)| Ok((field.clone(), self.value(value)?)))
-                .collect::<Result<_, ExpansionStop>>()?,
-        })
-    }
-
-    fn key<'k>(&'k self, population: &DeclarationKey, key: &'k str) -> &'k str {
-        self.moved
-            .iter()
-            .find(|(_, moved, _)| *moved == population)
-            .and_then(|(_, _, map)| map.get(key))
-            .map_or(key, String::as_str)
     }
 }
 
@@ -793,5 +860,180 @@ mod tests {
             quire_canonical::to_vec(&projected.0, limits).expect("projected key encodes"),
             quire_canonical::to_vec(&expected.0, limits).expect("permuted key encodes"),
         );
+    }
+}
+
+#[cfg(test)]
+mod renaming_walk_tests {
+    use std::collections::BTreeMap;
+
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::{
+        compare_keys, from_admitted, from_admitted_map, from_admitted_slots, CollectionKind,
+        FieldValue, OptionValue, UnionValue, Value,
+    };
+    use ix_trace_rs::trace;
+
+    use super::super::frames::shapes::{self, on_small_stack, Rng};
+    use super::{stop, ExpansionStop, Renaming, BROKEN};
+
+    /// The recursive body [`Renaming::value`] replaced.
+    fn recursive(renaming: &Renaming<'_>, value: &Value) -> Result<Value, ExpansionStop> {
+        Ok(match value {
+            Value::Reference(reference) => renaming
+                .reference(reference)
+                .map_or_else(|| value.clone(), Value::Reference),
+            Value::Option(option) => OptionValue::from_admitted(
+                option.payload_type().clone(),
+                option
+                    .payload()
+                    .map(|payload| recursive(renaming, payload))
+                    .transpose()?,
+            ),
+            Value::Collection(collection) => {
+                let mut elements = collection
+                    .elements()
+                    .iter()
+                    .map(|element| recursive(renaming, element))
+                    .collect::<Result<Vec<Value>, _>>()?;
+                if matches!(
+                    collection.collection_type().kind(),
+                    CollectionKind::Set | CollectionKind::Bag
+                ) {
+                    let mut unordered = false;
+                    elements.sort_by(|left, right| {
+                        compare_keys(left, right).unwrap_or_else(|| {
+                            unordered = true;
+                            std::cmp::Ordering::Equal
+                        })
+                    });
+                    if unordered {
+                        return Err(stop(BROKEN));
+                    }
+                }
+                from_admitted(collection.collection_type().clone(), elements)
+            }
+            Value::Composite(composite) => {
+                let slots = composite
+                    .slots()
+                    .iter()
+                    .map(|slot| {
+                        Ok(match slot {
+                            FieldValue::Present(value) => {
+                                FieldValue::Present(recursive(renaming, value)?)
+                            }
+                            FieldValue::Absent => FieldValue::Absent,
+                            FieldValue::Null => FieldValue::Null,
+                        })
+                    })
+                    .collect::<Result<Vec<FieldValue>, ExpansionStop>>()?;
+                from_admitted_slots(composite.declaration().clone(), slots.into_boxed_slice())
+            }
+            Value::Union(union) => UnionValue::from_admitted(
+                union.member().clone(),
+                union
+                    .payload()
+                    .iter()
+                    .map(|value| recursive(renaming, value))
+                    .collect::<Result<Vec<Value>, _>>()?,
+            ),
+            Value::Map(map) => {
+                let entries = map
+                    .entries()
+                    .iter()
+                    .map(|(key, value)| Ok((key.clone(), recursive(renaming, value)?)))
+                    .collect::<Result<Vec<_>, ExpansionStop>>()?;
+                from_admitted_map(map.map_type().clone(), entries).map_err(|_| stop(BROKEN))?
+            }
+            _ => value.clone(),
+        })
+    }
+
+    fn population() -> DeclarationKey {
+        DeclarationKey {
+            package: "fixture".to_owned(),
+            node: "things".to_owned(),
+        }
+    }
+
+    /// A key map that swaps `k0` with `k1` and moves `k2` to `k3`, in the
+    /// universe `u`; `v` is not moved.
+    fn swaps() -> BTreeMap<String, String> {
+        [("k0", "k1"), ("k1", "k0"), ("k2", "k3")]
+            .into_iter()
+            .map(|(from, to)| (from.to_owned(), to.to_owned()))
+            .collect()
+    }
+
+    fn leaf(rng: &mut Rng) -> Value {
+        match rng.below(4) {
+            0 => Value::Boolean(rng.below(2) == 0),
+            1 => Value::Reference(shapes::reference(b"v", "k0")),
+            _ => Value::Reference(shapes::reference(b"u", &format!("k{}", rng.below(4)))),
+        }
+    }
+
+    /// The renamed value, and the refusal of a set or bag with no key order
+    /// (a set of maps), equal the recursive body's on random nested values.
+    #[trace("FR-152-AC-2", "TC-902")]
+    #[test]
+    fn renaming_matches_the_recursive_body() {
+        let (population, map) = (population(), swaps());
+        let renaming = Renaming {
+            moved: vec![(vec![crate::test_ids::universe_id(b"u")], &population, &map)],
+        };
+        let mut rng = Rng(0x0123_4567_89AB_CDEF);
+        let (mut refused, mut renamed) = (0, 0);
+        for _ in 0..2000 {
+            let depth = 1 + rng.below(7);
+            let value = shapes::value(&mut rng, depth, &mut leaf);
+            let expected = recursive(&renaming, &value);
+            let actual = renaming.value(&value);
+            match (&actual, &expected) {
+                (Ok(actual), Ok(expected)) => {
+                    assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+                    renamed += usize::from(format!("{actual:?}") != format!("{value:?}"));
+                }
+                _ => assert_eq!(actual.as_ref().err(), expected.as_ref().err()),
+            }
+            refused += usize::from(expected.is_err());
+        }
+        assert!(
+            refused > 50,
+            "the generator makes unordered sets: {refused}"
+        );
+        assert!(renamed > 500, "the generator renames references: {renamed}");
+    }
+
+    /// A reference under 100,000 options and one under 100,000 sequences
+    /// are renamed on a 512 KiB stack, and the result has the same depth.
+    #[trace("FR-152-AC-2", "TC-902")]
+    #[test]
+    fn renaming_takes_a_100000_deep_value_on_a_small_stack() {
+        on_small_stack(|| {
+            let (population, map) = (population(), swaps());
+            let renaming = Renaming {
+                moved: vec![(vec![crate::test_ids::universe_id(b"u")], &population, &map)],
+            };
+            let from = Value::Reference(shapes::reference(b"u", "k2"));
+            let to = Value::Reference(shapes::reference(b"u", "k3"));
+            for (value, expected) in [
+                (
+                    shapes::option_chain(100_000, from.clone()),
+                    shapes::option_chain(100_000, to.clone()),
+                ),
+                (
+                    shapes::sequence_chain(100_000, from.clone()),
+                    shapes::sequence_chain(100_000, to.clone()),
+                ),
+            ] {
+                let renamed = renaming.value(&value).expect("nothing to sort");
+                assert_eq!(
+                    format!("{renamed:?}"),
+                    format!("{expected:?}"),
+                    "the deep reference is renamed"
+                );
+            }
+        });
     }
 }
