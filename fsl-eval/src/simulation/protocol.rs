@@ -1537,6 +1537,9 @@ pub fn classify_package_accesses(
         .governing_models()
         .map_err(ProtocolRefusal::Memory)?;
     let runtime = Program::new_package(model, program, capacities)?;
+    if !governing.values().any(|resolved| resolved.is_weak()) {
+        return Ok(WeakAccesses::default());
+    }
     access::classify_package(
         model,
         &runtime,
@@ -2165,21 +2168,28 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let program = Program::new_package(&model, &package, &capacities)?;
         let mut enabled = WeakAccesses::default();
         let mut weak = WeakAccesses::default();
-        for over in over_values.iter() {
-            enabled.extend(classify_package_accesses(
-                &model,
-                &package,
-                &over,
-                false,
-                &capacities,
-            )?);
-            weak.extend(classify_package_accesses(
-                &model,
-                &package,
-                &over,
-                true,
-                &capacities,
-            )?);
+        if governing.values().any(|resolved| resolved.is_weak()) {
+            let first_model = model.generated_initial().next();
+            for over in over_values.iter() {
+                enabled.extend(access::classify_package(
+                    &model,
+                    &program,
+                    &package,
+                    &governing,
+                    first_model.as_ref(),
+                    &over,
+                    access::ClassificationMode::Enabled,
+                )?);
+                weak.extend(access::classify_package(
+                    &model,
+                    &program,
+                    &package,
+                    &governing,
+                    first_model.as_ref(),
+                    &over,
+                    access::ClassificationMode::Potential,
+                )?);
+            }
         }
         let weak_ancestors = access::weak_ancestors(&program, &governing)?;
         let mut weak_parallel_paths = BTreeSet::new();
