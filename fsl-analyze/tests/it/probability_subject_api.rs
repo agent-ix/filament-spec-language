@@ -162,7 +162,7 @@ fn bounded_population_predicate_reads_the_admitted_catalog_on_both_routes() {
         };
         assert_eq!(
             token.value(),
-            &filament_exact::Rational::from_integer(1.into()),
+            &filament_exact::Rational::from_integer(1_i64.into()),
             "{route}"
         );
     });
