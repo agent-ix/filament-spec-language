@@ -17,7 +17,9 @@ use crate::counter::UNLIMITED;
 /// and the arm returns that execution (pre 1, post 2). Retargeted to `Small`
 /// by naming `Small` as the violated clause, the execution is genuine (the
 /// operation does take 1 to 2) but the post-state 2 satisfies `Small`, so
-/// replay recomputes no violation and returns none: the counterexample is
+/// replay, which passes every guard on the claim, the binding and the
+/// execution count as it does for the honest `Low` record (a positive control
+/// below), recomputes no violation and returns none: the counterexample is
 /// not reproduced. Analysis of `Small` proves it, never refutes.
 #[trace("FR-1051-AC-16")]
 #[test]
@@ -27,7 +29,7 @@ fn r62_a_counterexample_forged_for_a_preserved_invariant_is_not_reproduced() {
          invariant Small using v on Config::ConfigVersion at current { self.versionNumber <= 2 }\n",
         0,
     );
-    let (_, honest) = target_and_violation(&world, "Low");
+    let (low_claim, honest) = target_and_violation(&world, "Low");
     assert_eq!(version(&honest.executions[0].pre_state), 1);
     assert_eq!(
         version(
@@ -38,16 +40,22 @@ fn r62_a_counterexample_forged_for_a_preserved_invariant_is_not_reproduced() {
         ),
         2
     );
+    let system = ModelSystem::new(world.subject(&["a"], UNLIMITED).simulation).expect("admits");
+    // Positive control: the same execution, recorded for the claim it does
+    // violate, replays, so the guards on the claim, the binding and the
+    // execution count all pass for it.
+    let low = ContractTarget::new(low_claim, &world.package, &system, None)
+        .expect("no fault")
+        .expect("decided");
+    assert!(matches!(low.replay(&honest), Ok(Some(_))));
     let mut forged = honest;
     forged.violated = clause(&world, "Small");
-
     let selected = select_contract(&world.package, &clause(&world, "Small")).expect("selects");
-    let system = ModelSystem::new(world.subject(&["a"], UNLIMITED).simulation).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
         .expect("decided");
     assert!(
         matches!(target.replay(&forged), Ok(None)),
-        "the forged counterexample is not reproduced"
+        "the same execution recorded for Small reaches the invariant check and finds no violation"
     );
 }

@@ -138,7 +138,10 @@ fn a_run_with_no_fair_accepting_component_holds_with_a_component_certificate() {
 /// components (no edge to itself), true of the plain graph and a
 /// self-consistent proof there. The closure adds a self-loop at each, so the
 /// first `Trivial` component is denied by its own self-loop: the check
-/// rejects it with the witness rule, never accepting the proof.
+/// rejects it with the witness rule at the value-0 product state, which is the
+/// first component of the certificate (the initial state), and analysis over
+/// the closure never settles the claim `proved`: the same outcome settled
+/// over the stutter closure is `inconclusive`, `certificate-rejected`.
 #[trace("FR-1051-AC-16")]
 #[test]
 fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_closure() {
@@ -153,10 +156,29 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
         &Cancel::new(),
     )
     .expect("the request is checked");
+    let initial = certificate.components[0].states[0].clone();
     assert!(
         matches!(&over_closure, TemporalCertificateCheck::Rejected(rejection)
-            if rejection.rule == fsl_replay::CertificateRule::WitnessFails),
+            if rejection.rule == fsl_replay::CertificateRule::WitnessFails
+                && rejection.at == fsl_replay::CertificateLocus::ProductState(initial)),
         "{over_closure:?}"
+    );
+    let settled = fsl_replay::settle_model_check_over_stutter_closure(
+        &fixture.decide(is_three).expect("the clause is decided"),
+        &ModelCheckLimits::default(),
+        &request,
+        &Cancel::new(),
+        |_| panic!("a holding outcome has no counterexample to replay"),
+    );
+    assert!(
+        matches!(
+            settled.value,
+            fsl_replay::TerminalValue::Inconclusive(
+                fsl_replay::InconclusiveCause::CertificateRejected { .. }
+            )
+        ),
+        "{:?}",
+        settled.value
     );
 }
 
