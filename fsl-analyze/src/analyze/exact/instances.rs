@@ -158,7 +158,9 @@ pub(super) fn run(
                 cancel,
                 Some(&work),
             );
-            finish_undefined(replayed, &system, claim, &evidence, &limits, subject, cancel)
+            finish_undefined(
+                replayed, &system, claim, &evidence, &limits, subject, cancel,
+            )
         }
     }
 }
