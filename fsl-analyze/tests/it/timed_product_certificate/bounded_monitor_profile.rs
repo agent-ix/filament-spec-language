@@ -559,6 +559,7 @@ fn until_preserves_a_false_left_observation_before_same_time_right_target() {
     );
     let record = settle(&world, "OrderedUntil");
     assert_eq!(proved_value(&record), ratio(0, 1), "{record:#?}");
+    assert_eq!(document(&record)["route"], json!("region"));
     assert!(accepted(&world, "OrderedUntil", &document(&record)));
     assert_opposite_window_value_rejected(&world, "OrderedUntil", &record, false);
 }
@@ -593,6 +594,7 @@ fn a_drawn_window_tie_uses_workload_weights_for_operation_order() {
     );
     let record = settle(&world, "WeightedUntil");
     assert_eq!(proved_value(&record), ratio(3, 4), "{record:#?}");
+    assert_eq!(document(&record)["route"], json!("region"));
     assert!(accepted(&world, "WeightedUntil", &document(&record)));
 }
 
@@ -875,6 +877,7 @@ fn a_drawn_delay_instant_is_not_a_predicate_position() {
                     ratio(i64::from(holds), 1),
                     "{scheduler}: {guard}: {claim}: {record:#?}"
                 );
+                assert_eq!(document(&record)["route"], json!("region"));
                 assert!(
                     accepted(&world, &claim, &document(&record)),
                     "{scheduler}: {guard}: {claim}"
