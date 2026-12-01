@@ -220,9 +220,22 @@ impl<'a> NodeSource<'a> for EvaluatorCheckedNode<'a> {
         None
     }
 
+    #[implements("FR-107-AC-23")]
+    fn occurrence_ref(self) -> Option<&'a OccurrenceKey> {
+        None
+    }
+
     #[implements("NFR-141-AC-6")]
     fn children(self) -> Self::Children {
         NodeChildren::new(self)
+    }
+
+    #[implements("NFR-141-AC-6")]
+    fn try_for_each_child<E>(self, child: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E> {
+        for node in NodeChildren::new(self) {
+            child(node)?;
+        }
+        Ok(())
     }
 
     fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Callee<'a, Self>> {
