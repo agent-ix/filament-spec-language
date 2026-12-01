@@ -2918,6 +2918,7 @@ fn modules_in_root(
     Ok(modules)
 }
 
+#[implements("FR-356-AC-10")]
 fn add_target_modules(
     workspace_root: &Path,
     recipe: &mut Recipe,

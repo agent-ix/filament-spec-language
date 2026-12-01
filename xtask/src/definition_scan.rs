@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use ix_trace_rs::implements;
 use syn::visit::Visit;
 
 use crate::error::{Error, Result};
@@ -47,6 +48,8 @@ fn line_of<T: syn::spanned::Spanned>(node: &T) -> u32 {
     node.span().start().line as u32
 }
 
+#[implements("FR-068-AC-6")]
+#[implements("FR-272-AC-6")]
 pub(crate) fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
         if !attr.path().is_ident("cfg") {
