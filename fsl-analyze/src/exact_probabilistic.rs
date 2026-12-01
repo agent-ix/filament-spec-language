@@ -33,6 +33,7 @@ mod finite_horizon;
 pub mod manifest;
 pub(crate) mod plan;
 mod region;
+pub(crate) mod reset_long_run;
 mod reward_interval;
 mod route;
 mod rows;
@@ -157,6 +158,7 @@ pub use unbounded::{
     decide_until_threshold, ComponentValue, ExtRational, GainBias, LongRunResult, UnboundedError,
     UnboundedObjective, UnboundedOutcome, UnboundedResult,
 };
+pub(crate) use unbounded::{decide_delay_long_run_mdp, decide_long_run_mdp_with_meter};
 pub(crate) use witness::ProducedRandomizedWitness;
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,

@@ -22,10 +22,23 @@ use ix_trace_rs::implements;
 #[implements("FR-199-AC-5")]
 #[implements("FR-199-AC-6")]
 pub(super) fn run(
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+) -> EngineReport {
+    let work = filament_exact::WorkScope::new(request.subject.simulation.meter);
+    run_in_scope(request, cancel, tamper, tamper_witness, work)
+}
+
+/// Preserve the item's consumed work when a source scan discovers an
+/// undefined read that needs the existing concrete-path replay owner.
+pub(super) fn run_in_scope(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: filament_exact::WorkScope,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form else {
@@ -53,7 +66,6 @@ pub(super) fn run(
         return not_yet();
     }
     let simulation = request.subject.simulation.clone();
-    let work = filament_exact::WorkScope::new(simulation.meter);
     let Some(package) = simulation.source_package() else {
         return not_yet();
     };
@@ -62,14 +74,9 @@ pub(super) fn run(
         expansion: simulation.expansion,
         meter: &simulation.meter,
     };
-    let system = match ModelSystem::new_with_cancel(simulation.clone(), cancel) {
+    let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
         Ok(system) => system,
-        Err(error) => {
-            return match cancel.tripped() {
-                Some(cause) => settled(&ExactProbBuildIssue::Cancelled(cause), subject),
-                None => EngineReport::Refused(admission(&error)),
-            };
-        }
+        Err(error) => return build_refusal(error, subject),
     };
     let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
@@ -468,8 +475,8 @@ fn every_scheduler(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
     use crate::exact_probabilistic::{
-        decide_fair_long_run_mdp_with_meter, decide_long_run_mdp, deterministic_policy_is_fair,
-        induced_chain, policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
+        decide_fair_long_run_mdp_with_meter, deterministic_policy_is_fair, induced_chain,
+        policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
     };
     let EveryScheduler {
         system,
@@ -505,7 +512,15 @@ fn every_scheduler(
         _ => None,
     };
     let (values, policy, solution, fair_witness) = if claim.fairness.is_empty() {
-        match decide_long_run_mdp(product, predicate, weight, objective, limits, cancel) {
+        match crate::exact_probabilistic::decide_long_run_mdp_with_meter(
+            product,
+            predicate,
+            weight,
+            objective,
+            limits,
+            cancel,
+            &mut candidate.meter,
+        ) {
             Ok(solution) => (
                 solution.values.clone(),
                 solution.policy.clone(),

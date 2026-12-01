@@ -149,18 +149,18 @@ struct Objective {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Component {
-    value: WireRational,
-    gain: WireRational,
-    bias: Vec<WireValue>,
+pub(super) struct Component {
+    pub(super) value: WireRational,
+    pub(super) gain: WireRational,
+    pub(super) bias: Vec<WireValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    policy: Option<Vec<WirePolicy>>,
+    pub(super) policy: Option<Vec<WirePolicy>>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WirePolicy {
-    state: String,
-    choice: Box<serde_json::value::RawValue>,
+pub(super) struct WirePolicy {
+    pub(super) state: String,
+    pub(super) choice: Box<serde_json::value::RawValue>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

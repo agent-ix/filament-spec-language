@@ -689,11 +689,10 @@ fn a_region_delay_instant_is_not_a_predicate_position() {
     assert_window_refutations(&world);
 }
 
-/// QSL-3608 current-outcome regression: the free-delay long-run form reaches
-/// the unavailable region route without producing an exact result.
-#[trace("FSpec-FR-331-AC-74")]
+/// The original free-delay characterization now has a checked exact ratio.
+#[trace("FR-204-AC-41", "FR-921-AC-24")]
 #[test]
-fn a_free_delay_weighted_long_run_fraction_records_the_region_gap() {
+fn a_free_delay_weighted_long_run_fraction_has_a_replayed_exact_refutation() {
     let claims = "\
         probabilistic DelayLongRun using inf on M over (c: M::Call) under every scheduler on origin { long_run_fraction holds(c.phase = 0) weighted by delay <= rational(3, 5) }\n";
     let package_document = timed_world::document(
@@ -714,9 +713,9 @@ fn a_free_delay_weighted_long_run_fraction_records_the_region_gap() {
     let world = timed_world::world(&package_document, PROFILES, &body);
     let record = settle(&world, "DelayLongRun");
 
-    assert_eq!(unsupported_cause(&record), "not-yet-implemented");
+    assert!(is_refuted(&record), "{record:#?}");
     assert!(record.region_cause.is_none());
-    assert!(record.exact_probabilistic.is_none());
+    assert_eq!(refuted_ratio_value(&record), ratio(3, 4));
 }
 
 /// QSL-3324: a strict guard `x > 2 ms` puts `step` at some `t` in (2, 3] ms,

@@ -39,9 +39,9 @@ pub(super) fn run(
         return not_yet();
     }
     let checker = check_subject(&simulation, cancel);
-    let system = match ModelSystem::new_with_cancel(simulation, cancel) {
+    let system = match admit_in_scope(simulation, work.clone(), cancel) {
         Ok(system) => system,
-        Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
+        Err(error) => return build_refusal(error, subject),
     };
     let checker = match checker {
         Some(Ok(checker)) => checker,
@@ -132,6 +132,9 @@ pub(super) fn failure(
     limits: &crate::exact_probabilistic::ExactProbLimits,
 ) -> EngineReport {
     match error {
+        ProbabilityWitnessError::Subject(error) => {
+            build_refusal(ProductRefusal::Admission(*error), subject)
+        }
         ProbabilityWitnessError::Build(issue) => settled(&issue, subject),
         ProbabilityWitnessError::Limit { limit, value } => {
             settled(&ExactProbBuildIssue::Limit { limit, value }, subject)

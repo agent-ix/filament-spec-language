@@ -13,8 +13,8 @@ use super::rows::Evaluation;
 use super::unbounded::{
     charge_refinement_work, decide_expected_reward, decide_reachability, decide_until,
     default_refinement_meter, maximal_end_components, maximal_end_components_from_with_work,
-    optimize_mec_fraction, policy_iteration, Choice, ComponentValue, ExtRational, GainBias, Graph,
-    LongRunResult, UnboundedError, UnboundedObjective,
+    optimize_mec_fraction, policy_iteration, Choice, ComponentValue, ExtRational,
+    FractionObjective, GainBias, Graph, LongRunResult, UnboundedError, UnboundedObjective,
 };
 use super::{
     decide_bounded_event, FhError, FhResult, ProbProduct, ProbStateId, ProductAction, ProductKind,
@@ -629,7 +629,13 @@ pub(crate) fn decide_fair_long_run_mdp_with_meter(
             .map(|state| state.index())
             .collect::<Vec<_>>();
         let (rho, policy, bias, _) = optimize_mec_fraction(
-            &graph, &states, predicate, weight, objective, limits, cancel,
+            &graph,
+            &states,
+            predicate,
+            FractionObjective::reward(weight, objective),
+            limits,
+            cancel,
+            refinement_meter,
         )?;
         for state in &states {
             fixed[*state] = Some(rho.clone());
@@ -676,7 +682,13 @@ pub(crate) fn decide_fair_long_run_mdp_with_meter(
             continue;
         }
         let (rho, policy, bias, _) = optimize_mec_fraction(
-            &graph, component, predicate, weight, objective, limits, cancel,
+            &graph,
+            component,
+            predicate,
+            FractionObjective::reward(weight, objective),
+            limits,
+            cancel,
+            refinement_meter,
         )?;
         for state in component {
             fixed[*state] = Some(rho.clone());

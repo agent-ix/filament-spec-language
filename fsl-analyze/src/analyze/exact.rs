@@ -28,6 +28,7 @@ mod partial_document;
 mod proof_document;
 mod proof_mdp;
 mod region_walk;
+mod reset_long_run;
 mod reward_admission;
 mod subject_shape;
 mod subsystem;
@@ -1975,9 +1976,9 @@ fn region_not_built(
     request: &ProductRequest<'_>,
     cancel: &Cancel,
 ) -> Result<Option<bool>, Box<EngineReport>> {
-    // A long-run fraction keeps its own typed outcome (FR-186-AC-15: the
-    // delay-weighted guard stays `unsupported` from `long_run`), so the
-    // region route does not override it.
+    // Long-run fractions own their source-specific routing. In particular,
+    // the reset-position delay-ratio owner must inspect its original-source
+    // premises before either computing a value or requiring the general MDP.
     if matches!(request.claim.form, ProbForm::LongRunFraction { .. })
         || matches!(
             request.claim.form,
@@ -2080,7 +2081,15 @@ fn run(
     // claim predicate at a timed state's clocks, so none is read as discrete.
     // FR-125 instancing precedes every form check (FR-203 "Initial states
     // and instances"), these two included.
-    if request.claim.reads_clock() {
+    if request.claim.reads_clock()
+        && !matches!(
+            &request.claim.form,
+            ProbForm::LongRunFraction {
+                weight: Some(fsl_semantics::check::Weighting::Delay),
+                ..
+            }
+        )
+    {
         return instancing_stop(&request, cancel).unwrap_or_else(not_yet);
     }
     // The one reading of the route, and so of the time-lock search, per claim.
@@ -2154,6 +2163,15 @@ fn run(
         return run_timed(request, cancel, region, tamper, tamper_witness);
     }
     if matches!(request.claim.form, ProbForm::LongRunFraction { .. }) {
+        if matches!(
+            &request.claim.form,
+            ProbForm::LongRunFraction {
+                weight: Some(fsl_semantics::check::Weighting::Delay),
+                ..
+            }
+        ) {
+            return reset_long_run::run(request, cancel, tamper, tamper_witness);
+        }
         return long_run::run(request, cancel, tamper, tamper_witness);
     }
     let work = WorkScope::new(request.subject.simulation.meter);
@@ -3417,6 +3435,9 @@ fn checked_report(
 
 fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>) -> EngineReport {
     match error {
+        ProbabilityDocumentError::Subject(error) => {
+            build_refusal(ProductRefusal::Admission(*error), subject)
+        }
         ProbabilityDocumentError::Cancelled(cause) => {
             settled(&ExactProbBuildIssue::Cancelled(cause), subject)
         }
@@ -5024,6 +5045,9 @@ fn finish_replay(
         }
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
+        }
+        Err(ProbabilityWitnessError::Subject(error)) => {
+            build_refusal(ProductRefusal::Admission(*error), subject)
         }
         Err(ProbabilityWitnessError::Build(issue)) => settled(&issue, subject),
         Err(ProbabilityWitnessError::CertificateRejected(rejection)) => checked_report(

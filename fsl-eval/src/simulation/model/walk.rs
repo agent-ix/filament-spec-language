@@ -637,6 +637,17 @@ pub(super) fn expand_enabled_with_clock_selectors<'s>(
     post_presence: Option<PostPresence<'s>>,
     clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
 ) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
+    expand_enabled_with_context(system, state, post_presence, clock_selectors, None, None)
+}
+
+pub(super) fn expand_enabled_with_context<'s>(
+    system: &'s ModelSystem<'_>,
+    state: &'s ModelSimState,
+    post_presence: Option<PostPresence<'s>>,
+    clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
+    cancel: Option<&filament_exact::Cancel>,
+    key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
+) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
     let mut enabled = Vec::new();
     let expansion = expand(
         system,
@@ -648,8 +659,8 @@ pub(super) fn expand_enabled_with_clock_selectors<'s>(
             post_presence,
             ..ExpansionSelection::default()
         },
-        None,
-        None,
+        cancel,
+        key_policy,
     )?;
     Ok((expansion, enabled))
 }

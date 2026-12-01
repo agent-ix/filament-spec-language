@@ -1131,21 +1131,61 @@ pub(crate) fn pending_bytes(
         identity,
         refused: RefCell::new(None),
     };
-    scope.bytes(scheduled.operation.len())?;
-    scope
-        .work(u64::try_from(scheduled.operation.len()).map_err(|_| ModelKeyError::SizeOverflow)?)?;
-    scope.admit(scheduled.operation.len())?;
+    let parsed = pending_operation(&scope, &scheduled.operation)?;
+    let field = |name| match parsed.root().get(name).map(|node| node.node()) {
+        Some(quire_canonical::Node::String(value)) => Ok(value),
+        _ => Err(ModelKeyError::Unsupported(
+            "scheduled operation declaration",
+        )),
+    };
+    let operation = super::DeclarationRecord {
+        package: field("package")?,
+        node: field("node")?,
+    };
+    let mut sink = Bounded::new(&scope);
+    ValueSink::begin_array(&mut sink, ArrayOrder::Retained)?;
+    projection::project_declaration(&mut sink, operation)?;
+    projection::project_reference(&mut sink, &scheduled.receiver)?;
+    ValueSink::begin_array(&mut sink, ArrayOrder::Retained)?;
+    for value in &scheduled.arguments {
+        scope.work(1)?;
+        projection::project_value(&mut sink, value, typing, None, false)?;
+    }
+    ValueSink::end_array(&mut sink)?;
+    ValueSink::end_array(&mut sink)?;
+    let schedule = sink.finish_bytes()?;
+    pending_from_schedule(&scope, &schedule, random, typing)
+}
+
+fn pending_document(
+    scope: &Scope<'_>,
+    bytes: &[u8],
+) -> Result<quire_canonical::Document, ModelKeyError> {
+    scope.bytes(bytes.len())?;
+    scope.work(u64::try_from(bytes.len()).map_err(|_| ModelKeyError::SizeOverflow)?)?;
+    scope.admit(bytes.len())?;
     let parsed = quire_canonical::read_with_reservation(
-        scheduled.operation.as_bytes(),
-        identity.input_bytes,
-        &mut Provision(&scope),
+        bytes,
+        scope.identity.input_bytes,
+        &mut Provision(scope),
     );
     scope.poll()?;
     if let Some(error) = scope.refused.borrow_mut().take() {
         return Err(error);
     }
-    let parsed =
-        parsed.map_err(|_| ModelKeyError::Unsupported("scheduled operation declaration"))?;
+    parsed.map_err(|error| match error {
+        quire_canonical::ReadError::Allocation { requested } => {
+            ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
+        }
+        _ => ModelKeyError::Unsupported("scheduled canonical document"),
+    })
+}
+
+fn pending_operation(
+    scope: &Scope<'_>,
+    text: &str,
+) -> Result<quire_canonical::Document, ModelKeyError> {
+    let parsed = pending_document(scope, text.as_bytes())?;
     let quire_canonical::Node::Object(members) = parsed.root().node() else {
         return Err(ModelKeyError::Unsupported(
             "scheduled operation declaration",
@@ -1166,33 +1206,79 @@ pub(crate) fn pending_bytes(
         package: field("package")?,
         node: field("node")?,
     };
-    if scope.canonical(|writer| operation.encode_into(writer))? != scheduled.operation.as_bytes() {
+    if scope.canonical(|writer| operation.encode_into(writer))? != text.as_bytes() {
         return Err(ModelKeyError::Unsupported(
             "scheduled operation declaration",
         ));
     }
-    let mut sink = Bounded::new(&scope);
-    ValueSink::begin_array(&mut sink, ArrayOrder::Retained)?;
-    StructuralSink::text(&mut sink, "drawn")?;
-    ValueSink::begin_array(&mut sink, ArrayOrder::Retained)?;
-    projection::project_declaration(&mut sink, operation)?;
-    projection::project_reference(&mut sink, &scheduled.receiver)?;
-    ValueSink::begin_array(&mut sink, ArrayOrder::Retained)?;
-    for value in &scheduled.arguments {
-        scope.work(1)?;
-        projection::project_value(&mut sink, value, typing, None, false)?;
-    }
-    ValueSink::end_array(&mut sink)?;
-    ValueSink::end_array(&mut sink)?;
+    Ok(parsed)
+}
+
+/// Both typed-data and complete-transition schedules use this one drawn body.
+fn pending_from_schedule(
+    scope: &Scope<'_>,
+    schedule: &[u8],
+    random: &[Value],
+    typing: Typing<'_>,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let schedule = pending_document(scope, schedule)?;
+    let mut sink = Bounded::new(scope);
     ValueSink::begin_array(&mut sink, ArrayOrder::Retained)?;
     for value in random {
         scope.work(1)?;
         projection::project_value(&mut sink, value, typing, None, false)?;
     }
     ValueSink::end_array(&mut sink)?;
-    ValueSink::end_array(&mut sink)?;
-    scope.poll()?;
-    sink.finish_bytes()
+    let alternative = sink.finish_bytes()?;
+    let alternative = pending_document(scope, &alternative)?;
+    scope.canonical(|writer| {
+        writer.begin_array()?;
+        writer.string("drawn")?;
+        schedule.root().encode_into(writer)?;
+        alternative.root().encode_into(writer)?;
+        writer.end_array()
+    })
+}
+
+pub(crate) fn pending_transition_bytes(
+    scheduled: &filament_semantic_value::model_transition::ModelTransition,
+    random: &[Value],
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+    budget: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let scope = Scope {
+        budget: RefCell::new(AdmittedBudget::Existing(budget)),
+        cancel,
+        identity,
+        refused: RefCell::new(None),
+    };
+    let operation = pending_operation(&scope, scheduled.operation())?;
+    let receiver = scheduled
+        .receiver()
+        .map(|text| pending_document(&scope, text.as_bytes()))
+        .transpose()?;
+    let mut arguments = Vec::new();
+    scope.reserve(&mut arguments, scheduled.arguments().len())?;
+    for argument in scheduled.arguments() {
+        arguments.push(pending_document(&scope, argument.as_bytes())?);
+    }
+    let schedule = scope.canonical(|writer| {
+        writer.begin_array()?;
+        operation.root().encode_into(writer)?;
+        match &receiver {
+            Some(receiver) => receiver.root().encode_into(writer)?,
+            None => writer.null()?,
+        }
+        writer.begin_array()?;
+        for argument in &arguments {
+            argument.root().encode_into(writer)?;
+        }
+        writer.end_array()?;
+        writer.end_array()
+    })?;
+    pending_from_schedule(&scope, &schedule, random, typing)
 }
 
 #[cfg(test)]
@@ -1279,6 +1365,159 @@ mod tests {
                 Ok(())
             }
         }
+    }
+
+    fn admitted() -> Admission {
+        Admission {
+            storage_limit: usize::MAX,
+            work_limit: u64::MAX,
+            ..Admission::default()
+        }
+    }
+
+    fn scheduled_fixture() -> (
+        super::super::super::ScheduledIdentity,
+        filament_semantic_value::model_transition::ModelTransition,
+    ) {
+        let scheduled = super::super::super::ScheduledIdentity {
+            operation: r#"{"node":"Cell/choose","package":"fixture"}"#.into(),
+            receiver: filament_exact::ObjectReference::new(
+                crate::test_ids::universe_id([1]),
+                crate::test_ids::effective_id([2]),
+                filament_exact::ObjectId::new("cell").unwrap(),
+            ),
+            arguments: vec![Value::Integer(Integer::from(7_i64))],
+        };
+        let receiver = super::super::reference_enc(&scheduled.receiver)
+            .canonical_text(Limits::new(u64::MAX))
+            .unwrap();
+        let argument =
+            String::from_utf8(value_for_test(&scheduled.arguments[0], Typing::none()).unwrap())
+                .unwrap();
+        let transition = filament_semantic_value::model_transition::ModelTransition::new(
+            scheduled.operation.clone(),
+            Some(receiver),
+            vec![argument],
+            Limits::new(u64::MAX),
+        )
+        .unwrap();
+        (scheduled, transition)
+    }
+
+    #[trace("FR-196-AC-25")]
+    #[test]
+    fn complete_pending_transition_preserves_data_bytes_and_distinct_clock_selectors() {
+        let (data, transition) = scheduled_fixture();
+        let cancel = Cancel::new();
+        let random = [Value::Boolean(true)];
+        let original = pending_bytes(
+            &data,
+            &random,
+            Typing::none(),
+            IdentityLimits::default(),
+            &mut admitted(),
+            &cancel,
+        )
+        .unwrap();
+        let complete_data = pending_transition_bytes(
+            &transition,
+            &random,
+            Typing::none(),
+            IdentityLimits::default(),
+            &mut admitted(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            complete_data, original,
+            "the original data-only drawn bytes must be unchanged"
+        );
+        let wire: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        assert_eq!(wire[0], "drawn");
+        assert_eq!(
+            wire[1][2][0],
+            serde_json::json!({"type":"integer","value":"7"})
+        );
+        assert_eq!(
+            wire[2][0],
+            serde_json::json!({"type":"boolean","value":true})
+        );
+        let mut pending = Vec::new();
+        for field in ["x", "y"] {
+            let selector = serde_json::json!({"type":"clock_place","field":{"package":"fixture","node":field},"object":wire[1][1],"path":[]});
+            let mut arguments = transition.arguments().to_vec();
+            arguments.push(
+                String::from_utf8(
+                    quire_canonical::to_vec(
+                        &quire_canonical::read(&serde_json::to_vec(&selector).unwrap(), u64::MAX)
+                            .unwrap(),
+                        Limits::new(u64::MAX),
+                    )
+                    .unwrap(),
+                )
+                .unwrap(),
+            );
+            let selected = filament_semantic_value::model_transition::ModelTransition::new(
+                transition.operation().into(),
+                transition.receiver().map(str::to_owned),
+                arguments,
+                Limits::new(u64::MAX),
+            )
+            .unwrap();
+            let bytes = pending_transition_bytes(
+                &selected,
+                &random,
+                Typing::none(),
+                IdentityLimits::default(),
+                &mut admitted(),
+                &cancel,
+            )
+            .unwrap();
+            let actual: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(actual[1][2][0], wire[1][2][0]);
+            assert_eq!(actual[1][2][1], selector);
+            assert_eq!(actual[2], wire[2]);
+            pending.push(bytes);
+        }
+        assert_ne!(
+            pending[0], pending[1],
+            "a selected clock remains part of pending identity"
+        );
+    }
+
+    #[trace("FR-196-AC-25", "FR-921-AC-29")]
+    #[test]
+    fn complete_pending_transition_retains_budget_denial_and_cancellation() {
+        let (_, transition) = scheduled_fixture();
+        let cancel = Cancel::new();
+        assert_eq!(
+            pending_transition_bytes(
+                &transition,
+                &[],
+                Typing::none(),
+                IdentityLimits::default(),
+                &mut Admission {
+                    work_limit: u64::MAX,
+                    ..Admission::default()
+                },
+                &cancel
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        assert_eq!(
+            pending_transition_bytes(
+                &transition,
+                &[],
+                Typing::none(),
+                IdentityLimits::default(),
+                &mut admitted(),
+                &cancel
+            ),
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        );
     }
 
     #[test]
