@@ -728,15 +728,9 @@ fn probabilistic_findings(from: Subject, route: Probabilistic, cases: &[Case]) -
                     .or_else(|| entry["binding"]["key"]["identity"].as_str())
             })
             .collect();
-        // The statistical verdict's binding is the FSpec FR-181 reference,
-        // whose identity is the lowercase hex of the key's bytes.
-        let expected: Vec<String> = expected
-            .iter()
-            .map(|key| match route {
-                Probabilistic::Exact => (*key).to_owned(),
-                Probabilistic::Statistical => key.bytes().map(|b| format!("{b:02x}")).collect(),
-            })
-            .collect();
+        // `expected` already holds the FR-181 identity, the lowercase hex of
+        // the key's UTF-8 bytes, written once (FR-181-AC-21).
+        let expected: Vec<String> = expected.iter().map(|key| (*key).to_owned()).collect();
         if listed != expected {
             wrong.push(format!(
                 "{}: expected {expected:?}, listed {listed:?}, item {} {}",
@@ -784,10 +778,12 @@ fn check_conformance(cases: &[Case]) {
                     // The counterexample's protocol subject
                     // names the blocked key.
                     Some(key) => {
+                        // FR-181-AC-21: identity is the hex of the key's bytes.
+                        let hex: String = key.bytes().map(|b| format!("{b:02x}")).collect();
                         result == "refuted"
                             && item["counterexample"]
                                 .to_string()
-                                .contains(&format!("\"identity\":\"{key}\""))
+                                .contains(&format!("\"identity\":\"{hex}\""))
                     }
                     None => result == "proved",
                 };
