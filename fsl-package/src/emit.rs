@@ -8099,6 +8099,42 @@ fn clock_control_profile(
         .map(|(_, profile)| profile)
 }
 
+/// Keep the temporal semantics of emitted probability formulas in the
+/// existing lock selection rows; an unused profile alias selects nothing.
+#[implements("FR-940-AC-39", "FR-940-AC-58")]
+fn select_probability_formula_profiles(
+    graph: &CheckedGraph,
+    profiles: &mut Vec<filament_contract_model::CheckedSelection>,
+) {
+    let definitions = graph
+        .probabilistic_model()
+        .claims()
+        .iter()
+        .filter_map(|claim| {
+            matches!(
+                &claim.form,
+                fsl_semantics::check::ProbForm::Probability {
+                    event: fsl_semantics::check::Event::Formula { .. },
+                    ..
+                }
+            )
+            .then_some((claim.profile.authority(), claim.profile.identity()))
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    for (authority, identity) in definitions {
+        let selection = filament_contract_model::CheckedSelection {
+            role: filament_contract_model::CheckedSelectionRole::TemporalProfile,
+            definition: filament_contract_model::CheckedArtifactRef {
+                authority: authority.into(),
+                identity: identity.into(),
+            },
+        };
+        if !profiles.contains(&selection) {
+            profiles.push(selection);
+        }
+    }
+}
+
 /// Whether a written node is a protocol `control`, decoded through IR's closed
 /// vocabulary rather than compared by spelling.
 fn is_control_node(node: &CheckedSemanticNodeV2) -> bool {
@@ -8206,6 +8242,7 @@ pub(crate) fn emitted_document_nodes(
 #[string_edge]
 #[implements("FSpec-FR-322-AC-137", "FSpec-FR-322-AC-553")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-940-AC-58")]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -8833,6 +8870,7 @@ fn emit_package_nodes(
             profile_selections.push(selection);
         }
     }
+    select_probability_formula_profiles(graph, &mut profile_selections);
     // A finite trace-set clause names its profile in its body aggregate, so the
     // lock selects that same profile here for the member to resolve against.
     for hyper in graph.finite_hyper_clauses() {

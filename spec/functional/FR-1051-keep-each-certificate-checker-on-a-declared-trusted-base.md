@@ -38,8 +38,9 @@ analysis and the answer of an external tool agree. The external tools are
 test oracles only; no verdict reads their output.
 
 This requirement narrows ADR-028 CE-7 and ADR-026 CF-6. CE-7, as ADR-038 amended it, says the
-EN-5 checker shares the concrete run alone; the EN-1 translations it still
-shares on main are the recorded exception S-1, to be removed. CF-6 makes only the zone checker's
+EN-5 checker shares the concrete run alone; it derives its own bounded monitor
+and keys. The EN-1 translations other checkers still share are the recorded
+exception S-1, to be removed. CF-6 makes only the zone checker's
 DBM operations separate code; here every function outside the trusted base
 is separate. It generalises FR-921 item 7 (no monitor shared by the
 timed-product producer and checker) to every checker of FR-282's table and
@@ -177,7 +178,7 @@ tests (AC-8).
 | B-6 | Model stepping, frames and model keys | `fsl_eval::simulation::model` (`ModelSystem`, `TimedSystem`, their steps, guards, invariants, urgency and frame judgement, predicate reading, model and reference key encoding) | module, except S-5 and S-8 |
 | B-7 | Protocol stepping | `fsl_eval::simulation::protocol` (protocol stepping, memory models, capacities and bounds) | module, except S-9 |
 | B-8 | Predicate reading | `fsl_eval::model_subject` | module |
-| B-9 | Position automaton | the position automaton of `fsl_eval::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors) | the items the check's data records under B-9 |
+| B-9 | Position automaton and monitor key data | the position automaton of `fsl_eval::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors); shared monitor key and context data types, with only byte-buffer wrapping, reading and canonical encoding of already supplied context fields | the items the check's data records under B-9; no monitor, formula translation, context derivation or state-key derivation function |
 | B-10 | Declared route table and locked-run mapping | `fsl-eval`: the declaration of the route admission table (its rows and the names of the conditions each row tests, FSpec FR-421 "Closed and strict conditions") and of the mapping from a claim monitor kind and reading to the value of a locked run (FSpec FR-416 "How claims read a time-lock"), as data only. No function that tests a condition or reads a subject | data items only (constants, statics, type items) |
 | B-11 | Replay services | `request`, `bounds`, `limits`, `identity`, `execute`, `spine`, `application`, `model_check::identity`, `model_check::limits`, `spine_eval_api` | type items |
 | B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
@@ -304,18 +305,17 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   P-2's timed items (`digital_probability_product_key`,
   `digital_key_clocks`) are removed by QSL-3656, after QSL-3489 and
   QSL-3324; the region key builder left P-2 with QSL-3495. The EN-5 part of S-1 is removed by
-  QSL-3654. Every other S, P and O row is removed later,
+  QSL-3896, following QSL-3654's specification. Every other S, P and O row is removed later,
   each group by its own dated ticket.
-- S-1: the first QSL-3501 group deletes no S-1 entry. The EN-5 checker keeps
-  naming `QualifiedBoundedMonitor` (`::new`, `::for_observations`,
-  `::supports`), `QualifiedBoundedError`, `BoundedState`, `StateContext`,
-  `ContextActivation`, `ContextBinding` (`::instance`), `ContextRoot` and
-  `AutomatonStateKey` until QSL-3654. `AutomatonStateKey` is the shared
-  certificate data type and stays one type. No function or method recorded
-  under S-1 is named from `probability_certificate/**`, except
-  `QualifiedBoundedMonitor::new`, `::for_observations`, `::supports` and
-  `ContextBinding::instance`, allowed until QSL-3654; the check fails,
-  naming the item and site, for any other.
+- S-1: the EN-5 checker derives its bounded monitor, admission, ranks,
+  item context and complete state keys in checker code (QSL-3896). The
+  shared certificate key and context remain one data type each under B-9;
+  the checker calls no semantic method on those context values. The context
+  byte codec accepts the caller's fields unchanged (C-1); it derives no
+  occurrence, binding, profile or activation from a checked claim. No S-1
+  item may be named from `probability_certificate/**`; the check fails,
+  naming the item and site, for any such reference. Other checkers retain
+  only the S-1 entries and counts recorded for them.
 - The check's data SHALL record, for each exception entry, the number of
   call sites it covers, and the check SHALL fail, naming the entry, when a
   count rises. A count that no longer equals the measured sites fails the check, so a count that falls is lowered in the same change; an entry
@@ -339,7 +339,7 @@ item a row already records raises the count and fails the check (AC-23).
 
 | ID | Rule broken | Code it concerns | Sharing | Removed by |
 | --- | --- | --- | --- | --- |
-| S-1 | Shared semantics | `fsl_eval::automaton` outside B-9; `model_check::item`'s translations | The EN-1 product translations, which ADR-028 CE-7 no longer permits: property-automaton, safety, bounded and qualified bounded monitor translations and their key contexts, used by the closure, SMT, zone, product-closure, hyper-replay and EN-5 checkers and by `fsl-analyze`; and the per-instance translations of a model-check item, built by the same code for both. AC-15 keeps CE-7 from permitting them again | QSL-3501 |
+| S-1 | Shared semantics | `fsl_eval::automaton` outside B-9; `model_check::item`'s translations | The EN-1 product translations, which ADR-028 CE-7 no longer permits: property-automaton, safety and bounded monitor translations and their key contexts, used by the closure, SMT, zone, product-closure and hyper-replay checkers and by `fsl-analyze`; and the per-instance translations of a model-check item, built by the same code for both. EN-5 uses its own monitor and key derivation. AC-15 keeps CE-7 from permitting the shared translations again | QSL-3501 |
 | S-3 | Shared semantics | `fsl_eval::probabilistic`, `fsl_eval::probabilistic::key` | The measure and monitor step: measure plans, payoffs, accumulators, monitor and deadline state, measure and reward keys | QSL-3501 |
 | S-4 | Shared semantics | `fsl_eval::fairness` | The fairness graph analysis, used by the zone, SCC, refinement and counterexample-replay checkers and by `fsl-analyze` | QSL-3501 |
 | S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key, the state keys and variables of the first undefined reading, and the claim's instance tuples are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659). The `match` and atom finding of that reading is still the closed tuple judgement of this row (`judge_closed_tuple`), which hyper replay and `fsl-analyze` both call | QSL-3501 |
@@ -668,8 +668,9 @@ P-5, O-1 and O-7 (66 entries) are removed, and the rows P-1, P-3, P-4, P-5,
 O-1 and O-7 with them; EN-5 is checked through `ProbabilityCheckSubject`.
 S-5's post-spec growth (five entries) is removed (QSL-3659), and so is P-6's
 and P-12's (five entries, QSL-3751). P-2 keeps its
-two timed items (the region key builder left P-2 with QSL-3495) and S-1
-its 27 entries, with their counts. The
+two timed items (the region key builder left P-2 with QSL-3495). EN-5's S-1
+monitor group is removed (QSL-3896); S-1 retains 16 entries for the other
+checkers, with their reduced counts. The
 restructuring that removes S-1 and S-3 to S-14, P-6 to P-14, O-2 to O-6, O-8
 and O-9 (QSL-3501, in row groups; see "Removal order and call-site counts"),
 the removal of P-2's timed items and of S-15 (QSL-3656) are not yet built;
