@@ -1592,7 +1592,7 @@ impl<'a> Graph<'a> {
 
     /// States from which a scheduler can fail to reach the target with
     /// positive probability.
-    fn can_avoid_target(&self, target: &[bool]) -> Result<Vec<bool>, UnboundedError> {
+    pub(crate) fn can_avoid_target(&self, target: &[bool]) -> Result<Vec<bool>, UnboundedError> {
         let mut safe = target
             .iter()
             .map(|is_target| !is_target)
@@ -1640,7 +1640,7 @@ impl<'a> Graph<'a> {
 
     /// States from which some deterministic memoryless policy reaches target
     /// almost surely, via the standard nested attractor computation.
-    fn almost_sure_reach(&self, target: &[bool]) -> Result<Vec<bool>, UnboundedError> {
+    pub(crate) fn almost_sure_reach(&self, target: &[bool]) -> Result<Vec<bool>, UnboundedError> {
         let mut candidate = vec![true; target.len()];
         loop {
             let mut attractor = target.to_vec();

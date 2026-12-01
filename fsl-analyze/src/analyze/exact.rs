@@ -2905,7 +2905,13 @@ fn run(
                     }
                     ProbForm::ExpectedReward { reward, .. } => {
                         match crate::exact_probabilistic::decide_expected_reward_threshold(
-                            solve_product, &target, reward.as_str(), threshold, &limits, cancel,
+                            solve_product,
+                            &target,
+                            reward.as_str(),
+                            objective,
+                            threshold,
+                            &limits,
+                            cancel,
                         ) {
                             Ok(crate::exact_probabilistic::ExpectedRewardOutcome::Bounds {
                                 lower,
