@@ -261,10 +261,7 @@ mod tests {
         let repository = scratch_repo(root.path(), BASE_MANIFEST, BASE_LOCK);
         let commit = tag(&repository, "v9.9.9");
 
-        let outcome = release_check_with(&repository, "v9.9.9", |repository, commit| {
-            let temp = clean_clone::test_tempdir();
-            clean_clone::run_at_in_for_test(repository.as_os_str(), commit, false, temp.path())
-        });
+        let outcome = release_check(&repository, "v9.9.9");
 
         assert_eq!(outcome.code, 0, "{}", outcome.stdout);
         assert!(outcome.stdout.contains(&commit), "{}", outcome.stdout);
@@ -460,10 +457,7 @@ mod tests {
         );
         let expected = resolve_commit(&repository, "HEAD").expect("fixture commit");
 
-        let outcome = tag_release_with(&repository, "v9.9.9", |repository, commit| {
-            let temp = clean_clone::test_tempdir();
-            clean_clone::run_at_in_for_test(repository.as_os_str(), commit, true, temp.path())
-        });
+        let outcome = tag_release(&repository, "v9.9.9");
 
         assert_eq!(outcome.code, 0, "{}", outcome.stdout);
         assert!(
