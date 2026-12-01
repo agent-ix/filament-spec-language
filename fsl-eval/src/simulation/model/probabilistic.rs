@@ -644,7 +644,7 @@ impl ModelSystem<'_> {
     #[implements("FR-940-AC-39")]
     pub fn reward_value_type(
         &self,
-        subject: &fsl_semantics::check::ModelSubjectRef,
+        subject: &fsl_semantics::source::ModelSubjectRef,
         name: &str,
     ) -> Option<&ValueType> {
         self.declared_rewards()
