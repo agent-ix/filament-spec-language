@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-267 "Run identity wire": a clause-run document names the compiled
 //! package and the claim the run drove.
 
