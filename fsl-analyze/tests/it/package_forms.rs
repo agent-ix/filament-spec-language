@@ -222,7 +222,10 @@ fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
                 })
             })
         );
-        assert_eq!(package_result.location, None, "the atomic body has no location row");
+        assert_eq!(
+            package_result.location, None,
+            "the atomic body has no location row"
+        );
         assert_eq!(
             source_meter.admitted_charges(),
             package_meter.admitted_charges()
