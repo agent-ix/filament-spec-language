@@ -550,9 +550,11 @@ impl ClauseState<'_> {
             }
         }
         if self.stream.is_some() && self.exhausted.is_none() {
-            let mut stream =
-                ClauseStream::from_state(&self.node.clause().evaluator_view(), carried, meter)
-                    .ok_or_else(mismatch)?;
+            let mut stream = super::stream_bytes(carried)
+                .and_then(|bytes| {
+                    ClauseStream::from_state(&self.node.clause().evaluator_view(), &bytes, meter)
+                })
+                .ok_or_else(mismatch)?;
             if let (Some(at), Some(Ok(over))) = (stop, self.objects.over.as_ref()) {
                 if let Some(TapeEntry::Object(environment)) = self.tape.entry(at) {
                     let read =
