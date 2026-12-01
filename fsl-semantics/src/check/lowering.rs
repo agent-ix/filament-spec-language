@@ -5628,7 +5628,9 @@ impl<'a> Lowering<'a> {
                         node,
                         operands: Operands::FirstThenEach(reference, slots),
                         next: 0,
-                        terms: vec![LeafTerm::reference_node(place.clone().into())],
+                        terms: vec![LeafTerm::reference_node(
+                            self.timed_place_named(place).into(),
+                        )],
                         keyed,
                     }),
                     frames,
