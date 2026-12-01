@@ -24,6 +24,7 @@ use fsl_semantics::source::{
     CheckedLifetime, CheckedOrdering, CheckedOutstanding, CheckedProtocol, CheckedTerminalMember,
     ControlStep, EdgeKind, Port, ProtocolNodeId,
 };
+use ix_trace_rs::implements;
 
 use super::{Capacities, ProtocolRefusal, Unsupported};
 use crate::simulation::model::ModelSystem;
@@ -242,6 +243,7 @@ pub(super) struct Template<'a> {
 }
 
 /// A replicated role's lifetime (ADR-027 RR-4).
+#[derive(Clone, Debug)]
 pub(super) enum Lifetime<'a> {
     /// The instance retires when its protocol instance finishes.
     Workflow,
@@ -252,6 +254,11 @@ pub(super) enum Lifetime<'a> {
     /// activation binder, role instance]`, the binders of `C0` and the
     /// role's own.
     Until(&'a CheckedBody),
+    /// The admitted predicate and instance binder of a package role.
+    PackageUntil {
+        predicate: crate::value::ProtocolSlot,
+        binder: fsl_package::CheckedNodeId,
+    },
 }
 
 /// One replicated role `role r each T from pop max n lifetime L` (ADR-027
@@ -1035,6 +1042,7 @@ impl<'a> Program<'a> {
     /// package form. Package execution keeps expression slots out of the
     /// source `CheckedBody` fields; callers evaluate them through the package
     /// evaluator.
+    #[implements("FR-208-AC-1", "FR-208-AC-3", "FR-208-AC-6", "FR-940-AC-6")]
     pub(super) fn new_package(
         model: &ModelSystem<'_>,
         package: &super::PackageProtocolProgram<'a>,
@@ -1476,7 +1484,7 @@ impl<'a> Program<'a> {
                         max: role.maximum.ok_or_else(|| {
                             ProtocolRefusal::fault("a-package-replicated-role-has-a-maximum")
                         })?,
-                        lifetime: Lifetime::Workflow,
+                        lifetime: role.lifetime.clone(),
                         owns,
                     })
                 })

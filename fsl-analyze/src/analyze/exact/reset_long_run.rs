@@ -50,7 +50,7 @@ pub(super) fn run(
         || !claim.fairness.is_empty()
         || predicate.clock_parts().is_some()
     {
-        return outside_stage(request, cancel, tamper_witness, work, subject);
+        return outside_stage(request, cancel, tamper, tamper_witness, work, subject);
     }
     let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
         Ok(system) => system,
@@ -85,6 +85,16 @@ pub(super) fn run(
                 tamper,
                 tamper_witness,
                 work.clone(),
+            )
+        }
+        Err(BuildError::OutsideStage) => {
+            return outside_stage(
+                request,
+                cancel,
+                tamper,
+                tamper_witness,
+                work.clone(),
+                subject,
             )
         }
         Err(error) => return build_error(error, subject),
@@ -337,7 +347,7 @@ struct Part {
 
 type ClaimBinding = (Option<ModelInstance>, Option<ObjectReference>);
 
-fn bindings(
+pub(super) fn bindings(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
 ) -> Result<Vec<ClaimBinding>, ProductRefusal> {
@@ -370,9 +380,11 @@ fn bindings(
 /// with positive probability; only a walk without one needs the general
 /// route.
 #[implements("FR-204-AC-45", "FSpec-FR-411-AC-12")]
+#[implements("FR-921-AC-33")]
 pub(super) fn outside_stage(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: WorkScope,
     subject: SubjectLimits<'_>,
@@ -380,11 +392,41 @@ pub(super) fn outside_stage(
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
     let limits = request.limits;
-    match crate::exact_probabilistic::build_retaining_monitor_in_scope(
-        request,
-        work.clone(),
-        cancel,
-    ) {
+    // This lane reads actual timed positions and the full constructor grid.
+    // The legacy undefined-only product is not its admission prerequisite.
+    let native_free_origin = matches!(claim.activation, ClaimActivation::Origin)
+        && matches!(claim.scheduler, ProbScheduler::Every)
+        && simulation.input.time_sources.iter().any(|source| {
+            claim
+                .subject
+                .owns(&source.model, source.model_node.package())
+                && matches!(source.source, fsl_semantics::source::TimeSourceKind::Dense)
+        })
+        && !simulation.input.probabilistic.delays().iter().any(|delay| {
+            claim
+                .subject
+                .owns_operation(delay.operation().model(), delay.operation().key())
+        });
+    if native_free_origin {
+        return super::long_run::run_delay_general_in_scope(
+            request,
+            cancel,
+            tamper,
+            tamper_witness,
+            work,
+        );
+    }
+
+    let probe = ProductRequest {
+        subject: fsl_eval::model_subject::ModelSubject {
+            simulation: simulation.clone(),
+            proof_bounds: request.subject.proof_bounds.clone(),
+        },
+        claim,
+        limits,
+    };
+    match crate::exact_probabilistic::build_retaining_monitor_in_scope(probe, work.clone(), cancel)
+    {
         Ok((ProbBuild::Undefined(path), monitor)) => super::undefined::run(
             simulation,
             claim,
@@ -409,7 +451,13 @@ pub(super) fn outside_stage(
             | ProductRefusal::RegionTie { .. }
             | ProductRefusal::ZeroWeightWindow { .. }
             | ProductRefusal::WorkloadFreeDelays(_),
-        ) => unavailable(subject),
+        ) => super::long_run::run_delay_general_in_scope(
+            request,
+            cancel,
+            tamper,
+            tamper_witness,
+            work,
+        ),
         Err(error) => build_refusal(error, subject),
     }
 }
@@ -421,7 +469,7 @@ pub(super) fn unavailable(subject: SubjectLimits<'_>) -> EngineReport {
         subject,
     )
 }
-fn build_error(error: BuildError, subject: SubjectLimits<'_>) -> EngineReport {
+pub(super) fn build_error(error: BuildError, subject: SubjectLimits<'_>) -> EngineReport {
     match error {
         BuildError::OutsideStage => unavailable(subject),
         BuildError::UndefinedReplay => broken(),
@@ -446,6 +494,7 @@ fn wire_key(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-204-AC-42")]
+#[implements("FR-196-AC-26")]
 fn product_key(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -540,6 +589,15 @@ fn product_key(
     let mut clocks = Vec::new();
     let mut coordinates = Vec::new();
     for (index, place) in timed.places().iter().enumerate() {
+        if !source.full_resets
+            && !source
+                .retained_fields
+                .get(place.clock().index())
+                .copied()
+                .ok_or(BuildError::OutsideStage)?
+        {
+            continue;
+        }
         let field = timed
             .model()
             .clock(place.clock())

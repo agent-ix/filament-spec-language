@@ -367,6 +367,25 @@ literal enabledness assertion about an excluded closure point.
   the checked package (FSpec FR-322): the package carries the timed-model
   nodes, `delay_distribution` nodes and claim the checker rebuilds from.
 
+### Observed reset-position discriminator
+
+The conditional delay-long-run family SHALL also admit the existing projection
+member value `observed-reset-position/v1` defined by FSpec FR-725. Its identity,
+semantics/reading, R/B/D/L control, component and realization member sets are
+unchanged. This value requests independent reconstruction of the canonical
+retained-clock closure; it does not supply a mask. Unknown projection values
+and extra members remain malformed, and neither projection falls back to the
+legacy probability family.
+
+### General shared key codec
+
+The `region-corner-envelope/v1` family SHALL use FR-196's shared General key,
+COMMIT and seven typed controls, with the exact closed transport contract in
+FSpec FR-725. Writers and readers SHALL use the same native control and Schedule
+owners. A generic JSON monitor or an ordinary timed-key parser SHALL NOT admit
+this family implicitly. Structural codec admission establishes neither a
+source transition nor a numerical certificate condition.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -380,6 +399,9 @@ literal enabledness assertion about an excluded closure point.
 | FR-920-AC-7 | The conditional long-run document requires the exact member sets and directional projection metadata above. Old reach/deadline/expected-elapsed/window forms continue rejecting components or realization. A quoted PostState key target, slash-rational anchor, foreign key scope, missing/extra member or mismatched reading is rejected. | Test |
 | FR-920-AC-8 | A reset-epsilon document has exactly one scoped anchor for each open selected root action in both top and every component policy, none for closed or intermediate actions. Missing, duplicated, unselected, wrong-interval or noninterior anchors reject; an empty anchors array rejects while the corresponding closed-only fixed/v1 document accepts. | Test |
 | FR-920-AC-9 | Nonnull instance or activation in a staged raw key is rejected. An otherwise honest origin-shaped certificate offered for either on-each claim of FR-204-AC-46 is rejected by independent original-claim binding before numerical checks; the on-origin counterpart retains its accepted result. | Test |
+| FR-920-AC-10 | Both declared reset-position projection values round trip through the typed conditional codec; reset-position/v1 preserves its existing bytes and premises. Unknown values still reject at projection, with no extra clock mask or legacy-family fallback. | Test |
+| FR-920-AC-11 | The seven General controls and distinct COMMIT role use one shared native codec with original activation and authenticated clock-place identities. Malformed controls, roles, key references and pending shapes reject without falling back to the ordinary or reset-position family; their legacy round trips retain their bytes. | Test |
+| FR-920-AC-12 | General long-run evidence uses the exact published original identity/objective, values, ranking, policy, components and fixed corner-limit/v1 realization member sets. Its conditional form uses the existing ratio/optimum/vacuous roles without outer components or realization. All five optimization labels and the original liminf/limsup direction round trip through shared typed owners; unknown fields, wrong family/role or recipe payload reject, and the old timed/reset families continue rejecting General-only forms. | Test |
 
 ## Dependencies
 

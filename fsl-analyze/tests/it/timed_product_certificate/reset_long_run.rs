@@ -122,6 +122,57 @@ fn strict_two_phase_ratio_has_exact_infimum_and_closed_maximum() {
     }
 }
 
+#[trace("FR-196-AC-27", "FR-921-AC-31")]
+#[test]
+fn an_unreachable_fresh_constructor_still_contributes_to_the_static_lcd() {
+    let base = two_phase(
+        &["x"],
+        &[],
+        "",
+        &claim("Upper", "on origin", "<= rational(3, 4)"),
+    );
+    let header = timed_world::unit_text(timed_world::PACKAGE, PROFILES, "");
+    let body = std::str::from_utf8(&base.unit)
+        .unwrap()
+        .strip_prefix(&header)
+        .unwrap();
+    let mut package: Value = serde_json::from_slice(&timed_world::timers_document(
+        1,
+        &[
+            ("up", &["phase", "x"]),
+            ("down", &["phase", "x"]),
+            ("seed", &["ts"]),
+        ],
+    ))
+    .unwrap();
+    package["types"][1]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(timed_world::wire_field("x", "ix://filament/native/Clock"));
+    let world = timed_world::world_holding(
+        &serde_json::to_vec(&package).unwrap(),
+        PROFILES,
+        &format!(
+            "{body}\nunit us : Time = rational(1, 1000000) * s;\n\
+             pre Seed using v on M::Call::seed {{ false }}\n\
+             post Seeded using v on M::Call::seed {{ \
+             self.ts = sequence[M::Timer {{ x: 4500 us, n: 0 }}] }}\n"
+        ),
+        &json!({"ts":{"sequence":[]}}),
+    );
+    let record = settle(&world, "Upper");
+    assert_eq!(proved_value(&record), ratio(3, 4));
+    let mut proof = document(&record);
+    assert_eq!(proof["objective"]["timed"]["scale"], "2");
+    assert_eq!(
+        proof["objective"]["timed"]["projection"],
+        "reset-position/v1"
+    );
+    assert!(accepted(&world, "Upper", &proof));
+    proof["objective"]["timed"]["scale"] = json!("1");
+    assert!(!accepted(&world, "Upper", &proof));
+}
+
 /// The selected package supplies both timing and delay declarations, even
 /// when a second unit binds the same alias to different clocks and rates.
 #[trace("FR-480-AC-22", "FR-480-AC-23", "FR-204-AC-41", "FR-921-AC-25")]
@@ -771,16 +822,154 @@ fn one_current_draw_preserves_both_feasible_post_choices_and_idle_payoffs() {
     }
 }
 
-#[trace("FR-204-AC-42", "FR-921-AC-25")]
+#[trace("FR-204-AC-48", "FR-196-AC-26", "FR-921-AC-30", "FSpec-FR-725-AC-10")]
 #[test]
-fn a_second_unreset_live_clock_requires_the_general_route() {
+fn an_unread_surviving_clock_has_the_same_exact_observed_reset_ratio() {
+    let claims = format!(
+        "{}{}",
+        claim("Lower", "on origin", ">= rational(1, 2)"),
+        claim("Upper", "on origin", "<= rational(3, 4)")
+    );
+    let world = two_phase(&["x", "y"], &[], "", &claims);
+    for (name, value) in [("Lower", ratio(1, 2)), ("Upper", ratio(3, 4))] {
+        let record = settle(&world, name);
+        assert_eq!(proved_value(&record), value, "{record:#?}");
+        let proof = document(&record);
+        assert_eq!(
+            proof["objective"]["timed"]["projection"],
+            "observed-reset-position/v1"
+        );
+        assert!(accepted(&world, name, &proof));
+        for key in document_keys(&proof) {
+            let clocks = key[4][1][4].as_array().expect("region clocks");
+            assert_eq!(clocks.len(), 1);
+            assert_eq!(clocks[0][0][1], "x");
+        }
+        let mut literal = proof.clone();
+        literal["objective"]["timed"]["projection"] = json!("reset-position/v1");
+        assert!(
+            !accepted(&world, name, &literal),
+            "literal reset still scans unreset y"
+        );
+    }
+}
+
+#[trace("FR-204-AC-48", "FR-196-AC-26", "FR-921-AC-30", "FSpec-FR-725-AC-12")]
+#[test]
+fn observed_reset_membership_excludes_an_unread_fully_reset_clock() {
+    let extra = "post UpZ using v on M::Call::up { self.z = 0 ms }\n\
+        post DownZ using v on M::Call::down { self.z = 0 ms }";
+    let world = two_phase(
+        &["x", "y", "z"],
+        &[],
+        extra,
+        &claim("Upper", "on origin", "<= rational(3, 4)"),
+    );
+    let record = settle(&world, "Upper");
+    assert_eq!(proved_value(&record), ratio(3, 4), "{record:#?}");
+    let proof = document(&record);
+    assert!(accepted(&world, "Upper", &proof));
+    let keys = document_keys(&proof);
+    for key in &keys {
+        let clocks = key[4][1][4].as_array().expect("region clocks");
+        assert_eq!(clocks.len(), 1);
+        assert_eq!(clocks[0][0][1], "x");
+    }
+    let mut extra_root = keys
+        .into_iter()
+        .find(|key| key[5][1] == "reset")
+        .expect("reset root");
+    let mut omitted_root = extra_root.clone();
+    omitted_root[4][1][4] = json!([]);
+    omitted_root[4][1][7] = json!([]);
+    let mut z = extra_root[4][1][4][0].clone();
+    z[0][1] = json!("z");
+    z[1] = json!("0");
+    z[2] = json!("1");
+    z[3] = json!("0");
+    extra_root[4][1][4].as_array_mut().unwrap().push(z);
+    extra_root[4][1][7].as_array_mut().unwrap().push(json!("0"));
+    for bad_root in [extra_root, omitted_root] {
+        let mut forged = proof.clone();
+        forged["values"].as_array_mut().unwrap().push(json!({
+            "state": URL_SAFE_NO_PAD.encode(serde_json::to_vec(&bad_root).unwrap()),
+            "value": {"numerator":"3", "denominator":"4"}
+        }));
+        forged["values"].as_array_mut().unwrap().sort_by_key(|row| {
+            URL_SAFE_NO_PAD
+                .decode(row["state"].as_str().unwrap())
+                .unwrap()
+        });
+        fsl_replay::read_reset_long_run_probability_certificate(
+            &serde_json::to_vec(&forged).unwrap(),
+            limits(),
+            &Cancel::new(),
+        )
+        .expect("the forged key is structurally well formed");
+        assert!(
+            !accepted(&world, "Upper", &forged),
+            "extra z or omitted observed x is outside the derived quotient"
+        );
+    }
+}
+
+#[trace("FR-204-AC-48", "FR-921-AC-30", "FSpec-FR-725-AC-10")]
+#[test]
+fn an_observed_surviving_clock_still_requires_the_general_route() {
     let world = two_phase(
         &["x", "y"],
         &[],
-        "",
-        &claim("Carry", "on origin", ">= rational(1, 2)"),
+        "pre ObserveY using v on M::Call::up { self.y >= 0 ms }",
+        &claim("Observed", "on origin", ">= rational(1, 2)"),
     );
-    incomplete(&settle(&world, "Carry"));
+    incomplete(&settle(&world, "Observed"));
+}
+
+#[trace("FR-204-AC-45", "FR-921-AC-30")]
+#[test]
+fn unestablished_presence_and_aggregate_masks_keep_the_general_route() {
+    let base = two_phase(
+        &["x", "y", "v"],
+        &[],
+        "",
+        &claim("Lower", "on origin", ">= rational(1, 2)"),
+    );
+    let header = timed_world::unit_text(timed_world::PACKAGE, PROFILES, "");
+    let body = std::str::from_utf8(&base.unit)
+        .unwrap()
+        .strip_prefix(&header)
+        .unwrap();
+    let mut optional: Value = serde_json::from_slice(&base.document).unwrap();
+    optional["types"][1]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|field| field["name"] == "v")
+        .unwrap()["presence"] = json!("optional");
+    let optional = timed_world::world(&serde_json::to_vec(&optional).unwrap(), PROFILES, body);
+    let mut aggregate: Value = serde_json::from_slice(&timed_world::timers_document(
+        1,
+        &[
+            ("up", &["phase", "x", "ts"]),
+            ("down", &["phase", "x", "ts"]),
+        ],
+    ))
+    .unwrap();
+    aggregate["types"][1]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(timed_world::wire_field("x", "ix://filament/native/Clock"));
+    let timer =
+        json!({"record":{"type":timed_world::ident("Timer"),"fields":{"n":{"integer":"0"}}}});
+    let aggregate = timed_world::world_holding(
+        &serde_json::to_vec(&aggregate).unwrap(),
+        PROFILES,
+        body,
+        &json!({"ts":{"sequence":[timer]}}),
+    );
+    for world in [optional, aggregate] {
+        incomplete(&settle(&world, "Lower"));
+    }
 }
 
 #[trace("FR-204-AC-42", "FR-921-AC-25")]

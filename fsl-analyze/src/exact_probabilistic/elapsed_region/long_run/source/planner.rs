@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Whole current native race inventory and full-proposal completion.
+
+use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::simulation::model::ScheduledIdentity;
+use fsl_replay::{
+    GeneralLongRunControl, ProbabilityDocumentError, ProbabilityKeyAdmission,
+    ProbabilityProductKey, Schedule,
+};
+use ix_trace_rs::implements;
+
+use super::super::Geometry;
+use super::{law_cell, Builder, Error, Position};
+use crate::exact_probabilistic::region::Region;
+
+/// Legal proposal regions of one original full Schedule. Each region was
+/// derived using all native positive current draws and all feasible posts.
+pub(super) struct Window {
+    pub(super) identity: ScheduledIdentity,
+    pub(super) selected: ModelTransition,
+    pub(super) schedule: Schedule,
+    pub(super) regions: Vec<Region>,
+}
+
+impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+where
+    K: FnMut(
+        &Position,
+        &mut ProbabilityKeyAdmission<'a>,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+{
+    /// The original Fire and its due set, including through the public
+    /// current-argument intermediate. Never replace Fire by the last post.
+    #[implements("FR-196-AC-25", "FR-196-AC-28", "FR-204-AC-45")]
+    pub(super) fn due(
+        &mut self,
+        at: usize,
+    ) -> Result<(ProbabilityProductKey, Vec<Schedule>), Error> {
+        self.work(1)?;
+        let physical = match &self.source.positions[at].control {
+            GeneralLongRunControl::Operation { physical_pre, .. } => *self
+                .known
+                .get(physical_pre.as_bytes())
+                .ok_or(ProbabilityDocumentError::MalformedMember("state"))?,
+            GeneralLongRunControl::Fire { .. } | GeneralLongRunControl::Tied { .. } => at,
+            _ => return Err(ProbabilityDocumentError::MalformedMember("state").into()),
+        };
+        let (key_bytes, schedules) = match &self.source.positions[physical].control {
+            GeneralLongRunControl::Fire { tie, .. } => (0, tie),
+            GeneralLongRunControl::Tied {
+                fire, remaining, ..
+            } => (fire.as_bytes().len(), remaining),
+            _ => return Err(ProbabilityDocumentError::MalformedMember("state").into()),
+        };
+        let bytes = schedules
+            .iter()
+            .try_fold(key_bytes, |bytes, schedule| {
+                bytes
+                    .checked_add(std::mem::size_of::<Schedule>())?
+                    .checked_add(schedule.as_bytes().len())
+            })
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        self.reserve(bytes)?;
+        if matches!(
+            self.source.positions[physical].control,
+            GeneralLongRunControl::Fire { .. }
+        ) {
+            let key = self.key_at(physical)?;
+            let GeneralLongRunControl::Fire { tie, .. } = &self.source.positions[physical].control
+            else {
+                return Err(ProbabilityDocumentError::MalformedMember("state").into());
+            };
+            Ok((key, tie.clone()))
+        } else {
+            let GeneralLongRunControl::Tied {
+                fire, remaining, ..
+            } = &self.source.positions[physical].control
+            else {
+                return Err(ProbabilityDocumentError::MalformedMember("state").into());
+            };
+            Ok((fire.clone(), remaining.clone()))
+        }
+    }
+
+    /// Discharge a disabled identity in an original tie ordering. Later
+    /// identities may still become enabled through another due operation;
+    /// skipping this identity is one order choice, not global elimination.
+    #[implements("FR-196-AC-25", "FR-196-AC-28", "FR-204-AC-45")]
+    pub(super) fn skip_due(
+        &mut self,
+        at: usize,
+        fire: &ProbabilityProductKey,
+        remaining: &[Schedule],
+        skipped: &Schedule,
+    ) -> Result<(), Error> {
+        let geometry = self.cloned_geometry(at)?;
+        self.reserve(
+            fire.as_bytes().len()
+                + remaining
+                    .iter()
+                    .map(|schedule| std::mem::size_of::<Schedule>() + schedule.as_bytes().len())
+                    .sum::<usize>(),
+        )?;
+        let mut target = Position {
+            model: std::rc::Rc::clone(&self.source.positions[at].model),
+            geometry,
+            control: GeneralLongRunControl::Tied {
+                held: self.source.positions[at].control.held(),
+                fire: fire.clone(),
+                remaining: remaining
+                    .iter()
+                    .filter(|schedule| *schedule != skipped)
+                    .cloned()
+                    .collect(),
+            },
+            tail: self.source.positions[at].tail,
+            selected: None,
+            pending: None,
+        };
+        if remaining.len() == 1 {
+            self.finish_plan(&mut target)?;
+        }
+        self.post_action(at, target, super::zero(), false, None)
+    }
+
+    /// End only after the last original due identity was processed. The
+    /// physical projection uses the existing simultaneous region image.
+    #[implements("FR-196-AC-28", "FR-196-AC-30", "FR-204-AC-45")]
+    pub(super) fn finish_plan(&mut self, position: &mut Position) -> Result<(), Error> {
+        let old = &position.geometry;
+        let count = old.live.len();
+        if old.region.caps().len() != count + 1 {
+            return Err(ProbabilityDocumentError::MalformedMember("clocks").into());
+        }
+        self.reserve_region(&old.region)?;
+        self.reserve_corners(&old.region)?;
+        self.reserve(count.saturating_mul(std::mem::size_of::<Option<usize>>()))?;
+        let origins = (0..count).map(Some).collect::<Vec<_>>();
+        let (region, corner) = old
+            .region
+            .post_at_corner(&old.corner, &old.region.caps()[..count], &origins, &[])
+            .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
+        position.geometry.region = region;
+        position.geometry.corner = corner;
+        position.control = GeneralLongRunControl::Ready {
+            held: position.control.held(),
+        };
+        position.selected = None;
+        position.pending = None;
+        Ok(())
+    }
+
+    /// Read the entire original legal-window inventory before choosing any
+    /// free proposal. An identity whose window ends before the winner is
+    /// still a current racer, and cannot silently disappear from the plan.
+    #[implements("FR-196-AC-29", "FR-204-AC-45")]
+    pub(super) fn current_windows(&mut self, ready: usize) -> Result<Vec<Window>, Error> {
+        let model = std::rc::Rc::clone(&self.source.positions[ready].model);
+        let mut geometry = self.cloned_geometry(ready)?;
+        if geometry.region.caps().len() != geometry.live.len() {
+            return Err(ProbabilityDocumentError::MalformedMember("clocks").into());
+        }
+        let urgent = self.timed.is_urgent(&model)?;
+        let mut windows: Vec<Window> = Vec::new();
+        loop {
+            self.work(1)?;
+            let physical = self.representative_of(&model, &geometry)?;
+            if self.timed.broken_invariant(&physical)?.is_some() {
+                break;
+            }
+            for law in self.laws_in(&model, &geometry)? {
+                self.work(1)?;
+                self.reserve_region(&geometry.region)?;
+                if let Some(window) = windows
+                    .iter_mut()
+                    .find(|window| window.schedule == law.schedule)
+                {
+                    if window.selected != law.selected || window.identity != law.identity {
+                        return Err(ProbabilityDocumentError::ObjectiveMismatch.into());
+                    }
+                    window.regions.push(geometry.region.clone());
+                } else {
+                    self.reserve(std::mem::size_of::<Window>())?;
+                    windows.push(Window {
+                        identity: law.identity,
+                        selected: law.selected,
+                        schedule: law.schedule,
+                        regions: vec![geometry.region.clone()],
+                    });
+                }
+            }
+            if urgent {
+                break;
+            }
+            self.reserve_region(&geometry.region)?;
+            let next = geometry.region.successor();
+            if next == geometry.region {
+                break;
+            }
+            geometry.region = next;
+            self.reserve_corners(&geometry.region)?;
+            geometry.corner = geometry
+                .region
+                .corners()
+                .into_iter()
+                .next()
+                .ok_or(ProbabilityDocumentError::MalformedMember("corner"))?;
+        }
+        self.work(u64::try_from(windows.len().saturating_mul(windows.len())).unwrap_or(u64::MAX))?;
+        windows.sort_by(|left, right| left.schedule.as_bytes().cmp(right.schedule.as_bytes()));
+        Ok(windows)
+    }
+
+    /// Every feasible original minimum tie at the actual firing region.
+    /// Full free assignments that induce the same complete Fire law produce
+    /// one deterministic row choice, never a probabilistic mixture of delays.
+    #[implements("FR-196-AC-29", "FR-204-AC-45")]
+    pub(super) fn complete_free_ties(&mut self, at: usize) -> Result<Vec<Vec<Schedule>>, Error> {
+        let ready_key = self.ready_reference(at)?;
+        let ready = *self
+            .known
+            .get(ready_key.as_bytes())
+            .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
+        let windows = self.current_windows(ready)?;
+        if windows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let actual = self.laws(at)?;
+        self.reserve(windows.len().saturating_mul(std::mem::size_of::<bool>()))?;
+        let mut tied = vec![false; windows.len()];
+        let mut result = Vec::new();
+        loop {
+            self.work(1)?;
+            if tied.iter().any(|value| *value)
+                && windows.iter().zip(&tied).all(|(window, due)| {
+                    !due || actual.iter().any(|law| law.schedule == window.schedule)
+                })
+            {
+                if let Some(tie) =
+                    self.complete_free_assignment(at, ready, &ready_key, &windows, &tied)?
+                {
+                    self.reserve(std::mem::size_of::<Vec<Schedule>>())?;
+                    result.push(tie);
+                }
+            }
+            let mut carry = true;
+            for value in tied.iter_mut().rev() {
+                *value = !*value;
+                if *value {
+                    carry = false;
+                    break;
+                }
+            }
+            if carry {
+                break;
+            }
+        }
+        Ok(result)
+    }
+
+    #[implements("FR-196-AC-29", "FR-204-AC-45")]
+    fn complete_free_assignment(
+        &mut self,
+        at: usize,
+        ready: usize,
+        ready_key: &ProbabilityProductKey,
+        windows: &[Window],
+        tied: &[bool],
+    ) -> Result<Option<Vec<Schedule>>, Error> {
+        let ready_geometry = self.cloned_geometry(ready)?;
+        let fire_geometry = self.cloned_geometry(at)?;
+        self.reserve(windows.len().saturating_mul(
+            std::mem::size_of::<usize>()
+                + std::mem::size_of::<law_cell::Proposal<'_>>()
+                + 2 * std::mem::size_of::<Schedule>(),
+        ))?;
+        let mut racers = Vec::with_capacity(windows.len());
+        let mut tie = Vec::new();
+        for (window, due) in windows.iter().zip(tied) {
+            self.work(1)?;
+            self.reserve(
+                window
+                    .schedule
+                    .as_bytes()
+                    .len()
+                    .saturating_mul(1 + usize::from(*due)),
+            )?;
+            racers.push(window.schedule.clone());
+            if *due {
+                tie.push(window.schedule.clone());
+            }
+        }
+        let mut indices = vec![0_usize; windows.len()];
+        loop {
+            self.work(1)?;
+            let mut proposals = Vec::with_capacity(windows.len());
+            for ((window, index), due) in windows.iter().zip(&indices).zip(tied) {
+                proposals.push(law_cell::Proposal {
+                    schedule: &window.schedule,
+                    region: window
+                        .regions
+                        .get(*index)
+                        .ok_or(ProbabilityDocumentError::MalformedMember("state"))?,
+                    tied: *due,
+                    given: None,
+                });
+            }
+            self.reserve(
+                ready_key.as_bytes().len()
+                    + tie
+                        .iter()
+                        .map(|schedule| schedule.as_bytes().len() + std::mem::size_of::<Schedule>())
+                        .sum::<usize>(),
+            )?;
+            let fire = GeneralLongRunControl::Fire {
+                held: self.source.positions[at].control.held(),
+                ready: ready_key.clone(),
+                given: Vec::new(),
+                tie: tie.clone(),
+            };
+            if let Some(original) = law_cell::strict(
+                &ready_geometry,
+                &fire_geometry,
+                &racers,
+                &proposals,
+                &fire,
+                self.limits.scalar_bits,
+                &mut self.admission,
+            )? {
+                self.complete_tied_law(at, &tie)?;
+                if law_cell::finish(
+                    &original,
+                    &ready_geometry,
+                    &fire_geometry,
+                    fire,
+                    self.limits.scalar_bits,
+                    &mut self.admission,
+                )?
+                .is_some()
+                {
+                    return Ok(Some(tie));
+                }
+            }
+            let mut carry = true;
+            for (index, window) in indices.iter_mut().zip(windows).rev() {
+                *index += 1;
+                if *index < window.regions.len() {
+                    carry = false;
+                    break;
+                }
+                *index = 0;
+            }
+            if carry {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Before closing the strict assignment cell, traverse every possible
+    /// original tie order, every positive current argument outcome and every
+    /// feasible post. No post is selected to make an assignment feasible.
+    #[implements("FR-196-AC-25", "FR-196-AC-29", "FR-204-AC-45")]
+    fn complete_tied_law(&mut self, at: usize, tie: &[Schedule]) -> Result<(), Error> {
+        let geometry = self.cloned_geometry(at)?;
+        self.reserve_due(tie)?;
+        self.reserve(std::mem::size_of::<(Position, Vec<Schedule>)>())?;
+        let initial = Position {
+            model: std::rc::Rc::clone(&self.source.positions[at].model),
+            geometry,
+            control: GeneralLongRunControl::Ready {
+                held: self.source.positions[at].control.held(),
+            },
+            tail: self.source.positions[at].tail,
+            selected: None,
+            pending: None,
+        };
+        let mut pending = std::collections::VecDeque::from([(initial, tie.to_vec())]);
+        while let Some((position, remaining)) = pending.pop_front() {
+            self.work(1)?;
+            if remaining.is_empty() {
+                continue;
+            }
+            let laws = self.laws_in(&position.model, &position.geometry)?;
+            for due in &remaining {
+                if laws.iter().any(|law| &law.schedule == due) {
+                    continue;
+                }
+                self.reserve_region(&position.geometry.region)?;
+                self.reserve_corners(&position.geometry.region)?;
+                self.reserve_due(&remaining)?;
+                self.reserve(std::mem::size_of::<(Position, Vec<Schedule>)>())?;
+                let geometry = Geometry {
+                    live: position.geometry.live.clone(),
+                    region: position.geometry.region.clone(),
+                    corner: position.geometry.corner.clone(),
+                };
+                let post = Position {
+                    model: std::rc::Rc::clone(&position.model),
+                    geometry,
+                    control: GeneralLongRunControl::Ready {
+                        held: position.control.held(),
+                    },
+                    tail: position.tail,
+                    selected: None,
+                    pending: None,
+                };
+                let next = remaining
+                    .iter()
+                    .filter(|schedule| *schedule != due)
+                    .cloned()
+                    .collect();
+                pending.push_back((post, next));
+            }
+            for law in laws {
+                if !remaining.iter().any(|schedule| schedule == &law.schedule) {
+                    continue;
+                }
+                for draw in law.draws {
+                    for post in draw.posts {
+                        self.work(1)?;
+                        self.reserve_due(&remaining)?;
+                        self.reserve(std::mem::size_of::<(Position, Vec<Schedule>)>())?;
+                        let next = remaining
+                            .iter()
+                            .filter(|schedule| *schedule != &law.schedule)
+                            .cloned()
+                            .collect();
+                        pending.push_back((post, next));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn reserve_due(&mut self, remaining: &[Schedule]) -> Result<(), Error> {
+        let bytes = remaining
+            .iter()
+            .try_fold(0_usize, |bytes, schedule| {
+                bytes
+                    .checked_add(std::mem::size_of::<Schedule>())?
+                    .checked_add(schedule.as_bytes().len())
+            })
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        self.work(u64::try_from(remaining.len()).unwrap_or(u64::MAX))?;
+        self.reserve(bytes)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn reserve_region(&mut self, region: &Region) -> Result<(), Error> {
+        let dimensions = region.caps().len();
+        self.work(
+            u64::try_from(dimensions.saturating_mul(dimensions).saturating_add(1))
+                .unwrap_or(u64::MAX),
+        )?;
+        self.reserve(
+            std::mem::size_of::<Region>()
+                + dimensions.saturating_mul(
+                    2 * std::mem::size_of::<u64>() + 6 * std::mem::size_of::<usize>(),
+                ),
+        )
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn reserve_corners(&mut self, region: &Region) -> Result<(), Error> {
+        let dimensions = region.caps().len();
+        self.work(
+            u64::try_from(dimensions.saturating_mul(dimensions).saturating_add(1))
+                .unwrap_or(u64::MAX),
+        )?;
+        self.reserve(dimensions.saturating_add(1).saturating_mul(
+            std::mem::size_of::<Vec<u64>>() + dimensions.saturating_mul(std::mem::size_of::<u64>()),
+        ))
+    }
+}

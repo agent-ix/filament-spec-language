@@ -40,6 +40,10 @@ pub struct ProbabilityWitnessStep {
     pub post: ModelSimState,
     /// The complete canonical post-product key.
     pub post_key: ProbabilityProductKey,
+    /// The complete post-state key selected by the scheduler after a draw
+    /// with multiple successors. The checker uses this key to validate the
+    /// selected resolution independently of the model-state payload.
+    pub resolved: Option<ProbabilityProductKey>,
     /// Exact time elapsed in the subject's declared time unit. Delay actions
     /// carry their positive duration; non-delay actions carry zero.
     pub elapsed: Rational,

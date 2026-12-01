@@ -29,7 +29,13 @@ pub use instances::{
     write_on_each_window_document, OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset,
     OnEachWindowResetPolicy, OnEachWindowRoot,
 };
+pub(super) mod general_long_run;
 mod key;
+pub use general_long_run::{
+    read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
+    GeneralLongRunControl, GeneralLongRunDocument, ProbabilityLimitReading,
+};
+pub(super) use key::{same_model_state_key, same_product_key};
 mod mdp;
 mod scheduler_choice;
 #[cfg(feature = "test-support")]
@@ -49,7 +55,7 @@ pub(super) mod reset_long_run;
 pub use reset_long_run::{
     read_reset_long_run_probability_certificate, write_reset_long_run_probability_certificate,
     ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
-    ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide,
+    ResetLongRunProjection, ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide,
 };
 mod partial;
 pub(super) mod refutation;
@@ -96,10 +102,12 @@ pub fn write_elapsed_quantile_subsystem(
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     writer::write_elapsed_quantile_subsystem(document, limits, cancel)
 }
+pub(super) use key::admit_general_node_with_scope;
 pub(crate) use key::is_model_state_key;
+pub(crate) use key::ModelKeyScope;
 pub(super) use key::{
-    activated_product_key, formula_product_key_with_budget, model_product_key,
-    model_product_key_with_budget,
+    activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
+    model_product_key, model_product_key_with_budget,
 };
 
 const PROFILE: &str = "filament.probability-objective/reachability/v1";
@@ -742,6 +750,28 @@ fn read_timed_unit(bytes: &str) -> Result<filament_exact::NodeKey, ProbabilityDo
     Ok(unit)
 }
 
+/// Read the same declared-unit descriptor with the original caller's native
+/// identity admission, without constructing a recursive JSON value tree.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
+fn read_timed_unit_with_budget(
+    bytes: &str,
+    budget: &mut dyn filament_exact::IntegerDecimalBudget,
+) -> Result<filament_exact::NodeKey, fsl_foundation::node_wire::NodeWireError> {
+    use fsl_foundation::node_wire::{node_key_from_text_with_budget, NodeWireError};
+    budget
+        .work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+        .map_err(|_| NodeWireError::Denied)?;
+    budget
+        .reserve(bytes.len().saturating_mul(2))
+        .map_err(|_| NodeWireError::Denied)?;
+    let (tag, node): (&str, Box<serde_json::value::RawValue>) =
+        serde_json::from_str(bytes).map_err(|_| NodeWireError::Shape)?;
+    if tag != "declared" {
+        return Err(NodeWireError::Shape);
+    }
+    node_key_from_text_with_budget(node.get(), budget)
+}
+
 fn present_unit<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Box<serde_json::value::RawValue>>, D::Error> {
@@ -895,17 +925,113 @@ struct WireDocument {
     objective: WireObjective,
     kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    conditional: Option<WireConditional>,
+    conditional: Option<ProbabilityConditional>,
     values: Vec<WireValue>,
     ranking: Vec<WireRank>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     policy: Option<Vec<WirePolicy>>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireConditional {
+/// The shared closed conditioning payload. Each enclosing certificate family
+/// still admits only the roles its original checked claim establishes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "mode", deny_unknown_fields)]
+pub enum ProbabilityConditional<D = Box<serde_json::value::RawValue>> {
+    /// A conditional quotient with exact numerator and denominator parts.
+    #[serde(rename = "ratio")]
+    Ratio {
+        /// Evidence for the joint activated numerator.
+        numerator: D,
+        /// Evidence for activation probability.
+        denominator: D,
+    },
+    /// An exact post-activation envelope and original reset/activation proof.
+    #[serde(rename = "optimum")]
+    Optimum {
+        /// Evidence rebuilt in the original first-activation role.
+        post: D,
+        /// Evidence establishing the original activation premise.
+        reset: D,
+    },
+    /// Independent enumeration established that activation is unreachable.
+    #[serde(rename = "vacuous")]
+    Vacuous,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "D: Deserialize<'de>"))]
+struct ConditionalParts<D> {
     mode: String,
+    #[serde(default, deserialize_with = "present_conditional_part")]
+    numerator: Option<D>,
+    #[serde(default, deserialize_with = "present_conditional_part")]
+    denominator: Option<D>,
+    #[serde(default, deserialize_with = "present_conditional_part")]
+    post: Option<D>,
+    #[serde(default, deserialize_with = "present_conditional_part")]
+    reset: Option<D>,
+}
+
+#[implements("FR-920-AC-12")]
+fn present_conditional_part<'de, D: Deserialize<'de>, De: serde::Deserializer<'de>>(
+    deserializer: De,
+) -> Result<Option<D>, De::Error> {
+    D::deserialize(deserializer).map(Some)
+}
+
+impl<'de, D: Deserialize<'de>> Deserialize<'de> for ProbabilityConditional<D> {
+    #[implements("FR-920-AC-12")]
+    fn deserialize<De: serde::Deserializer<'de>>(deserializer: De) -> Result<Self, De::Error> {
+        // An internally tagged enum buffers its payload, losing RawValue's
+        // original octets. Read typed parts directly from the JSON stream.
+        let parts = ConditionalParts::<D>::deserialize(deserializer)?;
+        match (
+            parts.mode.as_str(),
+            parts.numerator,
+            parts.denominator,
+            parts.post,
+            parts.reset,
+        ) {
+            ("ratio", Some(numerator), Some(denominator), None, None) => Ok(Self::Ratio {
+                numerator,
+                denominator,
+            }),
+            ("optimum", None, None, Some(post), Some(reset)) => Ok(Self::Optimum { post, reset }),
+            ("vacuous", None, None, None, None) => Ok(Self::Vacuous),
+            _ => Err(<De::Error as serde::de::Error>::custom(
+                "closed conditional member set",
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod conditional_wire_tests {
+    use super::ProbabilityConditional;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-920-AC-12")]
+    #[test]
+    fn shared_conditional_payload_preserves_raw_parts_and_rejects_mixed_or_null_members() {
+        let bytes = br#"{"mode":"ratio","numerator":{"value" : 1},"denominator":{"value":2}}"#;
+        let ProbabilityConditional::Ratio {
+            numerator,
+            denominator,
+        } = serde_json::from_slice::<ProbabilityConditional>(bytes).expect("typed raw parts")
+        else {
+            panic!("ratio role");
+        };
+        assert_eq!(numerator.get(), r#"{"value" : 1}"#);
+        assert_eq!(denominator.get(), r#"{"value":2}"#);
+        for bytes in [
+            br#"{"mode":"vacuous","post":null}"#.as_slice(),
+            br#"{"mode":"ratio","numerator":{},"denominator":{},"post":{}}"#,
+            br#"{"mode":"ratio","numerator":{}}"#,
+            br#"{"mode":"optimum","post":{},"reset":{},"extra":true}"#,
+        ] {
+            assert!(serde_json::from_slice::<ProbabilityConditional>(bytes).is_err());
+        }
+    }
 }
 
 fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
@@ -918,6 +1044,7 @@ enum ProfileDispatch {
     Exact,
     Timed,
     ResetLongRun,
+    GeneralLongRun,
     LongRun,
     CyclicMdp,
     CyclicMdpReward,
@@ -927,6 +1054,7 @@ enum ProfileDispatch {
     OnEachWindow,
 }
 
+#[implements("FR-920-AC-12", "FR-921-AC-33")]
 fn profile_dispatch(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -963,6 +1091,16 @@ fn profile_dispatch(
             Some(quire_canonical::Node::String(measure::PROFILE)) => ProfileDispatch::Measure,
             Some(quire_canonical::Node::String(TIMED_PROFILE)) => {
                 if matches!(
+                    parsed
+                        .root()
+                        .get("objective")
+                        .and_then(|node| node.get("timed"))
+                        .and_then(|node| node.get("projection"))
+                        .map(|node| node.node()),
+                    Some(quire_canonical::Node::String("region-corner-envelope/v1"))
+                ) {
+                    ProfileDispatch::GeneralLongRun
+                } else if matches!(
                     parsed.root().get("kind").map(|node| node.node()),
                     Some(quire_canonical::Node::String("long-run"))
                 ) && matches!(
@@ -1520,7 +1658,7 @@ fn read_document_profile(
     let timed_fair_profile = timed_fair_profile && !wire.objective.fairness.is_empty();
     let vacuous_kind = wire.kind == "conditional"
         && wire.conditional.as_ref().is_some_and(|conditional| {
-            conditional.mode == "vacuous"
+            matches!(conditional, ProbabilityConditional::Vacuous)
                 && wire.values.is_empty()
                 && wire.ranking.is_empty()
                 && wire.objective.targets.is_empty()
@@ -2373,6 +2511,7 @@ impl Offer<'_> {
     "FR-1051-AC-24"
 )]
 #[implements("FR-1042-AC-34")]
+#[implements("FR-921-AC-33")]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2387,6 +2526,12 @@ fn check_document_bytes(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let bound_side = offer.side;
     let dispatch = profile_dispatch(bytes, limits, cancel)?;
+    if dispatch == ProfileDispatch::GeneralLongRun {
+        if offer.policy.is_some() || offer.side.is_some() {
+            return document_admission_error(ProbabilityDocumentError::MalformedMember("policy"));
+        }
+        return general_long_run::check(system, claims, item, bytes, limits, cancel, work);
+    }
     // Only a cyclic MDP base resolves hints against its existential choices.
     if offer.policy.is_some()
         && !matches!(
@@ -2440,6 +2585,9 @@ fn check_document_bytes(
         }
         ProfileDispatch::ResetLongRun => {
             return reset_long_run::check(system, claims, item, bytes, limits, cancel, work);
+        }
+        ProfileDispatch::GeneralLongRun => {
+            return general_long_run::check(system, claims, item, bytes, limits, cancel, work);
         }
         ProfileDispatch::OnEach => {
             return instances::check(system, claims, item, bytes, limits, cancel, work)
@@ -3059,6 +3207,7 @@ pub(super) fn arithmetic(
 }
 
 // Admission is shared by the source facade, before compilation or enumeration.
+#[implements("FR-921-AC-33")]
 pub(super) fn certificate_identity(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -3087,6 +3236,17 @@ pub(super) fn certificate_identity(
         )?
         .certificate
         .identity);
+    }
+    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::GeneralLongRun {
+        let mut meter = limits.accounting_meter(cancel);
+        let mut storage = 0;
+        return general_long_run::identity_with_budget(
+            bytes,
+            limits,
+            cancel,
+            &mut meter,
+            &mut storage,
+        );
     }
     Ok(read_probability_proof_document(bytes, limits, cancel)?
         .document()

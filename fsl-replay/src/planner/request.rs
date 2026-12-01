@@ -16,7 +16,8 @@ use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{ComponentPackages, CompositionSlot, CompositionSlotKey};
+use fsl_semantics::check::{ComponentPackages, CompositionSlot};
+use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
 use super::declaration::{
@@ -382,6 +383,7 @@ fn declare(
         .map_err(|_| Fault::invalid("/item/node".to_owned()))
 }
 
+#[implements("FSpec-FR-491-AC-9")]
 fn admit_parsed(
     declaration: &PlannerDeclaration,
     top: &Map<String, Value>,
@@ -1030,21 +1032,7 @@ fn resolve_held_slots(scope: &HeldScope<'_>, slots: &[Value]) -> Result<Vec<Valu
             .graphs
             .get(package)
             .ok_or_else(|| Fault::invalid(pointer.clone()))?;
-        let assumed: &[NodeKey] = match &derived.key {
-            Some(CompositionSlotKey::ComponentGuarantee(guarantee)) => &guarantee.assumptions,
-            _ => &[],
-        };
-        let peers = assumed
-            .iter()
-            .map(|node| {
-                scope
-                    .packages
-                    .of_clause(node)
-                    .and_then(|p| scope.graphs.get(p))
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| Fault::invalid(pointer.clone()))?;
-        *identity = component_key_structural(graph, Some(package), identity, &peers)
+        *identity = component_key_structural(graph, Some(package), identity, &[])
             .map_err(|_| Fault::invalid(pointer))?;
     }
     Ok(resolved)

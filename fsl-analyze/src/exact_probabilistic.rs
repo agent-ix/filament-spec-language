@@ -260,7 +260,10 @@ pub use unbounded::{
     decide_until_threshold, ComponentValue, ExtRational, GainBias, LongRunResult, UnboundedError,
     UnboundedObjective, UnboundedOutcome, UnboundedResult,
 };
-pub(crate) use unbounded::{decide_delay_long_run_mdp, decide_long_run_mdp_with_meter};
+pub(crate) use unbounded::{
+    charge_refinement_work, decide_delay_long_run_mdp, decide_general_delay_long_run_mdp,
+    decide_long_run_mdp_with_meter, Graph,
+};
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,

@@ -6,6 +6,9 @@ use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Sink, Writer};
 use std::cell::RefCell;
 
+mod general;
+pub(super) use general::{approximation_rate_bound, positive_core_elapsed};
+
 /// Actual long-run checking phase entered under the caller's control.
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,14 +80,21 @@ pub enum LongRunOptimization {
     Minimum,
     /// `under every scheduler` with a `<=` bound.
     Maximum,
+    /// A General delay-weighted workload with residual minimum choices.
+    WorkloadMinimum,
+    /// A General delay-weighted workload with residual maximum choices.
+    WorkloadMaximum,
 }
 
 impl LongRunOptimization {
-    fn as_str(self) -> &'static str {
+    #[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Workload => "workload",
             Self::Minimum => "minimum",
             Self::Maximum => "maximum",
+            Self::WorkloadMinimum => "workload-minimum",
+            Self::WorkloadMaximum => "workload-maximum",
         }
     }
 
@@ -631,11 +641,18 @@ impl Encode for Events<'_> {
 }
 
 /// Write only the canonical, structurally admitted long-run representation.
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 pub fn write_long_run_probability_certificate(
     document: &LongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    if matches!(
+        document.optimization,
+        LongRunOptimization::WorkloadMinimum | LongRunOptimization::WorkloadMaximum
+    ) {
+        return Err(ProbabilityDocumentError::OptimizationMismatch);
+    }
     poll(cancel)?;
     let events = Events {
         document,
@@ -654,11 +671,18 @@ pub fn write_long_run_probability_certificate(
 }
 
 /// Write a canonical weighted long-run document; construction grants no verdict.
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 pub fn write_weighted_long_run_probability_certificate(
     document: &WeightedLongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    if matches!(
+        document.certificate.optimization,
+        LongRunOptimization::WorkloadMinimum | LongRunOptimization::WorkloadMaximum
+    ) {
+        return Err(ProbabilityDocumentError::OptimizationMismatch);
+    }
     poll(cancel)?;
     let events = Events {
         document: &document.certificate,
@@ -2015,11 +2039,32 @@ fn check_graph(
 /// drop every action that leaves its state's component, drop states left with
 /// no action, and repeat until nothing changes. Components are ordered by
 /// their least state.
+#[implements("FR-199-AC-6", "FR-921-AC-33")]
 fn maximal_end_components(
     actions: &[Vec<Vec<usize>>],
     cx: &mut Context<'_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
+    reconstructed_end_components(actions, &mut || cx.work(1))
+}
+
+/// Existing checker MEC refinement over a separately reconstructed timed
+/// graph, charged to the caller's original work scope.
+#[implements("FR-199-AC-6", "FR-921-AC-33")]
+pub(super) fn reconstructed_end_components(
+    actions: &[Vec<Vec<usize>>],
+    work: &mut impl FnMut() -> Result<(), ProbabilityDocumentError>,
+) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
     let count = actions.len();
+    for state in actions {
+        for action in state {
+            for successor in action {
+                work()?;
+                if *successor >= count {
+                    return Err(ProbabilityDocumentError::Malformed);
+                }
+            }
+        }
+    }
     let mut alive_state = vec![true; count];
     let mut alive_action = actions
         .iter()
@@ -2031,7 +2076,7 @@ fn maximal_end_components(
         loop {
             let mut again = false;
             for state in 0..count {
-                cx.work(1)?;
+                work()?;
                 if !alive_state[state] {
                     continue;
                 }
@@ -2064,20 +2109,20 @@ fn maximal_end_components(
                     continue;
                 }
                 for &next in successors {
-                    cx.work(1)?;
+                    work()?;
                     edges[state].push(next);
                     reverse[next].push(state);
                 }
             }
         }
         let (component_of, components, _) =
-            super::super::bottom_components(&edges, &reverse, &mut |_| cx.work(1))?;
+            super::super::bottom_components(&edges, &reverse, &mut |_| work())?;
         for state in 0..count {
             if !alive_state[state] {
                 continue;
             }
             for (index, successors) in actions[state].iter().enumerate() {
-                cx.work(1)?;
+                work()?;
                 if alive_action[state][index]
                     && successors
                         .iter()

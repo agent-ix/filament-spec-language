@@ -864,6 +864,7 @@ fn deep_replay_limits() -> ReplayLimits {
 #[trace("TC-736")]
 #[test]
 fn tc_736_a_100000_term_source_is_refused_at_the_default_stage_limits() {
+    let _heavy = crate::heavy_test::heavy_test();
     on_small_stack(|| {
         let refused = replay(DeepSum::compile().witness(), deep_replay_limits());
         let Err(ReplayRefusal::Recompile { refusal, .. }) = &refused else {
@@ -888,6 +889,7 @@ fn tc_736_a_100000_term_source_is_refused_at_the_default_stage_limits() {
 #[trace("TC-736", "FR-263-AC-1")]
 #[test]
 fn tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict() {
+    let _heavy = crate::heavy_test::heavy_test();
     on_small_stack(|| {
         let sum = DeepSum::compile();
         rss(DEEP_TERMS, "compiled");

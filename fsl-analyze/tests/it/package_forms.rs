@@ -1881,13 +1881,20 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
 /// derived through the evaluator port from the package's own nodes, equal the
 /// source route's over the Counter unit's `pre CanInc`, `post Inc` (a
 /// `pre(..)` read), `invariant`, two-atom and guarded clauses.
-#[trace("TC-3034", "FR-940-AC-11")]
+#[trace("TC-3034", "FR-940-AC-11", "FR-940-AC-6")]
 #[test]
 fn the_port_derives_the_package_footprints_the_source_derives() {
     use fsl_eval::simulation::model::ModelEvaluator;
     use fsl_semantics::check::footprint::{derive_atom_reads, derive_guard_reads};
     use fsl_semantics::model::operation::OperationLookup;
-    let (_ws, handoff, mut budget) = handoff("package-forms-footprints");
+    let (_ws, handoff, mut budget) = handoff_of(
+        "package-forms-footprints",
+        "function underBound using v(x: Integer): Boolean pure { x <= 3 }\n\
+         temporal Guarded using t0 over (c: M::Counter) clock \"model-steps\" \
+         on each (q: M::Counter) when (underBound(c.value)) {\
+           always (holds(c.value <= 1) or eventually holds(c.value = 3)) }\n\
+         invariant NotAboveThree using v on M::Counter at current { underBound(self.value) }\n",
+    );
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -1989,5 +1996,9 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
             guards += 1;
         }
     }
-    assert!(atoms >= 5 && guards >= 1, "{atoms} atoms, {guards} guards");
+    assert_eq!(
+        (atoms, guards),
+        (2, 1),
+        "both atoms and the called guard read"
+    );
 }

@@ -2238,7 +2238,7 @@ mod tests {
                         .get(candidate.id())
                         .expect("the contract checker is registered");
                     assert!(matches!(
-                        refuse(&filament_exact::Cancel::new(), engine),
+                        refuse(&filament_exact::Cancel::new(), engine, Some(&claim)),
                         super::super::EngineReport::Refused(super::super::Refusal::RequiresBound)
                     ));
                 } else {

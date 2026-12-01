@@ -289,6 +289,26 @@ Identity, then member set, then FR-201's instancing outcomes, then objective
 comparison, then rebuild, then the conditions in canonical key order, then the
 threshold; the first failure or instancing outcome is the result.
 
+### Independent observed reset-position reconstruction
+
+For `observed-reset-position/v1` the checker SHALL independently derive the
+FSpec FR-725 least retained-field closure from the original checked subject,
+including every authored branch and selectable clock parameter, then all live
+slots. It SHALL re-establish the unchanged initial-zero and remaining class-R
+premises, require every retained next live age to reset, and reconstruct all
+actual operations, draws and post choices. It SHALL accept neither a supplied
+retention mask nor the producer's eligibility result. The complete rebuilt key
+set excludes extra unrelated fully reset clocks as well as omitted observed
+clocks. The old projection continues its full-source reset scan.
+
+### Complete reset-constant reconstruction
+
+When rebuilding a timed delay-ratio document's LCD, the checker SHALL read
+the normalized constants of every direct reset and nested static
+`Written::Fresh` provenance node independently of the producer. It SHALL
+retain constants behind disabled branches and in currently absent slots.
+An omitted constant cannot justify a coarser claimed scale.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -322,6 +342,10 @@ threshold; the first failure or instancing outcome is the result.
 | FR-921-AC-27 | A top continuation that can remain forever outside a committed component/payoff fails the rank/routing check; omitting/adding a top row at an uncommitted/committed key is malformed. Existing non-long-run positive-time self-loop stopping refusals remain unchanged. | Test |
 | FR-921-AC-28 | The checker accepts the strict two-phase minimum's feasible history recipe and rejects a literal fixed d=1, a wrong/noninterior anchor, a missing transient or unvisited-component anchor, and a counter advanced at B-to-D. Its concrete rational threshold-crossing chain is accepted only after ratio replay. | Test |
 | FR-921-AC-29 | With zero work or insufficient storage/scalar/state/edge capacity, and cancellation in the actual premise/expansion/component/solve/recipe/codec phases, the checker stops with the corresponding typed outcome before a verdict or acceptance. | Test |
+| FR-921-AC-30 | The checker accepts the honest observed-reset-position two-phase lower/upper documents and independently rebuilds exactly x when unread y carries and unread z fully resets. Omitted observed clocks, extra z, a forged literal-reset discriminator or an unreset retained age cannot establish acceptance; all actual source operations/draws/posts remain checked. | Test |
+| FR-921-AC-31 | FR-196-AC-27's honest scale-2 evidence is accepted after independent static provenance reconstruction. Changing the claimed scale to 1 cannot be accepted; disabled fresh constructors and absent slots do not remove their constants from the LCD. | Test |
+| FR-921-AC-32 | General native key admission uses FR-196's closed control/COMMIT codec and rejects malformed stage, role, reference, clock-place, fraction, corner and pending shapes before numerical rows. A structurally valid key still requires independent original-subject reconstruction; it cannot establish source coverage or lawful race commitment by itself. | Test |
+| FR-921-AC-33 | General evidence is accepted only after independent original-source region/law reconstruction, complete key/edge and all-draw/post coverage, physical lock/idle classification, original activation/fairness and actual-observation progress, proper transient routing and all-action component inequalities. Omitted or invented reachable rows, altered held bits, commitment/Given/tie/current-draw context, forged source effects or limiting realization cannot establish acceptance. Abstract continuation rows are never substituted for concrete region-wide values. Existing work/storage/scalar/state/edge limits and cancellation stop the actual affected phase before acceptance. | Test |
 
 ## Dependencies
 

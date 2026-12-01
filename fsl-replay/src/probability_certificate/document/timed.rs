@@ -20,6 +20,9 @@ mod admission;
 mod chain;
 mod chain_replay;
 mod elapsed;
+pub(in crate::probability_certificate) use elapsed::{
+    check_general_long_run, replay_general_long_run,
+};
 mod mean_bounds;
 mod mean_policy;
 pub(in crate::probability_certificate) use mean_policy::replay as replay_mean_subsystem;
@@ -4709,6 +4712,7 @@ pub(super) fn check_window_reset(
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
 )]
 #[implements("FR-204-AC-21", "FR-922-AC-10")]
+#[implements("FR-204-AC-47")]
 fn enumerate_region_deadline(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -5109,17 +5113,17 @@ fn enumerate_region_deadline(
         }
         // A race over given draws, when some enabled operation draws one; an
         // operation with a free delay is read by the region delay below.
-        let given_actions = if matches!(watch, Watch::Residual { .. })
-            && matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
-        {
-            Some(digital_enabled_actions(
-                system,
-                timed,
-                &current.timed,
-                claim,
-                cancel,
-            )?)
-            .filter(|actions| {
+        let given_actions = if matches!(watch, Watch::Residual { .. }) {
+            // A race is conditioned on each identity's complete future
+            // window. A clock-disabled identity can become enabled at its
+            // drawn delay, so enumerate data-enabled identities here and
+            // check their clocks after delaying in region_given_race.
+            let actions = system
+                .actions_with_cancel(current.timed.discrete(), cancel)
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+            admit_workload(system, claim, &actions)?;
+            Some(actions).filter(|actions| {
                 actions
                     .iter()
                     .any(|action| discrete_delay(system, &action.identity.operation).is_some())
@@ -6289,8 +6293,16 @@ fn workload_weight(
 fn operation_shares(
     tied: &[(fsl_eval::simulation::model::ScheduledIdentity, Rational)],
 ) -> Result<Vec<Rational>, ProbabilityDocumentError> {
+    operation_shares_of(tied.iter())
+}
+
+/// [`operation_shares`] over `tied` given as references, so a caller holding
+/// positions into one list need not copy the identities.
+fn operation_shares_of<'a>(
+    tied: impl Iterator<Item = &'a (fsl_eval::simulation::model::ScheduledIdentity, Rational)> + Clone,
+) -> Result<Vec<Rational>, ProbabilityDocumentError> {
     let mut operations: Vec<(&str, &Rational, u64)> = Vec::new();
-    for (identity, weight) in tied {
+    for (identity, weight) in tied.clone() {
         match operations
             .iter_mut()
             .find(|(name, _, _)| *name == identity.operation)
@@ -6302,18 +6314,17 @@ fn operation_shares(
     let total = operations
         .iter()
         .fold(zero(), |sum, (_, weight, _)| sum.add(weight));
-    tied.iter()
-        .map(|(identity, _)| {
-            let (_, weight, count) = operations
-                .iter()
-                .find(|(name, _, _)| *name == identity.operation)
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            weight
-                .div(&total)
-                .and_then(|share| share.div(&Rational::from_integer(Integer::from(*count))))
-                .ok_or(ProbabilityDocumentError::Unsupported)
-        })
-        .collect()
+    tied.map(|(identity, _)| {
+        let (_, weight, count) = operations
+            .iter()
+            .find(|(name, _, _)| *name == identity.operation)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        weight
+            .div(&total)
+            .and_then(|share| share.div(&Rational::from_integer(Integer::from(*count))))
+            .ok_or(ProbabilityDocumentError::Unsupported)
+    })
+    .collect()
 }
 
 /// Every ordering of the tied identities with its probability times
@@ -6329,7 +6340,9 @@ fn weighted_orderings(
     )>,
     limit: usize,
 ) -> Result<(), ProbabilityDocumentError> {
-    type Tied = Vec<(fsl_eval::simulation::model::ScheduledIdentity, Rational)>;
+    /// The positions in the input of the identities still to draw: an index
+    /// per identity, so a level holds no copy of the identities themselves.
+    type Tied = Vec<usize>;
     /// The identities still to draw, on the explicit heap stack that replaces
     /// the call stack. Each frame but the first holds one identity pushed
     /// onto `prefix`.
@@ -6341,6 +6354,7 @@ fn weighted_orderings(
     }
     /// A frame for `tied`, or the ordering `tied` completes.
     fn enter(
+        all: &[(fsl_eval::simulation::model::ScheduledIdentity, Rational)],
         tied: Tied,
         probability: Rational,
         prefix: &[fsl_eval::simulation::model::ScheduledIdentity],
@@ -6361,7 +6375,7 @@ fn weighted_orderings(
             out.push((prefix.to_vec(), probability));
             return Ok(None);
         }
-        let shares = operation_shares(&tied)?;
+        let shares = operation_shares_of(tied.iter().map(|&position| &all[position]))?;
         Ok(Some(Frame {
             tied,
             probability,
@@ -6371,7 +6385,8 @@ fn weighted_orderings(
     }
     let mut stack: Vec<Frame> = Vec::new();
     stack.extend(enter(
-        tied.to_vec(),
+        tied,
+        (0..tied.len()).collect(),
         probability.clone(),
         prefix,
         out,
@@ -6392,11 +6407,11 @@ fn weighted_orderings(
             .iter()
             .enumerate()
             .filter(|(position, _)| *position != index)
-            .map(|(_, entry)| entry.clone())
+            .map(|(_, &position)| position)
             .collect();
         let child_probability = top.probability.mul(&top.shares[index]);
-        prefix.push(top.tied[index].0.clone());
-        match enter(rest, child_probability, prefix, out, limit)? {
+        prefix.push(tied[top.tied[index]].0.clone());
+        match enter(tied, rest, child_probability, prefix, out, limit)? {
             Some(frame) => stack.push(frame),
             None => {
                 prefix.pop();
@@ -6453,12 +6468,13 @@ fn discrete_delay(system: &ModelSystem<'_>, operation: &str) -> Option<Vec<(Rati
         })
 }
 
-/// The every-scheduler race over given draws for a nested-window region
+/// The race over given draws for a window region
 /// state. Each identity's delay is conditioned on that identity remaining
-/// enabled after the draw; the least draw fires, with ties retained for the
-/// scheduler's next choice.
+/// enabled after the draw; the least draw fires. A workload orders minimum
+/// ties by its weights; every-scheduler ties retain the next choice.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-29")]
+#[implements("FR-204-AC-47")]
 fn region_given_race(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -6781,7 +6797,7 @@ type ProductKeyFn<'a> =
 /// delay; when two or more draw it, the edge ends at the tie decision state
 /// after the delay, whose picks [`digital_tie_choices`] builds.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-29")]
+#[implements("FR-204-AC-29", "FR-204-AC-47")]
 #[implements("FR-877-AC-14", "FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-18")]
 fn digital_conditioned_race(
     mut positive_targets: Option<&mut BTreeSet<ProbabilityProductKey>>,
@@ -6848,14 +6864,23 @@ fn digital_conditioned_race(
             .collect();
         let first = *winners.first().ok_or(ProbabilityDocumentError::Malformed)?;
         let (_, _, delayed) = &racers[first].1[draw[first]];
-        let free_enabled = !delayed.phase.decided()
+        // A workload commits to the complete ordered race. Expiry during
+        // its delay settles the residual without inventing a position,
+        // but the terminal key still contains the race's actual post-state.
+        let stop_before_fire = delayed.phase.decided()
+            && !(matches!(watch, Watch::Residual { .. })
+                && matches!(
+                    claim.scheduler,
+                    fsl_semantics::check::ProbScheduler::Workload(_)
+                ));
+        let free_enabled = !stop_before_fire
             && digital_enabled_actions(system, timed, &delayed.timed, claim, cancel)?
                 .iter()
                 .any(|candidate| discrete_delay(system, &candidate.identity.operation).is_none());
         if free_enabled {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        if delayed.phase.decided() {
+        if stop_before_fire {
             add(
                 &mut choice,
                 delayed.clone(),

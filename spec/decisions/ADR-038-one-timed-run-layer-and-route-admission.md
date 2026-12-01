@@ -231,6 +231,60 @@ and progress code under RL-2; shared data remain RL-1/RL-5/RL-7's declared
 concrete run and wire/key types. All stages use existing request limits and
 cancellation; no per-construction budget or new source restriction is added.
 
+### General elapsed-time potential obligation
+
+The following bound does not require R's positive time per operation. It is a
+soundness obligation for a future general construction, not a completeness
+claim for an ordinary region or corner graph.
+
+Fix a candidate component value rho in [0,1]. Retain the truth bit b read at
+the last actual position throughout the departing delay. A state used for
+accounting also retains its current scheduler/draw stage and any committed
+race; splitting a wait for accounting neither reads P, redraws a delay, nor
+introduces a scheduler choice. Let h be a uniformly bounded potential on
+these states. For a maximum bound, independently verify:
+
+- For every legal partial wait of duration d, including each prefix of a
+  committed wait, `(b-rho)*d + h(after) <= h(before)`.
+- For every zero-time actual operation, draw/post choice, or permitted idle
+  observation, `E[h(after) | history] <= h(before)`. An actual observation
+  updates b by its own predicate reading; an accounting split does not.
+
+The minimum reverses both inequalities. They cover all legal histories and
+all post-draw choices, not only a supplied policy. They must be checked over
+the entire concrete valuation cell; an endpoint check is sufficient only
+after establishing the relevant affine or convex interpolation property.
+A saturated clock cannot supply an unbounded potential slope.
+
+Write `C(t)=N(t)-rho*t` for centered residence up to elapsed time t. The two
+inequalities make `C+h` a supermartingale along each finite operational
+prefix, also when a committed wait is split for accounting. On a history
+whose elapsed time diverges, the first exact elapsed-time checkpoint k is
+reached after finitely many operational prefixes almost surely. Before
+checkpoint k+1, `|C|<=k+1` and h is bounded; dominated optional sampling
+therefore preserves the supermartingale inequality between checkpoints.
+Between successive checkpoints C changes by at most 1 and h by at most
+twice its uniform bound. The sampled supermartingale has bounded
+increments. Its Doob martingale part divided by k tends to zero almost
+surely, and its compensator is nondecreasing, giving
+`limsup C(k)/k<=0`. Since C is 1-Lipschitz in elapsed time and h is bounded,
+the same upper bound holds at actual operation prefixes. Reversed
+inequalities give the corresponding pathwise liminf lower bound. Bounded
+pathwise ratios can then be averaged without exchanging expectation and an
+unproved ordinary limit. No bound on operations per elapsed unit is used.
+
+This bound alone does not establish an exact extremum. Sharpness additionally
+requires a causal legal policy with cumulative Bellman slack `o(t)` on its
+divergent histories, together with independently established divergence and
+the authored fairness conditions. Summable per-operation approximation error
+is insufficient unless that policy still diverges: a perturbation toward a
+zero-duration endpoint can force Zeno. Terminal time-lock and idle-tail
+payoffs retain FR-204's separate classifications and must not be inferred
+from zero-time equality. A full construction must also establish a finite
+representable potential partition, complete source coverage and proper
+component/payoff routing. The lemma supplies none of those by itself and
+does not enable the currently unavailable general route.
+
 **Fairness on integer times.** No digital row of EN-5 admits a fairness set.
 KNPS 2006 states nothing about fairness, argument G says nothing about
 enabledness at instants inside a delay, and `FairLoop` is wrong on integer

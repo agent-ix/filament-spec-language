@@ -3219,7 +3219,13 @@ fn run(
                     }
                     ProbForm::ExpectedReward { reward, .. } => {
                         match crate::exact_probabilistic::decide_expected_reward_threshold(
-                            solve_product, &target, reward.as_str(), threshold, &limits, cancel,
+                            solve_product,
+                            &target,
+                            reward.as_str(),
+                            objective,
+                            threshold,
+                            &limits,
+                            cancel,
                         ) {
                             Ok(crate::exact_probabilistic::ExpectedRewardOutcome::Bounds {
                                 lower,
@@ -5549,6 +5555,7 @@ fn replay_produced_witness(
                         draw: None,
                         post: state.clone(),
                         post_key: post_key.clone(),
+                        resolved: None,
                         elapsed: step.elapsed.clone(),
                     });
                     next.push((state, extended));
@@ -5610,6 +5617,7 @@ fn replay_produced_witness(
                                     draw: Some(draw.random.clone()),
                                     post,
                                     post_key: post_key.clone(),
+                                    resolved: None,
                                     elapsed: step.elapsed.clone(),
                                 });
                             }
@@ -6324,6 +6332,7 @@ fn replay_timed_paths(
                 draw,
                 post: post.clone(),
                 post_key,
+                resolved: None,
                 elapsed: step.elapsed,
             });
             state = resume;

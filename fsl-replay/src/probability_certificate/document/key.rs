@@ -2,8 +2,171 @@
 //! FR-196 embeds the parsed model and monitor keys, not their transports.
 
 use super::*;
+use ix_trace_rs::implements;
 use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use std::cell::RefCell;
+
+/// Borrowed model-key admission, shared by region, activation and control owners.
+/// It owns no work or storage counter; refusals remain with the supplied caller.
+pub(crate) struct ModelKeyScope<'a> {
+    pub(crate) identity: filament_semantic_value::identity_limits::IdentityLimits,
+    budget: RefCell<&'a mut dyn fsl_eval::simulation::model::ModelKeyBudget>,
+    cancel: &'a Cancel,
+}
+
+impl<'a> ModelKeyScope<'a> {
+    pub(crate) fn new(
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &'a mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &'a Cancel,
+    ) -> Self {
+        Self {
+            identity,
+            budget: RefCell::new(budget),
+            cancel,
+        }
+    }
+
+    pub(crate) fn poll(&self) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        self.cancel.poll();
+        match self.cancel.tripped() {
+            Some(cause) => Err(fsl_eval::simulation::model::ModelKeyError::Cancelled(cause)),
+            None => Ok(()),
+        }
+    }
+
+    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    pub(crate) fn work(
+        &self,
+        units: usize,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        self.poll()?;
+        let result = self
+            .budget
+            .borrow_mut()
+            .work(u64::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?);
+        self.poll()?;
+        result.map_err(|_| ModelKeyError::Denied)
+    }
+
+    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    pub(crate) fn reserve(
+        &self,
+        bytes: usize,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        self.poll()?;
+        let result = self.budget.borrow_mut().reserve(bytes);
+        self.poll()?;
+        result.map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)
+    }
+
+    pub(crate) fn vector<T>(
+        &self,
+        capacity: usize,
+    ) -> Result<Vec<T>, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let bytes = capacity
+            .checked_mul(std::mem::size_of::<T>())
+            .ok_or(ModelKeyError::SizeOverflow)?;
+        self.reserve(bytes)?;
+        let mut values = Vec::new();
+        values.try_reserve_exact(capacity).map_err(|_| {
+            ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                requested: bytes,
+            })
+        })?;
+        Ok(values)
+    }
+
+    pub(crate) fn compare(
+        &self,
+        left: &[u8],
+        right: &[u8],
+    ) -> Result<std::cmp::Ordering, fsl_eval::simulation::model::ModelKeyError> {
+        self.work(left.len().min(right.len()).saturating_add(1))?;
+        Ok(left.cmp(right))
+    }
+
+    pub(crate) fn encoding(
+        &self,
+        error: quire_canonical::Error,
+    ) -> fsl_eval::simulation::model::ModelKeyError {
+        use fsl_eval::simulation::model::ModelKeyError;
+        match error {
+            quire_canonical::Error::ReservationDenied { .. } => match self.poll() {
+                Err(error) => error,
+                Ok(()) => ModelKeyError::Denied,
+            },
+            other => ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::of(
+                &other,
+                self.identity,
+            )),
+        }
+    }
+
+    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    pub(crate) fn encode(
+        &self,
+        value: &impl Encode,
+    ) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
+        self.poll()?;
+        let bytes =
+            writer::encode_admitted(value, self.identity.input_bytes, &mut ModelKeyReserve(self))
+                .map_err(|error| self.encoding(error))?;
+        self.poll()?;
+        Ok(bytes)
+    }
+
+    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    pub(crate) fn read(
+        &self,
+        bytes: &[u8],
+    ) -> Result<quire_canonical::Document, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        self.work(bytes.len())?;
+        let parsed = quire_canonical::read_with_reservation(
+            bytes,
+            self.identity.input_bytes,
+            &mut ModelKeyReserve(self),
+        )
+        .map_err(|error| match error {
+            quire_canonical::ReadError::ReservationDenied { .. } => match self.poll() {
+                Err(error) => error,
+                Ok(()) => ModelKeyError::Denied,
+            },
+            quire_canonical::ReadError::Allocation { requested } => {
+                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested,
+                })
+            }
+            quire_canonical::ReadError::Limit(limit) => {
+                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(
+                    fsl_foundation::diagnostic::LimitExceeded::new(
+                        fsl_foundation::Setting::IdentityInputBytes,
+                        self.identity.input_bytes,
+                        u128::from(limit.required),
+                    ),
+                ))
+            }
+            _ => ModelKeyError::Unsupported("canonical product-key JSON"),
+        })?;
+        if !self.compare(&self.encode(&parsed)?, bytes)?.is_eq() {
+            return Err(ModelKeyError::Unsupported("canonical product-key octets"));
+        }
+        Ok(parsed)
+    }
+}
+
+struct ModelKeyReserve<'a, 'b>(&'a ModelKeyScope<'b>);
+impl quire_canonical::Reservation for ModelKeyReserve<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+        self.0
+            .work(bytes)
+            .and_then(|()| self.0.reserve(bytes))
+            .map_err(|_| quire_canonical::ReservationDenied)
+    }
+}
 
 pub(crate) fn model_product_key(
     binding: Option<&ObjectReference>,
@@ -32,6 +195,80 @@ pub(crate) fn model_product_key_with_storage(
     let result = encode_product(binding, model_bytes, monitor, limits, cancel, &admission);
     *storage = admission.borrow().used();
     result
+}
+
+pub(crate) fn same_model_state_key(
+    left: &ProbabilityProductKey,
+    right: &ProbabilityProductKey,
+    limits: ProbabilityDocumentIoLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
+    let admission = RefCell::new(writer::Admission::with_used(
+        limits.storage_bytes,
+        cancel,
+        *storage,
+    ));
+    let result = (|| {
+        let left = read(left.as_bytes(), limits.bytes, &admission)?;
+        let right = read(right.as_bytes(), limits.bytes, &admission)?;
+        let left = model_member(left.root())?;
+        let right = model_member(right.root())?;
+        let left = writer::encode_reserved(&left, limits.bytes, &admission)?;
+        let right = writer::encode_reserved(&right, limits.bytes, &admission)?;
+        Ok(left == right)
+    })();
+    *storage = admission.borrow().used();
+    result
+}
+
+pub(crate) fn same_product_key(
+    left: &ProbabilityProductKey,
+    right: &ProbabilityProductKey,
+    limits: ProbabilityDocumentIoLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
+    let admission = RefCell::new(writer::Admission::with_used(
+        limits.storage_bytes,
+        cancel,
+        *storage,
+    ));
+    let result = (|| {
+        read(left.as_bytes(), limits.bytes, &admission)?;
+        read(right.as_bytes(), limits.bytes, &admission)?;
+        Ok(left.as_bytes() == right.as_bytes())
+    })();
+    *storage = admission.borrow().used();
+    result
+}
+
+fn model_member(key: NodeRef<'_>) -> Result<NodeRef<'_>, ProbabilityDocumentError> {
+    let Node::Array(parts) = key.node() else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let parts: Vec<_> = parts.collect();
+    if parts.len() != 8
+        || !matches!(
+            parts[0].node(),
+            Node::String("filament.probability-product-key/v1")
+        )
+    {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let Node::Array(model) = parts[4].node() else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let model: Vec<_> = model.collect();
+    if model.len() != 2
+        || !matches!(
+            model[0].node(),
+            Node::String("filament.simulation.state-key/v1")
+        )
+    {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    Ok(model[1])
 }
 
 fn encode_product(
@@ -305,7 +542,13 @@ pub(super) fn model_form(node: NodeRef<'_>) -> bool {
     clippy::needless_bool,
     reason = "False exits the whole validator; it is not an absent-deadline value."
 )]
+#[implements("FR-920-AC-1", "FR-920-AC-2")]
 fn timed_model_form(parts: Vec<NodeRef<'_>>) -> bool {
+    timed_model_form_for(parts, false)
+}
+
+#[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+fn timed_model_form_for(parts: Vec<NodeRef<'_>>, general: bool) -> bool {
     let boundary = matches!(
         parts.first().map(|part| part.node()),
         Some(Node::String("boundary-region"))
@@ -341,7 +584,11 @@ fn timed_model_form(parts: Vec<NodeRef<'_>>) -> bool {
         };
         let clock = clock.collect::<Vec<_>>();
         if clock.len() != if region { 4 } else { 3 }
-            || !matches!(clock[0].node(), Node::Array(identity) if identity.len() == 3)
+            || if general {
+                !matches!(clock[0].node(), Node::Object(_))
+            } else {
+                !matches!(clock[0].node(), Node::Array(identity) if identity.len() == 3)
+            }
         {
             return false;
         }
@@ -369,11 +616,20 @@ fn timed_model_form(parts: Vec<NodeRef<'_>>) -> bool {
                 deadline.first().map(|part| part.node()),
                 Some(Node::String("window"))
             );
+            let commit = general
+                && matches!(
+                    deadline.first().map(|part| part.node()),
+                    Some(Node::String("commit"))
+                );
             if window && region {
                 return false;
             }
             if deadline.len() != if region { 4 } else { 3 }
-                || !(elapsed || window || matches!(deadline[0].node(), Node::String("deadline")))
+                || if general {
+                    !commit
+                } else {
+                    !(elapsed || window || matches!(deadline[0].node(), Node::String("deadline")))
+                }
                 || canonical_count(deadline[1]).is_none()
                 || canonical_count(deadline[2]).is_none()
                     && !(elapsed && matches!(deadline[2].node(), Node::Null))
@@ -402,6 +658,121 @@ fn timed_model_form(parts: Vec<NodeRef<'_>>) -> bool {
         parts[6].node(),
         Node::String("running" | "idle-ready" | "idle-delayed" | "idle-entry")
     )
+}
+
+/// The same complete General key boundary on borrowed canonical nodes. All
+/// recursively referenced keys use this caller's original admission.
+#[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+pub(in crate::probability_certificate) fn admit_general_node_with_scope(
+    node: NodeRef<'_>,
+    scope: &ModelKeyScope<'_>,
+) -> Result<super::GeneralLongRunControl, fsl_eval::simulation::model::ModelKeyError> {
+    use super::GeneralLongRunControl;
+    use fsl_eval::simulation::model::ModelKeyError;
+    let bad = || ModelKeyError::Unsupported("complete General product key");
+    let Node::Array(parts) = node.node() else {
+        return Err(bad());
+    };
+    if parts.len() != 8 {
+        return Err(bad());
+    }
+    let part = |index| parts.clone().nth(index).ok_or_else(bad);
+    scope.work(8)?;
+    if !matches!(
+        part(0)?.node(),
+        Node::String("filament.probability-product-key/v1")
+    ) {
+        return Err(bad());
+    }
+    let instance = !matches!(part(2)?.node(), Node::Null);
+    let active = matches!(part(3)?.node(), Node::String("waiting" | "active"));
+    if instance != active
+        || !instance && !matches!(part(3)?.node(), Node::Null)
+        || !matches!(part(6)?.node(), Node::Null)
+    {
+        return Err(bad());
+    }
+    let Node::Array(mut envelope) = part(4)?.node() else {
+        return Err(bad());
+    };
+    if envelope.len() != 2
+        || !matches!(
+            envelope.next().map(|node| node.node()),
+            Some(Node::String("filament.simulation.state-key/v1"))
+        )
+    {
+        return Err(bad());
+    }
+    let model = envelope.next().ok_or_else(bad)?;
+    let Node::Array(model_parts) = model.node() else {
+        return Err(bad());
+    };
+    let discrete = model_parts.clone().nth(1).ok_or_else(bad)?;
+    if !matches!(discrete.node(), Node::Object(_)) || !model_form(discrete) {
+        return Err(bad());
+    }
+    let Node::Array(mut unit) = model_parts.clone().nth(2).ok_or_else(bad)?.node() else {
+        return Err(bad());
+    };
+    if unit.len() != 2
+        || !matches!(
+            unit.next().map(|node| node.node()),
+            Some(Node::String("declared"))
+        )
+    {
+        return Err(bad());
+    }
+    super::super::region_key::admit_model_with_scope(model, true, false, 1, scope)?;
+    let control = GeneralLongRunControl::from_node_with_scope(part(5)?, scope)?;
+    if matches!(part(3)?.node(), Node::String("waiting")) && control.held() {
+        return Err(bad());
+    }
+    match (&control, part(7)?.node()) {
+        (GeneralLongRunControl::Operation { identity, .. }, Node::Array(mut pending)) => {
+            if pending.len() != 3
+                || !matches!(
+                    pending.next().map(|node| node.node()),
+                    Some(Node::String("drawn"))
+                )
+            {
+                return Err(bad());
+            }
+            let schedule = scope.encode(&pending.next().ok_or_else(bad)?)?;
+            if !scope.compare(&schedule, identity.as_bytes())?.is_eq()
+                || !matches!(pending.next().map(|node| node.node()), Some(Node::Array(_)))
+            {
+                return Err(bad());
+            }
+        }
+        (GeneralLongRunControl::Operation { .. }, _) => return Err(bad()),
+        (_, Node::Null) => {}
+        (GeneralLongRunControl::Tied { remaining, .. }, Node::Array(mut pending)) => {
+            if pending.len() != 2
+                || !matches!(
+                    pending.next().map(|node| node.node()),
+                    Some(Node::String("tied"))
+                )
+            {
+                return Err(bad());
+            }
+            let Node::Array(schedules) = pending.next().ok_or_else(bad)?.node() else {
+                return Err(bad());
+            };
+            if schedules.len() != remaining.len() {
+                return Err(bad());
+            }
+            for (schedule, expected) in schedules.zip(remaining) {
+                if !scope
+                    .compare(&scope.encode(&schedule)?, expected.as_bytes())?
+                    .is_eq()
+                {
+                    return Err(bad());
+                }
+            }
+        }
+        _ => return Err(bad()),
+    }
+    Ok(control)
 }
 
 fn canonical_count(node: NodeRef<'_>) -> Option<u64> {
@@ -487,10 +858,49 @@ pub(crate) fn activated_product_key(
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
+/// The existing activation event owner with the original caller's admission.
+#[implements("FR-196-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+pub(crate) fn activated_product_key_with_budget(
+    key: &ProbabilityProductKey,
+    instance: &ObjectReference,
+    phase: ActivationPhase,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+    let scope = ModelKeyScope::new(identity, budget, cancel);
+    let parsed = scope.read(key.as_bytes())?;
+    let Node::Array(parts) = parsed.root().node() else {
+        return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+            "complete activation key",
+        ));
+    };
+    if parts.len() != 8 {
+        return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+            "complete activation key",
+        ));
+    }
+    let activated = Activated {
+        key: parsed.root(),
+        instance,
+        phase: phase.tag(),
+    };
+    scope
+        .encode(&activated)
+        .map(ProbabilityProductKey::from_canonical_bytes)
+}
+
+#[implements("FR-196-AC-14", "FR-920-AC-1", "FR-920-AC-2")]
 pub(super) fn admit_parts(
     parts: &[NodeRef<'_>],
     on_each: bool,
 ) -> Result<(), ProbabilityDocumentError> {
+    admit_activation(parts, on_each)?;
+    admit_ordinary_parts(parts)
+}
+
+#[implements("FR-196-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+fn admit_activation(parts: &[NodeRef<'_>], on_each: bool) -> Result<(), ProbabilityDocumentError> {
     let instance = !matches!(parts[2].node(), Node::Null);
     let phase = matches!(parts[3].node(), Node::String("waiting" | "active"));
     if instance != phase
@@ -499,6 +909,11 @@ pub(super) fn admit_parts(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
+    Ok(())
+}
+
+#[implements("FR-196-AC-14", "FR-920-AC-1", "FR-920-AC-2")]
+fn admit_ordinary_parts(parts: &[NodeRef<'_>]) -> Result<(), ProbabilityDocumentError> {
     let Node::Array(mut model) = parts[4].node() else {
         return Err(ProbabilityDocumentError::Malformed);
     };

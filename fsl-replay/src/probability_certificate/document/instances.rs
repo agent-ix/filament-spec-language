@@ -890,6 +890,7 @@ fn undefined_witness(
                 draw: Some(edge.draw),
                 post,
                 post_key: edge.to,
+                resolved: None,
                 elapsed: rational(0),
             })
         })
@@ -1451,6 +1452,7 @@ fn path_of(
                 draw: Some(edge.draw.clone()),
                 post: post.clone(),
                 post_key: edge.to.clone(),
+                resolved: None,
                 elapsed: rational(0),
             })
         })
