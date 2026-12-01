@@ -54,7 +54,8 @@ fn request(ws: &Workspace, body: &str, protocol: &str, roles: &[&str]) -> std::p
         json!({"subject": {"protocol": {"protocol": protocol,
             "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
             "roles": roles}},
-            "items": [{"claim": protocol, "temporal": {"item_kind": "deadlock-freedom"}}]}),
+            "items": [{"claim": protocol, "kind": "temporal-satisfaction",
+                "temporal": {"item_kind": "deadlock-freedom"}}]}),
     )
 }
 
@@ -351,7 +352,8 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
     let repeat = |name| {
         format!(
             "repeat {name} by w visible () invariant {{ true }} variant {{ 1 }}
-        while {{ false }} sequence Body{name} {{ check OK{name} using v {{ true }}; }}"
+        while {{ false }} sequence Body{name} {{ event Progress{name} by w
+            as (progress{name}: Boolean) {{ true }}; }}"
         )
     };
     let extra = format!(
@@ -418,6 +420,7 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
                         ["loop-invariant", "loop-termination"].map(|kind| {
                             json!({
                                 "claim": format!("Pay::{}", repeat.path.join("::")),
+                                "kind": "temporal-satisfaction",
                                 "temporal": {"item_kind": kind}
                             })
                         })
@@ -754,10 +757,13 @@ fn scoped_role_retirement_and_actor_identities_match_at_each_control_boundary() 
 #[test]
 #[trace("TC-3215", "FR-1048-AC-5")]
 fn on_each_instance_bounds_preserve_counts_and_one_obligation_identity() {
-    let body = crate::protocol_roles::unit(crate::protocol_roles::EACH, "", "",
+    let body = crate::protocol_roles::unit(
+        crate::protocol_roles::EACH,
+        "",
+        "",
         "sequence Main { attempt Work by w on M::Cell::touch contracts [TouchPre]
-         as (worked: Boolean) { true }; }")
-        + "\ntemporal Safe using t0 over (k: M::Cell) clock \"model-steps\" on origin { always holds(k.v <= 3) }\n";
+         as (worked: Boolean) { true }; }",
+    );
     let mut identity = None;
     let mut reached = Vec::new();
     for maximum in [1, 2] {
@@ -765,7 +771,8 @@ fn on_each_instance_bounds_preserve_counts_and_one_obligation_identity() {
         let path = request(&ws, &body, "R", &["w"]);
         let mut document: Value =
             serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
-        document["request"]["items"] = json!([{"claim": "Safe", "temporal": {
+        document["request"]["items"] = json!([{"claim": "R", "kind": "temporal-satisfaction", "temporal": {
+            "item_kind": "deadlock-freedom",
             "limits": {"max_live_instances": maximum}
         }}]);
         ws.write("analyze.json", document.to_string().as_bytes());
@@ -874,7 +881,11 @@ fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus
                     &Cancel::new(),
                 )
                 .expect("the protocol check runs");
-                let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
+                let ModelCheckOutcome::Violated {
+                    counterexample,
+                    stats,
+                } = &outcome
+                else {
                     panic!("an undefined lifetime predicate must refute: {outcome:?}");
                 };
                 let CounterexampleKind::UndefinedEvaluation(undefined) = &counterexample.kind
@@ -885,10 +896,15 @@ fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus
                     matches!(&undefined.site.locus, UndefinedLocus::Protocol(node) if node == "r"),
                     "the undefined lifetime names its role predicate: {undefined:?}"
                 );
+                let settled = (
+                    counterexample.clone(),
+                    stats.product_states,
+                    stats.product_edges,
+                );
                 if let Some(expected) = &expected {
-                    assert_eq!(&outcome, expected);
+                    assert_eq!(&settled, expected);
                 } else {
-                    expected = Some(outcome);
+                    expected = Some(settled);
                 }
             }
         }
@@ -903,8 +919,8 @@ fn symbolic_capacity_binding_survives_overwritten_source_and_deleted_handoff_sou
         let members = "channel Order from w to w carries Boolean ordering unordered
                        delivery exactly-once-premise capacity symbolic(Bound) overflow block;";
         let run = "sequence Main {
-            send First via Order as (first: Boolean) { first };
-            send Second via Order as (second: Boolean) { second };
+            send First via Order as (txone: Boolean) { txone };
+            send Second via Order as (txtwo: Boolean) { txtwo };
             receive GotFirst via Order of First as (gotfirst: Boolean) { gotfirst };
             receive GotSecond via Order of Second as (gotsecond: Boolean) { gotsecond };
         }";
@@ -943,7 +959,7 @@ fn malformed_capacity_text_refuses_the_same_item_before_exploration() {
             "P",
             "channel Order from w to w carries Boolean ordering unordered
              delivery exactly-once-premise capacity symbolic(Bound) overflow block;",
-            "sequence Main { send First via Order as (first: Boolean) { first }; }",
+            "sequence Main { send First via Order as (txone: Boolean) { txone }; }",
             "true",
         );
         let path = request(&ws, &body, "P", &["w"]);
@@ -1030,19 +1046,22 @@ fn quorum_joins_at_the_second_distinct_completion_and_applies_its_outstanding_ru
                     let threads = system
                         .threads(&states[*next].state)
                         .expect("joined threads");
-                    let cancelled = threads
+                    let live_children = threads
                         .iter()
-                        .filter(|thread| thread.disposition == Disposition::Cancelled)
+                        .filter(|thread| {
+                            thread.path != ThreadPath::root(0)
+                                && thread.disposition == Disposition::Running
+                        })
                         .count();
                     let can_attempt = states[*next]
                         .steps
                         .iter()
                         .any(|(step, _)| step.kind() == StepKind::Attempt);
                     if outstanding == "cancel" {
-                        assert_eq!(cancelled, 1);
+                        assert_eq!(live_children, 0);
                         assert!(!can_attempt, "a cancelled branch cannot take another step");
                     } else {
-                        assert_eq!(cancelled, 0);
+                        assert_eq!(live_children, 1);
                         assert!(
                             can_attempt,
                             "the outstanding branch still takes its attempt"

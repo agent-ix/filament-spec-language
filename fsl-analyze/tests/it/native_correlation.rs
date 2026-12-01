@@ -525,7 +525,8 @@ fn package_protocol_forms_weak_results_and_replays_survive_poisoned_source_and_d
                 json!({"subject": {"protocol": {"protocol": "P",
                     "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
                     "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
-                    "items": [{"claim": "P", "temporal": {"item_kind": "deadlock-freedom", "limits": limits}}]}),
+                    "items": [{"claim": "P", "kind": "temporal-satisfaction",
+                        "temporal": {"item_kind": "deadlock-freedom", "limits": limits}}]}),
             );
             let source = analyze(&path);
             assert_eq!(label(&source.item(0)), "refuted", "{}", source.document());
@@ -623,10 +624,14 @@ fn package_protocol_forms_correlation_binders_keep_the_active_reverse_label_scop
                 }} join all [z, a];"
                 )
             } else {
+                let other = branch
+                    .replace("prior", "otherprior")
+                    .replace("tx", "othertx")
+                    .replace("rx", "otherrx");
                 format!(
                     "parallel Both memory {model} {{
                     branch z sequence Work {{ {branch} }}
-                    branch a sequence Work {{ {branch} }}
+                    branch a sequence Work {{ {other} }}
                 }} join all [z, a];"
                 )
             };
