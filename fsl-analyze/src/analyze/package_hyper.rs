@@ -82,7 +82,7 @@ impl<'a> PackageHyperSubject<'a> {
         }
     }
 
-    #[implements("FR-940-AC-17")]
+    #[implements("FR-940-AC-17", "FR-173-AC-6")]
     fn run(&self, cancel: &Cancel) -> EngineReport {
         let form = &self.form;
         let limits = self.limits;

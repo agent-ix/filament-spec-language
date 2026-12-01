@@ -12,6 +12,7 @@
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_semantics::check::CheckedHyperClause;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision};
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 /// The snapshot documents of each alias of `clause`, reduced to the
@@ -83,6 +84,7 @@ pub fn alias_system<'p>(
 }
 
 /// Build a subject using a package clause's exact model-root mapping when present.
+#[implements("FR-173-AC-6")]
 pub(super) fn alias_system_for_clause<'p>(
     simulation: &ModelSimulationRequest<'p>,
     provision: Option<&'p DocumentProvision>,

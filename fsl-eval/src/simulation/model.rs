@@ -1820,6 +1820,7 @@ impl<'a> ModelSystem<'a> {
         Self::for_hyper_alias_with_models(request, clause, alias, Some(models))
     }
 
+    #[implements("FR-173-AC-6")]
     fn for_hyper_alias_with_models(
         request: ModelSimulationRequest<'a>,
         clause: &filament_checked::model::hyper::CheckedHyperClause,
