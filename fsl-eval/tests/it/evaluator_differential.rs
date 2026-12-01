@@ -3,7 +3,7 @@
 //! comparison logic; the intentionally wrong no_std stub below is not an
 //! evaluator implementation and does not cover the real evaluator comparison.
 
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 
 #[derive(Clone, Copy)]
 struct Case<'a> {
@@ -24,6 +24,7 @@ struct Divergence<'a> {
 }
 
 /// Collects record mismatches in corpus order, retaining each case identity.
+#[implements("FR-402-AC-7")]
 fn compare_cases<'a, Output>(
     cases: &'a [Case<'_>],
     std_evaluator: impl Fn(u8) -> Output,

@@ -5,11 +5,12 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 
 /// Resolves the required bundle file without parsing it. The FSL harness must
 /// not silently treat an absent corpus as an empty corpus; parsing remains the
 /// responsibility of `filament-eval-corpus` in the filament-eval repository.
+#[implements("FR-402-AC-4")]
 fn require_cases_file(root: &Path) -> io::Result<PathBuf> {
     let path = root.join("cases.jsonl");
     let metadata = fs::metadata(&path)?;
