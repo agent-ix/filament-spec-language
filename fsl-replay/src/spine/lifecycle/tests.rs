@@ -858,7 +858,7 @@ fn spine_refuses_every_invisible_guard_atom_even_in_a_skipped_operand() {
 /// naming the first, and a guard that reads a name bound only in another
 /// protocol refuses `missing_declaration`/`missing-name` at the read. When a
 /// `true or` skips that read, it stays `ill_typed` (FSpec FR-006-AC-5).
-#[trace("FR-048-AC-4", "FR-513-AC-12", "FR-013-AC-3", "TC-1308")]
+#[trace("FR-048-AC-4", "FR-513-AC-12", "FR-013-AC-3", "FSpec-FR-006-AC-5", "TC-1308")]
 #[test]
 fn spine_refuses_a_same_spelled_binder_and_an_other_protocol_read() {
     use filament_exact::IllTypedCause;
@@ -942,15 +942,33 @@ fn spine_refuses_a_same_spelled_binder_and_an_other_protocol_read() {
     // FSpec FR-006-AC-5: the same read in an operand a `true or` skips stays
     // `ill_typed`, so the type-judgment refusal fires first there.
     let skipped = other_protocol("true or rx.ready");
-    assert!(
-        skipped.iter().any(|refusal| matches!(
+    let typed = skipped.iter().find(|refusal| {
+        matches!(
             refusal.cause.as_ref(),
             CheckCause::ProtocolAnchor(cause)
                 if matches!(cause.as_ref(), ProtocolAnchorCause::SlotClause { cause, .. }
                     if matches!(cause.as_ref(),
                         CheckCause::IllTyped(IllTypedCause::TypeMismatch)))
-        )),
-        "the skipped other-protocol read stays ill_typed: {skipped:?}"
+        )
+    });
+    let typed = typed
+        .unwrap_or_else(|| panic!("the skipped other-protocol read stays ill_typed: {skipped:?}"));
+    let CheckCause::ProtocolAnchor(anchor) = typed.cause.as_ref() else {
+        unreachable!("matched above");
+    };
+    let ProtocolAnchorCause::SlotClause { span, .. } = anchor.as_ref() else {
+        unreachable!("matched above");
+    };
+    assert_eq!(
+        span.end - span.start,
+        "rx".len(),
+        "the refusal is located at the `rx` read: {typed:?}"
+    );
+    assert!(
+        skipped
+            .iter()
+            .all(|refusal| refusal.cause.cause() != Some("missing-name")),
+        "the typing refusal fires first, so no missing-name is reported: {skipped:?}"
     );
 }
 
