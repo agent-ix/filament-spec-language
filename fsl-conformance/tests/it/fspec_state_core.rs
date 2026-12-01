@@ -616,14 +616,9 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
             )))
         }
         "unbounded-integer" => {
-            let mut document: Value =
-                serde_json::from_str(&model_json).map_err(|error| error.to_string())?;
-            document
-                .pointer_mut("/types/0/constraints")
-                .and_then(Value::as_array_mut)
-                .ok_or("the first type has no constraints")?
-                .pop();
-            checked_then_run(&good, document.to_string())?
+            return Ok(Settled::Unsupported(format!(
+                "{id}: model-expectations.json is explicitly not a domain package; this runner checks a predicate over a supplied snapshot, not a finite-state domain"
+            )))
         }
         "deleted-object" => {
             return Ok(Settled::Unsupported(format!(
@@ -644,29 +639,6 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
         }
     };
     Ok(compare(&wanted, &actual))
-}
-
-/// A model mutation is refused when the unit is checked against it or, if
-/// the check accepts it, when a healthy snapshot is admitted and run over it.
-fn checked_then_run(unit: &str, model: String) -> Result<Observed, String> {
-    let checked = check_unit(unit, Some(model.clone()))?;
-    if checked != Observed::Completed(true) {
-        return Ok(checked);
-    }
-    let identity = label("agent-ix", "ix://example/config/snapshot/mutated-model");
-    let object = |key: &str, n: i64, parent: Value| json!({"id": key, "type": FIXTURE_TYPE, "fields": {"versionNumber": n, "parent": parent}});
-    let document = json!({"complete": true, "objects": [
-        object("root", 1, Value::Null),
-        object("child", 2, json!({"type": FIXTURE_TYPE, "object": "root"})),
-    ]});
-    run(Run {
-        unit: unit.to_owned(),
-        model: Some(model),
-        snapshots: BTreeMap::from([(identity.clone(), snapshot(&document, "current", &identity))]),
-        invocations: BTreeMap::new(),
-        selection: current_selection("ParentPrecedes", &identity, Some("child")),
-        work: WORK,
-    })
 }
 
 /// The boundary cases over inputs the file calls future: each is the
@@ -995,6 +967,26 @@ fn model_expectation_mutations_are_not_misreported_as_fsl_diagnostics() {
             "{id} has no linked FSL input representing its proposed mutation"
         );
     }
+}
+
+/// FR-350-AC-23: a predicate check over one supplied snapshot does not decide
+/// whether a model has a finite state domain.
+#[trace("FR-350-AC-23")]
+#[test]
+fn unbounded_integer_model_expectation_is_not_a_state_core_input() {
+    let file = load_file("boundary-cases.json").expect("the pinned boundary cases load");
+    let case = file
+        .cases
+        .iter()
+        .find(|case| case["id"] == "unbounded-integer")
+        .expect("the pinned fixture contains unbounded-integer");
+    assert_eq!(case["expectedDiagnostic"], "unbounded_domain");
+    assert_eq!(
+        run_boundary(case).expect("the unbounded-integer case is classified"),
+        Settled::Unsupported(
+            "unbounded-integer: model-expectations.json is explicitly not a domain package; this runner checks a predicate over a supplied snapshot, not a finite-state domain".to_owned()
+        )
+    );
 }
 
 /// FR-106-AC-3 and FSpec FR-011-AC-1: repeated object identity uses the

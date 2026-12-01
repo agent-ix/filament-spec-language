@@ -77,7 +77,7 @@ pub(crate) const PENDING: &[Pending] = &[
         runner: "state-core",
         case: "boundary/unbounded-integer",
         ticket: "QSL-3036",
-        pin: r#"expected Refused("unbounded_domain"), actual Completed(true)"#,
+        pin: "unbounded-integer: model-expectations.json is explicitly not a domain package; this runner checks a predicate over a supplied snapshot, not a finite-state domain",
     },
     // G11: published 0-draft sources
     Pending {
