@@ -436,6 +436,18 @@ normalization and evaluation retain their accepted behavior; neither selecting
 the first equal node nor imposing a new whole-package refusal supplies that
 missing association.
 
+Public compatibility entry points that did not accept a native-join ledger
+retain their established unmetered evaluator/projection contract. They SHALL
+select labels from the same admitted exact Formula root and visit through the
+existing unmetered metadata owner, without choosing candidates by text or
+containment and without manufacturing a finite, default or replacement
+allowance. Such a compatibility call makes no bounded native-join claim. A
+production entry with an original native ledger SHALL always use the
+budget-explicit rooted path; a denial or poisoned ledger SHALL NOT fall back
+to compatibility evaluation. Supplying the original ledger through an explicit
+companion preserves the ordinary supported result while retaining its genuine
+cumulative spend.
+
 ### What the bytes do not carry
 
 The package holds no source text and no source spans beyond its source map (FR-528
@@ -1381,6 +1393,7 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-67 | Deep and shared-use producer fixtures emit and read under finite caller limits without retaining every expanded full path. The measured complete native allowance succeeds; one-short work or storage admission preserves its typed first unpaid charge and yields no partial projection. A denied use-location cursor fuses, drops safely and restarts only under a fresh caller allowance. Existing function-body repeated-region/path and strict missing-row controls retain their original results. | Test (TC-1331) |
 | FR-531-AC-68 | For a fresh checked owner with multiple consuming roots and nested/shared formula and expression edges, the measured complete producer work and storage allowances each succeed exactly and one unit short returns the typed first unpaid producer locus, configured bound, attempted count and corresponding emit.use_location setting, with no emission. Roots that fit separately still deny when their combined spend exceeds the one operation allowance; explicit zero and original pre/during-operation cancellation are preserved. Native ID/text copies and path scratch/delta storage are admitted before allocation. Source cursor allocation failure and checked-size overflow retain distinct resource causes. Emission output bytes and later I2 limits remain independent. Public limits/configuration and the compatibility constructor expose the same finite published defaults; changing only one setting changes only its own allowance. | Test, Inspection |
 | FR-531-AC-69 | Exact root/visit attribution consumes the already admitted typed rows under the original native ledger and one borrowed root range serves multiple visits. Repeating a missing-row query remains fully accounted and a one-short allowance returns the original native denial before further inspection. The unavailable bounded cursor reconstruction returns typed setup-accounting-unavailable with QSL-3930 before provider entry; repeated failures perform no hidden provider work and cannot reuse uncertain spend. Unrelated supported rows and the source-graph callback keep their ordinary results. | Test, Inspection |
+| FR-531-AC-70 | A supported public sampled-package call made through the legacy no-native-ledger entry and through the explicit original-ledger companion retains the same completed result, support labels and selected Formula regions. The legacy call does not mutate an unrelated caller ledger or invent an allowance. The companion charges the supplied cumulative owner; an exhausted supplied owner retains its original typed stop and never falls back to legacy evaluation. | Test (TC-1331) |
 
 ## Dependencies
 
