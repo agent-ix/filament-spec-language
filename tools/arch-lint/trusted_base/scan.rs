@@ -153,15 +153,16 @@ impl Scanner<'_> {
                 let syn::Meta::List(list) = meta else {
                     return std::ops::ControlFlow::Continue(());
                 };
-                let Ok(members) =
-                    list.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
-                else {
-                    return std::ops::ControlFlow::Continue(());
-                };
                 if list.path.is_ident("cfg_attr") {
-                    children.extend(members);
+                    if let Some(members) = arch_lint::walk::meta_members(&list.tokens) {
+                        children.extend(members);
+                    }
                 } else if list.path.is_ident("serde") {
-                    self.0.serde_members(&members);
+                    if let Ok(members) = list
+                        .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+                    {
+                        self.0.serde_members(&members);
+                    }
                 }
                 std::ops::ControlFlow::Continue(())
             }
@@ -639,7 +640,12 @@ mod tests {
                     "cfg_attr(a, ".repeat(100_000),
                     ")".repeat(100_000)
                 );
-                let meta: syn::Meta = syn::parse_str(&text).expect("the attribute parses");
+                // Lexed by proc-macro2 and split without syn's parser, whose token
+                // buffer is built recursively.
+                let stream: proc_macro2::TokenStream = text.parse().expect("the attribute lexes");
+                let meta = arch_lint::walk::meta_members(&stream)
+                    .and_then(|mut members| members.pop())
+                    .expect("one attribute");
                 let index = super::super::index::one_target(&["m"]);
                 let mut scanner = Scanner {
                     index: &index,

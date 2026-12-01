@@ -1079,7 +1079,7 @@ mod tests {
             .spawn(|| {
                 let mut value = json!({"id": "old", "kind": "leaf"});
                 for _ in 0..100_000 {
-                    value = json!([value]);
+                    value = Value::Array(vec![value]);
                 }
                 super::replace_id(&mut value, &json!("old"), &json!("new"));
                 let mut inner = &value;

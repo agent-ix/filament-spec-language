@@ -349,10 +349,14 @@ fn expanded(attrs: &[syn::Attribute]) -> Vec<syn::Attribute> {
             children: &mut filament_walk::Children<'_, syn::Attribute>,
         ) -> ControlFlow<Self::Stop> {
             if attr.path().is_ident("cfg_attr") {
-                let parsed = attr.parse_args_with(
-                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-                );
-                if let Ok(metas) = parsed {
+                // Split one level at a time: syn's parser buffers every nested
+                // group recursively.
+                let parsed = attr
+                    .meta
+                    .require_list()
+                    .ok()
+                    .and_then(|list| walk::meta_members(&list.tokens));
+                if let Some(metas) = parsed {
                     children.extend(metas.into_iter().skip(1).map(|meta| syn::Attribute {
                         pound_token: attr.pound_token,
                         style: syn::AttrStyle::Outer,

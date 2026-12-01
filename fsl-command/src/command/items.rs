@@ -1506,7 +1506,7 @@ mod tests {
             .spawn(|| {
                 let mut value = json!({"each": {"population": "p"}});
                 for _ in 0..100_000 {
-                    value = json!([value]);
+                    value = serde_json::Value::Array(vec![value]);
                 }
                 let found = (each_count(&value), contains_each(&value));
                 fsl_foundation::walk::drop_children(&mut value, |value, pending| match value {

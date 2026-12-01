@@ -228,6 +228,44 @@ pub fn token_levels<V: TokenLevels>(
     )
 }
 
+/// The comma-separated members of a meta list's `tokens`, each a
+/// `syn::Meta`, as `Punctuated::<syn::Meta, Token![,]>::parse_terminated`
+/// reads them, or `None` where that parse fails. A member written
+/// `name(…)` keeps its parenthesised tokens unparsed, so that a nesting such
+/// as `cfg_attr(a, cfg_attr(a, …))` is read one level at a time: syn's own
+/// parser builds its token buffer recursively over every nested group.
+#[implements("FR-356-AC-10")]
+#[must_use]
+pub fn meta_members(tokens: &TokenStream) -> Option<Vec<syn::Meta>> {
+    let mut members = Vec::new();
+    let mut run = Vec::new();
+    for tree in tokens.clone() {
+        if matches!(&tree, TokenTree::Punct(punct) if punct.as_char() == ',') {
+            members.push(meta_member(std::mem::take(&mut run))?);
+        } else {
+            run.push(tree);
+        }
+    }
+    if !run.is_empty() {
+        members.push(meta_member(run)?);
+    }
+    Some(members)
+}
+
+/// One member of [`meta_members`].
+fn meta_member(run: Vec<TokenTree>) -> Option<syn::Meta> {
+    if let [TokenTree::Ident(name), TokenTree::Group(group)] = run.as_slice() {
+        if group.delimiter() == proc_macro2::Delimiter::Parenthesis {
+            return Some(syn::Meta::List(syn::MetaList {
+                path: syn::Path::from(name.clone()),
+                delimiter: syn::MacroDelimiter::Paren(syn::token::Paren(group.delim_span())),
+                tokens: group.stream(),
+            }));
+        }
+    }
+    syn::parse2(run.into_iter().collect()).ok()
+}
+
 /// The kind of a directory entry, read without following a symbolic link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
