@@ -134,12 +134,13 @@ fn analyze_wire(
     extra: serde_json::Value,
     cancel: &filament_exact::Cancel,
 ) -> (serde_json::Value, u8) {
-    analyze_source_wire(
-        std::str::from_utf8(include_bytes!("../../cases/counter-step.native")).expect("UTF-8"),
-        items,
-        extra,
-        cancel,
-    )
+    let source = format!(
+        "{}temporal Q using t0 over (c: M::Counter) clock \"model-steps\" on origin \
+         {{ always holds(c.value <= 3) }}\n",
+        std::str::from_utf8(include_bytes!("../../cases/counter-step.native")).expect("UTF-8")
+    );
+    analyze_source_wire(&source, items, extra, cancel)
+        .unwrap_or_else(|refusal| panic!("the request is admitted: {refusal}"))
 }
 
 /// Run a source-authored unit through the public `native-analyze/1` command
@@ -170,11 +171,7 @@ fn analyze_source_wire_with_model(
 ) -> Result<(serde_json::Value, u8), serde_json::Value> {
     let dir = tempfile::tempdir().expect("a scratch directory");
     std::fs::write(dir.path().join("unit.native"), source).expect("the unit");
-    std::fs::write(
-        dir.path().join("package.json"),
-        model,
-    )
-    .expect("the package");
+    std::fs::write(dir.path().join("package.json"), model).expect("the package");
     std::fs::write(
         dir.path().join("v0.json"),
         include_bytes!("../../cases/counter-step-v0.json"),
@@ -210,10 +207,9 @@ fn analyze_source_wire_with_model(
 /// The Counter fixture with the bounded `setTo(n)` operation used to make
 /// strong fairness observably different from weak fairness.
 fn counter_with_set_to() -> Vec<u8> {
-    let mut model: serde_json::Value = serde_json::from_slice(include_bytes!(
-        "../../cases/counter-step-package.json"
-    ))
-    .expect("the Counter package is JSON");
+    let mut model: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../cases/counter-step-package.json"))
+            .expect("the Counter package is JSON");
     let counter = model["types"]
         .as_array_mut()
         .expect("types")
@@ -379,11 +375,20 @@ fn strong_fairness_cell() {
     assert_eq!(items.len(), 3, "{document}");
     for refuted in [&items[0], &items[1]] {
         assert_eq!(refuted["record"]["result"], "refuted", "{document}");
-        assert_eq!(refuted["counterexample"]["kind"], "lasso", "{document}");
+        assert!(
+            !refuted["counterexample"]["loop"]
+                .as_array()
+                .expect("a lasso loop")
+                .is_empty(),
+            "{document}"
+        );
         assert_eq!(refuted["replay"]["reproduced"], true, "{document}");
     }
     assert_eq!(items[2]["record"]["result"], "proved", "{document}");
-    assert_eq!(items[2]["record"]["certification"], "certified", "{document}");
+    assert_eq!(
+        items[2]["record"]["certification"], "certified",
+        "{document}"
+    );
     assert_eq!(exit, 10);
 
     let ill_typed = source.replace("c.value = 1", "c.value = true");
