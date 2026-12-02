@@ -45,14 +45,11 @@ fn phase_clock_document() -> Vec<u8> {
             "construct": {"identity": "none", "shape": "enumeration",
                 "members": {"variants": "required"}, "meaning": meaning::VARIANT_TYPE},
         }));
-    document["types"]
-        .as_array_mut()
-        .expect("types")
-        .push(crate::timed_world::wire_type(
-            &phase,
-            "variant_type",
-            json!({"variants": [variant("Armed", true), variant("Idle", false)]}),
-        ));
+    document["types"][0] = crate::timed_world::wire_type(
+        &phase,
+        "variant_type",
+        json!({"variants": [variant("Armed", true), variant("Idle", false)]}),
+    );
     document["types"][1]["fields"]
         .as_array_mut()
         .expect("Call fields")
