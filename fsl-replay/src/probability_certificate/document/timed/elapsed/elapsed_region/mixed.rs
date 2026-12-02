@@ -1474,7 +1474,7 @@ mod tests {
             let mut ctx = Context {
                 system: &system,
                 timed: &timed,
-                query: super::super::super::query(claim).expect("query"),
+                query: Some(super::super::super::query(claim).expect("query")),
                 claim,
                 binding: claim_binding(&system, claim)
                     .expect("binding")
@@ -1483,6 +1483,7 @@ mod tests {
                 route: TimedProbabilityRoute::Region,
                 delays,
                 caps: place_caps(&timed, scale).expect("caps"),
+                source_clock_identities: Vec::new(),
                 window: 4 * scale,
                 threshold: 3 * scale,
                 threshold_negative: false,
