@@ -675,9 +675,8 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
 #[test]
 fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
     const PROFILE: &str = "filament.composition.guarantee-powerset/v1";
-    let declaration = format!(
-        "compose Sys rule assume-guarantee using powerset {{ {CASE_ONE_MEMBERS} }}"
-    );
+    let declaration =
+        format!("compose Sys rule assume-guarantee using powerset {{ {CASE_ONE_MEMBERS} }}");
     let source = unit(&declaration).replace(
         "profile q = \"filament.value.complete/v1\";",
         "profile q = \"filament.value.complete/v1\";\n\
@@ -714,6 +713,19 @@ fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
         "role": "composition_profile",
         "definition": {"authority": "agent-ix", "identity": PROFILE}
     })));
+    let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
+    let models =
+        fsl_semantics::model::intake::package_input([bytes.as_slice()]).expect("the model package");
+    crate::checked_v2::read_import_view(
+        &package,
+        &emission,
+        library(),
+        &models,
+        &mut crate::checked_v2::AdmittedPackages::default(),
+        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::EmitLimits::fixture(),
+    )
+    .expect("strict admission retains the selected body and lock binding");
 }
 
 /// Composition metadata and member coordinates survive strict admission of

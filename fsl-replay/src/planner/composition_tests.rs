@@ -9,8 +9,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use super::settle::settle_declared_under;
 use super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
+use super::settle::settle_declared_under;
 use super::tests::{
     constraint, declaration as guarantee_declaration, entry_of, invalid, item_json, local, node,
     node_in, node_key_json, premise, proved_entry, read, refusal, request_for as guarantee_request,
@@ -108,6 +108,7 @@ fn composition_shell(slots: Vec<DerivedSlot>) -> PlannerDeclaration {
         composition_profile: None,
         cyclic: false,
         cycle_guarantees: Vec::new(),
+        cycle_guarantee_slots: Vec::new(),
         clause: None,
         relation_sources: Vec::new(),
         relation_node: None,
@@ -246,6 +247,32 @@ fn selected_cycle() -> (AdmittedCompositionFixture, PlannerDeclaration) {
     (fixture, declaration)
 }
 
+fn selected_multi_cycle() -> (AdmittedCompositionFixture, PlannerDeclaration) {
+    let fixture = AdmittedCompositionFixture::new(CompositionCase::CyclicMultiSelected);
+    let composition = fixture
+        .source
+        .graph()
+        .compositions()
+        .first()
+        .expect("one selected composition");
+    let declaration = PlannerDeclaration::from_package(&fixture.source, composition.node())
+        .expect("the selected profile admits all source SCCs");
+    (fixture, declaration)
+}
+
+fn selected_acyclic_prefix() -> (AdmittedCompositionFixture, PlannerDeclaration) {
+    let fixture = AdmittedCompositionFixture::new(CompositionCase::AcyclicPrefixSelected);
+    let composition = fixture
+        .source
+        .graph()
+        .compositions()
+        .first()
+        .expect("one selected composition");
+    let declaration = PlannerDeclaration::from_package(&fixture.source, composition.node())
+        .expect("the selected profile admits its cyclic SCC");
+    (fixture, declaration)
+}
+
 fn selected_cycle_request(declaration: &PlannerDeclaration, guarantees: Vec<Value>) -> Value {
     let slots = declaration
         .slots
@@ -296,6 +323,56 @@ fn cycle_candidate(key: &ItemKey, index: usize, result: &str) -> Value {
             }),
         )
     };
+    json!({"request": item_json(key, index), "result": entry})
+}
+
+fn refuted_cycle_candidate(key: &ItemKey, index: usize, transcript: usize) -> Value {
+    let entry = entry_of(
+        key,
+        index,
+        json!({"result": "refuted", "counterexample": transcript}),
+    );
+    json!({
+        "request": item_json(key, index),
+        "result": entry,
+        "counterexamples": {
+            "request_index": index,
+            "backend": "verus",
+            "transcript": transcript,
+        },
+    })
+}
+
+fn tested_cycle_candidate(key: &ItemKey, index: usize) -> Value {
+    let entry = entry_of(key, index, json!({"result": "tested"}));
+    json!({"request": item_json(key, index), "result": entry})
+}
+
+fn unsupported_cycle_candidate(key: &ItemKey, index: usize) -> Value {
+    let entry = entry_of(
+        key,
+        index,
+        json!({
+            "result": "unsupported",
+            "diagnostic": {
+                "code": "unsupported_projection",
+                "cause": "tool-unavailable",
+                "detail": {"kind": "temporal-satisfaction"},
+            },
+        }),
+    );
+    json!({"request": item_json(key, index), "result": entry})
+}
+
+fn incomplete_cycle_candidate(key: &ItemKey, index: usize) -> Value {
+    let entry = entry_of(
+        key,
+        index,
+        json!({
+            "result": "incomplete",
+            "cause": {"type": "cancelled", "source": "requested"},
+        }),
+    );
     json!({"request": item_json(key, index), "result": entry})
 }
 
@@ -357,15 +434,30 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
         })
     );
     let iterations = discharge["iterations"].as_array().expect("iterations");
-    assert_eq!(iterations.len(), 2, "one growth round and one equality round");
-    assert_eq!(iterations[0]["round"], 0);
-    assert_eq!(iterations[0]["assumptions"], json!([]));
-    assert_eq!(iterations[1]["round"], 1);
+    assert_eq!(iterations.len(), 1, "one SCC group");
+    let group = &iterations[0];
+    assert_eq!(group["scc"], 0);
+    assert_eq!(group["kind"], "cyclic");
     assert_eq!(
-        iterations[1]["assumptions"],
-        json!(component_slots.iter().map(|(index, _)| index).collect::<Vec<_>>())
+        group["component_guarantees"],
+        json!(component_slots
+            .iter()
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>())
     );
-    for (round, iteration) in iterations.iter().enumerate() {
+    let rounds = group["rounds"].as_array().expect("SCC rounds");
+    assert_eq!(rounds.len(), 2, "one growth round and one equality round");
+    assert_eq!(rounds[0]["round"], 0);
+    assert_eq!(rounds[0]["assumptions"], json!([]));
+    assert_eq!(rounds[1]["round"], 1);
+    assert_eq!(
+        rounds[1]["assumptions"],
+        json!(component_slots
+            .iter()
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>())
+    );
+    for (round, iteration) in rounds.iter().enumerate() {
         let results = iteration["results"].as_array().expect("round results");
         assert_eq!(results.len(), component_slots.len());
         for (position, (_, slot)) in component_slots.iter().enumerate() {
@@ -385,6 +477,8 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
                     json!(expected)
                 }
             );
+            assert_eq!(results[position]["scc"], 0);
+            assert_eq!(results[position]["slot"], *component_slots[position].0);
             assert_eq!(results[position]["result"]["result"], "proved");
         }
     }
@@ -415,10 +509,9 @@ fn selected_cycle_rejects_a_foreign_assumption_key() {
         panic!("component guarantee has an item key");
     };
     let mut foreign = with_assumptions(base, &[]);
-    let subject: Value = serde_json::from_str(
-        &foreign.temporal.as_ref().expect("temporal").subject,
-    )
-    .expect("canonical subject");
+    let subject: Value =
+        serde_json::from_str(&foreign.temporal.as_ref().expect("temporal").subject)
+            .expect("canonical subject");
     let mut subject = subject;
     subject["identity"] = json!("foreign:subject");
     foreign.temporal.as_mut().expect("temporal").subject = json::canonical_text(&subject);
@@ -458,11 +551,7 @@ fn selected_cycle_rejects_a_source_unauthorized_assumption() {
     };
     let unauthorized = with_assumptions(base, &[slot_index]);
     let unauthorized_index = guarantees.len();
-    guarantees.push(cycle_candidate(
-        &unauthorized,
-        unauthorized_index,
-        "proved",
-    ));
+    guarantees.push(cycle_candidate(&unauthorized, unauthorized_index, "proved"));
     let request = selected_cycle_request(&declaration, guarantees);
     assert_eq!(
         refusal(&declaration, &request),
@@ -470,6 +559,279 @@ fn selected_cycle_rejects_a_source_unauthorized_assumption() {
             "/guarantees/{unauthorized_index}/request/subject/assumptions"
         ))
     );
+}
+
+#[trace("TC-1330", "FR-530-AC-12")]
+#[test]
+fn selected_cycle_rejects_a_source_peer_before_it_is_proved() {
+    let (_fixture, declaration) = selected_cycle();
+    let component_slots = declaration
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.role == SlotRole::ComponentGuarantee)
+        .collect::<Vec<_>>();
+    let mut guarantees = Vec::new();
+    for (_, slot) in &component_slots {
+        let SlotKey::Item(base) = &slot.key else {
+            panic!("component guarantee has an item key");
+        };
+        let unproved_peer = authorized_assumptions(base);
+        let pool_index = guarantees.len();
+        guarantees.push(cycle_candidate(
+            &with_assumptions(base, &unproved_peer),
+            pool_index,
+            "proved",
+        ));
+    }
+    let request = selected_cycle_request(&declaration, guarantees);
+    assert_eq!(refusal(&declaration, &request), invalid("/guarantees"));
+}
+
+#[trace("TC-1330", "FR-530-AC-13")]
+#[test]
+fn a_cyclic_round_refutation_wins_and_keeps_the_lowest_slot_counterexample() {
+    let (_fixture, declaration) = selected_cycle();
+    let component_slots = declaration
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.role == SlotRole::ComponentGuarantee)
+        .collect::<Vec<_>>();
+    let mut guarantees = Vec::new();
+    for (position, (_, slot)) in component_slots.iter().enumerate() {
+        let SlotKey::Item(base) = &slot.key else {
+            panic!("component guarantee has an item key");
+        };
+        guarantees.push(refuted_cycle_candidate(
+            &with_assumptions(base, &[]),
+            guarantees.len(),
+            if position == 0 { 21 } else { 22 },
+        ));
+    }
+    let request = selected_cycle_request(&declaration, guarantees);
+    let result = settled(&declaration, &request);
+    assert_eq!(result.value, PlannerValue::Refuted);
+    let wire = result.to_wire().expect("planner result");
+    assert_eq!(wire["basis"], "decisive-counterexample");
+    let group = &wire["discharge"]["iterations"][0];
+    assert_eq!(group["rounds"].as_array().unwrap().len(), 1);
+    assert_eq!(group["rounds"][0]["results"][0]["slot"], 0);
+    assert_eq!(
+        group["rounds"][0]["results"][0]["counterexamples"]["transcript"],
+        21
+    );
+    assert_eq!(
+        group["rounds"][0]["results"][1]["counterexamples"]["transcript"],
+        22
+    );
+    let SlotKey::Item(first) = &component_slots[0].1.key else {
+        panic!("component guarantee has an item key");
+    };
+    let SlotKey::Item(second) = &component_slots[1].1.key else {
+        panic!("component guarantee has an item key");
+    };
+    let request = selected_cycle_request(
+        &declaration,
+        vec![
+            refuted_cycle_candidate(&with_assumptions(first, &[]), 31, 31),
+            unsupported_cycle_candidate(&with_assumptions(second, &[]), 32),
+        ],
+    );
+    assert_eq!(settled(&declaration, &request).value, PlannerValue::Refuted);
+}
+
+#[trace("TC-1330", "FR-530-AC-13")]
+#[test]
+fn a_cyclic_round_preserves_the_first_typed_nonrefutation_outcome() {
+    let (_fixture, declaration) = selected_cycle();
+    let component_slots = declaration
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.role == SlotRole::ComponentGuarantee)
+        .collect::<Vec<_>>();
+    let mut guarantees = Vec::new();
+    for (position, (_, slot)) in component_slots.iter().enumerate() {
+        let SlotKey::Item(base) = &slot.key else {
+            panic!("component guarantee has an item key");
+        };
+        let pool_index = guarantees.len();
+        let key = with_assumptions(base, &[]);
+        guarantees.push(if position == 0 {
+            incomplete_cycle_candidate(&key, pool_index)
+        } else {
+            unsupported_cycle_candidate(&key, pool_index)
+        });
+    }
+    let request = selected_cycle_request(&declaration, guarantees);
+    let result = settled(&declaration, &request);
+    assert_eq!(result.value, PlannerValue::Incomplete);
+    assert!(matches!(
+        &result.cause,
+        Some(PlannerCause::Incomplete { .. })
+    ));
+    assert_eq!(
+        result.to_wire().expect("planner result")["cause"]["type"],
+        "cancelled"
+    );
+}
+
+#[trace("TC-1330", "FR-530-AC-13")]
+#[test]
+fn a_stable_proper_subset_remains_unsupported_after_its_equality_round() {
+    let (_fixture, declaration) = selected_cycle();
+    let component_slots = declaration
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.role == SlotRole::ComponentGuarantee)
+        .collect::<Vec<_>>();
+    let mut guarantees = Vec::new();
+    let SlotKey::Item(first) = &component_slots[0].1.key else {
+        panic!("component guarantee has an item key");
+    };
+    // The first member's empty-subset result is reused in round 1 because its
+    // source peer remains unproved, so this exact request identity is stable.
+    let pool_index = guarantees.len();
+    guarantees.push(cycle_candidate(
+        &with_assumptions(first, &[]),
+        pool_index,
+        "proved",
+    ));
+    let SlotKey::Item(second) = &component_slots[1].1.key else {
+        panic!("component guarantee has an item key");
+    };
+    let pool_index = guarantees.len();
+    guarantees.push(cycle_candidate(
+        &with_assumptions(second, &[]),
+        pool_index,
+        "inconclusive",
+    ));
+    let pool_index = guarantees.len();
+    guarantees.push(cycle_candidate(
+        &with_assumptions(second, &[component_slots[0].0]),
+        pool_index,
+        "inconclusive",
+    ));
+    let request = selected_cycle_request(&declaration, guarantees);
+    let result = settled(&declaration, &request);
+    assert_eq!(result.value, PlannerValue::Unsupported);
+    let wire = result.to_wire().expect("planner result");
+    assert_eq!(
+        wire["diagnostic"]["detail"]["guarantees"],
+        json!(declaration.cycle_guarantees[0])
+    );
+    let rounds = wire["discharge"]["iterations"][0]["rounds"]
+        .as_array()
+        .expect("rounds");
+    assert_eq!(rounds.len(), 2);
+    assert_eq!(rounds[0]["assumptions"], json!([]));
+    assert_eq!(rounds[1]["assumptions"], json!([component_slots[0].0]));
+}
+
+#[trace("TC-1330", "FR-530-AC-13")]
+#[test]
+fn a_nonproved_acyclic_singleton_stops_later_scc_groups() {
+    let (_fixture, declaration) = selected_acyclic_prefix();
+    let SlotKey::Item(tail) = &declaration.slots[0].key else {
+        panic!("acyclic guarantee has an item key");
+    };
+    let request = selected_cycle_request(&declaration, vec![tested_cycle_candidate(tail, 700)]);
+    let result = settled(&declaration, &request);
+    assert_eq!(result.value, PlannerValue::Inconclusive);
+    assert_eq!(
+        premise(&result),
+        Some((0, PremiseOutcome::Label(ItemLabel::Tested)))
+    );
+    let groups = result.to_wire().expect("planner result")["discharge"]["iterations"].clone();
+    assert_eq!(groups.as_array().expect("groups").len(), 1);
+    assert_eq!(groups[0]["scc"], 0);
+    assert_eq!(groups[0]["kind"], "acyclic");
+    assert_eq!(groups[0]["component_guarantees"], json!([0]));
+    assert_eq!(groups[0]["rounds"].as_array().unwrap().len(), 1);
+}
+
+#[trace("TC-1330", "FR-530-AC-12")]
+#[test]
+fn selected_composition_records_dependency_first_scc_groups_and_external_peers() {
+    let (_fixture, declaration) = selected_multi_cycle();
+    let component_slots = declaration
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.role == SlotRole::ComponentGuarantee)
+        .collect::<Vec<_>>();
+    assert_eq!(component_slots.len(), 5);
+    let mut guarantees = Vec::new();
+    let candidate = |guarantees: &mut Vec<Value>, slot_index: usize, assumptions: Vec<usize>| {
+        let SlotKey::Item(base) = &component_slots[slot_index].1.key else {
+            panic!("component guarantee has an item key");
+        };
+        let key = with_assumptions(base, &assumptions);
+        let pool_index = guarantees.len();
+        guarantees.push(cycle_candidate(&key, pool_index, "proved"));
+    };
+
+    // Alpha's SCC has slots [0, 1], then an equality round.
+    candidate(&mut guarantees, 0, Vec::new());
+    candidate(&mut guarantees, 1, Vec::new());
+    candidate(&mut guarantees, 0, vec![1]);
+    candidate(&mut guarantees, 1, vec![0]);
+    // Beta's SCC depends on Alpha; its exact provider keys retain [0] or [1]
+    // while its local `assumptions` record contains only Beta's own slots.
+    candidate(&mut guarantees, 2, vec![0]);
+    candidate(&mut guarantees, 3, vec![1]);
+    candidate(&mut guarantees, 2, vec![0, 3]);
+    candidate(&mut guarantees, 3, vec![1, 2]);
+    // The acyclic singleton keeps its complete declaration-derived key [2].
+    let SlotKey::Item(tail_key) = &component_slots[4].1.key else {
+        panic!("tail guarantee has an item key");
+    };
+    let tail_assumptions = authorized_assumptions(tail_key);
+    candidate(&mut guarantees, 4, tail_assumptions);
+
+    let reversed_request =
+        selected_cycle_request(&declaration, guarantees.iter().cloned().rev().collect());
+    let request = selected_cycle_request(&declaration, guarantees);
+    let result = settled(&declaration, &request);
+    assert_eq!(result.value, PlannerValue::Proved);
+    let wire = result.to_wire().expect("planner result");
+    let groups = wire["discharge"]["iterations"]
+        .as_array()
+        .expect("ordered SCC groups");
+    assert_eq!(groups.len(), 3);
+    assert_eq!(groups[0]["scc"], 0);
+    assert_eq!(groups[0]["kind"], "cyclic");
+    assert_eq!(groups[0]["component_guarantees"], json!([0, 1]));
+    assert_eq!(groups[1]["scc"], 1);
+    assert_eq!(groups[1]["kind"], "cyclic");
+    assert_eq!(groups[1]["component_guarantees"], json!([2, 3]));
+    assert_eq!(groups[2]["scc"], 2);
+    assert_eq!(groups[2]["kind"], "acyclic");
+    assert_eq!(groups[2]["component_guarantees"], json!([4]));
+    assert_eq!(groups[0]["rounds"].as_array().unwrap().len(), 2);
+    assert_eq!(groups[1]["rounds"][0]["assumptions"], json!([]));
+    assert_eq!(groups[1]["rounds"][1]["assumptions"], json!([2, 3]));
+    assert_eq!(
+        groups[1]["rounds"][0]["results"][0]["request"]["subject"]["assumptions"],
+        json!([0])
+    );
+    assert_eq!(
+        groups[1]["rounds"][0]["results"][1]["request"]["subject"]["assumptions"],
+        json!([1])
+    );
+    assert_eq!(groups[2]["rounds"].as_array().unwrap().len(), 1);
+    assert_eq!(groups[2]["rounds"][0]["assumptions"], json!([]));
+    assert_eq!(
+        groups[2]["rounds"][0]["results"][0]["request"]["subject"]["assumptions"],
+        json!([2])
+    );
+    let reversed = settled(&declaration, &reversed_request);
+    assert_eq!(reversed.value, PlannerValue::Proved);
+    let reversed_groups =
+        reversed.to_wire().expect("reversed planner result")["discharge"]["iterations"].clone();
+    assert_eq!(reversed_groups, wire["discharge"]["iterations"]);
 }
 
 fn entry_for(result: &PlannerResult, slot: usize) -> &DischargeEntry {

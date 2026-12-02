@@ -147,7 +147,6 @@ pub struct CompositionPremise {
 ///
 /// [`DeclarationRefusal`] when `node` names no composition, or its
 /// dependency graph holds a cycle.
-#[implements("FR-530-AC-11", "FR-530-AC-12")]
 pub fn composition_premises(
     package: &CheckedPackage,
     node: &NodeKey,
@@ -158,7 +157,7 @@ pub fn composition_premises(
         .iter()
         .find(|composition| composition.node() == node)
         .ok_or(DeclarationRefusal::NoDeclaration)?;
-    if !composition.cycles().is_empty() && !composition.has_selected_fixed_point_profile() {
+    if !composition.cycles().is_empty() {
         return Err(DeclarationRefusal::Cyclic);
     }
     let regions = Regions {
@@ -406,6 +405,7 @@ fn guarantee_declaration(
         composition_profile: None,
         cyclic: false,
         cycle_guarantees: Vec::new(),
+        cycle_guarantee_slots: Vec::new(),
         clause: Some(ClauseFacts {
             node: clause.node.clone(),
             form: if clause.form == PropertyForm::Liveness {
@@ -585,14 +585,25 @@ fn composition_declaration(
         cycle_guarantees: composition
             .cycles()
             .iter()
+            .map(|cycle| cycle.guarantees.iter().map(ToString::to_string).collect())
+            .collect(),
+        cycle_guarantee_slots: composition
+            .cycles()
+            .iter()
             .map(|cycle| {
                 cycle
                     .guarantees
                     .iter()
-                    .map(ToString::to_string)
-                    .collect()
+                    .map(|reference| {
+                        composition
+                            .guarantees()
+                            .iter()
+                            .position(|guarantee| guarantee.reference == *reference)
+                            .ok_or(DeclarationRefusal::NoDeclaration)
+                    })
+                    .collect::<Result<Vec<_>, _>>()
             })
-            .collect(),
+            .collect::<Result<Vec<_>, _>>()?,
         clause: None,
         relation_sources: Vec::new(),
         relation_node: None,

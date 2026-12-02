@@ -5,8 +5,8 @@
 //! package; it reads this and one settlement request.
 
 use filament_exact::NodeKey;
-use filament_semantic_value::selection::DefinitionRef;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::source::provenance::SourceRegion;
 
 use super::key::{OperationRef, SlotKey};
@@ -237,6 +237,8 @@ pub struct PlannerDeclaration {
     pub(crate) cyclic: bool,
     /// Qualified guarantee identities in each source-derived cyclic SCC.
     pub(crate) cycle_guarantees: Vec<Vec<String>>,
+    /// Declaration slot indices aligned with `cycle_guarantees` edge order.
+    pub(crate) cycle_guarantee_slots: Vec<Vec<usize>>,
     /// The temporal clause of a guarantee; `None` for a composition.
     pub(crate) clause: Option<ClauseFacts>,
     /// Every `RustPath` of the relation and the declaration: the

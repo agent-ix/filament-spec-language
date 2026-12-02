@@ -126,6 +126,7 @@ impl PlannerDeclaration {
             composition_profile: None,
             cyclic: !composition.cycles.is_empty(),
             cycle_guarantees: Vec::new(),
+            cycle_guarantee_slots: Vec::new(),
             clause: None,
             relation_sources: Vec::new(),
             relation_node: None,

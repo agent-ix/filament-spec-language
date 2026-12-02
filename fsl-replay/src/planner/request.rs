@@ -12,11 +12,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_contract_model::NativeJoinBudget;
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{ComponentPackages, CompositionSlot};
+use fsl_semantics::check::{composition_components, ComponentPackages, CompositionSlot};
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
@@ -105,6 +106,7 @@ impl PremiseResult {
 
     /// A premise result read from request bytes: the entry's certification
     /// is capped, so `certified` is read as `uncertified`.
+    #[implements("FR-530-AC-12")]
     pub fn from_entry(item: PremiseItem, entry: ResultEntry, wire: Value) -> Self {
         let entry = entry.read_from_bytes();
         Self {
@@ -238,12 +240,27 @@ pub struct SettlementRequest {
     pub(crate) slots: Vec<RequestSlot>,
     /// The pool of supplied component guarantee results (composition only).
     pub(crate) guarantees: Vec<PremiseResult>,
-    /// Synchronous fixed-point rounds, each naming its exact pool entries.
-    pub(crate) fixed_point: Option<Vec<FixedPointRound>>,
+    /// SCC groups in deterministic dependency-first order.
+    pub(crate) fixed_point: Option<Vec<FixedPointGroup>>,
+    /// Pool entries compared while admitting the exact SCC result keys.
+    pub(crate) fixed_point_comparisons: u64,
     /// The explicit discharge claims (composition only).
     pub(crate) discharges: Vec<Discharge>,
     /// `limits.max_work`, when the request sets it.
     pub(crate) max_work: Option<u64>,
+}
+
+/// One SCC group in deterministic dependency-first order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct FixedPointGroup {
+    /// The zero-based group marker.
+    pub(crate) scc: usize,
+    /// Whether this SCC has multiple members or a self-edge.
+    pub(crate) cyclic: bool,
+    /// The component-guarantee slots in ascending declaration order.
+    pub(crate) component_guarantees: Vec<usize>,
+    /// The group's local rounds (one for an acyclic singleton).
+    pub(crate) rounds: Vec<FixedPointRound>,
 }
 
 /// One round of a source-selected composition fixed point.
@@ -253,8 +270,19 @@ pub(crate) struct FixedPointRound {
     pub(crate) round: usize,
     /// Proved component-guarantee slot indices before this round.
     pub(crate) assumptions: Vec<usize>,
-    /// The exact guarantees-pool index for each component-guarantee slot.
-    pub(crate) results: Vec<usize>,
+    /// The exact guarantees-pool result for each component-guarantee slot.
+    pub(crate) results: Vec<FixedPointResult>,
+}
+
+/// An exact group and slot binding to one premise result.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct FixedPointResult {
+    /// The SCC group marker.
+    pub(crate) scc: usize,
+    /// The component-guarantee slot.
+    pub(crate) slot: usize,
+    /// The exact guarantees-pool index.
+    pub(crate) pool_index: usize,
 }
 
 /// A request the planner refuses; nothing is settled and no planner result is
@@ -468,11 +496,13 @@ fn admit_parsed(
 
     // Step 7: each discharge entry.
     let discharges = admit_discharges(declaration, top, &request_slots, &guarantees)?;
+    let (fixed_point, fixed_point_comparisons) = admit_fixed_point(declaration, &guarantees)?;
     Ok(SettlementRequest {
         package: declaration.package.clone(),
         item,
         slots: request_slots,
-        fixed_point: admit_fixed_point(declaration, &guarantees)?,
+        fixed_point,
+        fixed_point_comparisons,
         guarantees,
         discharges,
         max_work,
@@ -712,13 +742,13 @@ fn admit_fill(declaration: &PlannerDeclaration, slots: &[Value]) -> Result<(), F
     Ok(())
 }
 
-#[implements("FR-530-AC-12")]
+#[implements("FR-530-AC-12", "FR-530-AC-13")]
 fn admit_fixed_point(
     declaration: &PlannerDeclaration,
     guarantees: &[PremiseResult],
-) -> Result<Option<Vec<FixedPointRound>>, Fault> {
+) -> Result<(Option<Vec<FixedPointGroup>>, u64), Fault> {
     if !declaration.cyclic {
-        return Ok(None);
+        return Ok((None, 0));
     }
     let Some(profile) = declaration.composition_profile.as_ref() else {
         return Err(Fault::invalid("/item/node".to_owned()));
@@ -728,67 +758,266 @@ fn admit_fixed_point(
     {
         return Err(Fault::invalid("/item/node".to_owned()));
     }
+    if declaration.mismatch.is_some() {
+        return Ok((Some(Vec::new()), 0));
+    }
 
+    let layout = source_sccs(declaration)?;
+    let mut global_proved = BTreeSet::new();
+    let mut groups = Vec::with_capacity(layout.len());
+    let mut comparisons = 0u64;
+    for (scc, layout) in layout.into_iter().enumerate() {
+        let mut group = FixedPointGroup {
+            scc,
+            cyclic: layout.cyclic,
+            component_guarantees: layout.slots.clone(),
+            rounds: Vec::new(),
+        };
+        let mut local_prior = BTreeSet::new();
+        let max_rounds = if layout.cyclic {
+            layout.slots.len().saturating_add(1)
+        } else {
+            1
+        };
+        let mut group_terminal = false;
+        for round in 0..max_rounds {
+            let mut results = Vec::with_capacity(layout.slots.len());
+            let mut next = local_prior.clone();
+            for slot_index in &layout.slots {
+                let slot = declaration
+                    .slots
+                    .get(*slot_index)
+                    .ok_or_else(|| Fault::invalid("/item/node".to_owned()))?;
+                let SlotKey::Item(base) = &slot.key else {
+                    return Err(Fault::invalid(format!("/slots/{slot_index}/identity")));
+                };
+                let mut proved = global_proved.clone();
+                if layout.cyclic {
+                    proved.extend(local_prior.iter().copied());
+                }
+                let expected = if layout.cyclic {
+                    fixed_point_item_key(base, &proved)
+                        .map_err(|_| Fault::invalid("/guarantees".to_owned()))?
+                } else {
+                    base.clone()
+                };
+                let pool_index =
+                    find_fixed_point_result(base, &expected, guarantees, &mut comparisons)?;
+                let result = guarantees
+                    .get(pool_index)
+                    .ok_or_else(|| Fault::invalid("/guarantees".to_owned()))?;
+                results.push(FixedPointResult {
+                    scc,
+                    slot: *slot_index,
+                    pool_index,
+                });
+                if ItemLabel::of(result.record.value()) == ItemLabel::Proved {
+                    next.insert(*slot_index);
+                }
+            }
+            group.rounds.push(FixedPointRound {
+                round,
+                assumptions: local_prior.iter().copied().collect(),
+                results,
+            });
+
+            // Every member has been read and validated before this precedence
+            // is applied to the round.
+            let round_labels = group
+                .rounds
+                .last()
+                .into_iter()
+                .flat_map(|round| &round.results)
+                .filter_map(|result| guarantees.get(result.pool_index))
+                .map(|result| ItemLabel::of(result.record.value()))
+                .collect::<Vec<_>>();
+            let refuted = round_labels.contains(&ItemLabel::Refuted);
+            let typed_terminal = round_labels
+                .iter()
+                .any(|label| matches!(label, ItemLabel::Unsupported | ItemLabel::Incomplete));
+            if refuted || typed_terminal {
+                group_terminal = true;
+                break;
+            }
+            if !layout.cyclic {
+                let label = round_labels.first().copied().unwrap_or(ItemLabel::Absent);
+                if label == ItemLabel::Proved {
+                    global_proved.insert(layout.slots[0]);
+                } else {
+                    group_terminal = true;
+                }
+                break;
+            }
+            if next == local_prior {
+                let complete = layout.slots.iter().all(|slot| next.contains(slot));
+                group_terminal = !complete;
+                if complete {
+                    global_proved.extend(layout.slots.iter().copied());
+                }
+                break;
+            }
+            local_prior = next;
+        }
+        if group.rounds.is_empty() {
+            return Err(Fault::invalid("/guarantees".to_owned()));
+        }
+        groups.push(group);
+        if group_terminal {
+            break;
+        }
+    }
+    Ok((Some(groups), comparisons))
+}
+
+struct SourceScc {
+    slots: Vec<usize>,
+    cyclic: bool,
+}
+
+#[implements("FR-530-AC-12")]
+fn source_sccs(declaration: &PlannerDeclaration) -> Result<Vec<SourceScc>, Fault> {
     let component_slots = declaration
         .slots
         .iter()
         .enumerate()
-        .filter(|(_, slot)| slot.role == SlotRole::ComponentGuarantee)
+        .filter_map(|(index, slot)| (slot.role == SlotRole::ComponentGuarantee).then_some(index))
         .collect::<Vec<_>>();
-    let mut prior = BTreeSet::new();
-    let mut rounds = Vec::new();
-    let max_rounds = component_slots.len().saturating_add(1);
-    for round in 0..max_rounds {
-        let mut results = Vec::with_capacity(component_slots.len());
-        let mut next = prior.clone();
-        let mut terminal = false;
-        for (slot_index, slot) in &component_slots {
-            let SlotKey::Item(base) = &slot.key else {
-                return Err(Fault::invalid(format!("/slots/{slot_index}/identity")));
-            };
-            let expected = fixed_point_item_key(base, &prior)
-                .map_err(|_| Fault::invalid(format!("/guarantees")))?;
-            let mut matched = None;
-            for (pool_index, result) in guarantees.iter().enumerate() {
-                validate_fixed_point_candidate(base, result.key(), pool_index)?;
-                if result.key() == &expected {
-                    if matched.replace(pool_index).is_some() {
-                        return Err(Fault::invalid(format!("/guarantees/{pool_index}")));
-                    }
-                }
-            }
-            let Some(pool_index) = matched else {
-                return Err(Fault::invalid("/guarantees".to_owned()));
-            };
-            let result = &guarantees[pool_index];
-            results.push(pool_index);
-            match ItemLabel::of(result.record.value()) {
-                ItemLabel::Proved => {
-                    next.insert(*slot_index);
-                }
-                ItemLabel::Refuted | ItemLabel::Unsupported | ItemLabel::Incomplete => {
-                    terminal = true;
-                }
-                _ => {}
-            }
+    let slot_to_row = component_slots
+        .iter()
+        .enumerate()
+        .map(|(row, slot)| (*slot, row))
+        .collect::<BTreeMap<_, _>>();
+    let mut successors = vec![Vec::new(); component_slots.len()];
+    for (row, slot_index) in component_slots.iter().enumerate() {
+        let slot = declaration
+            .slots
+            .get(*slot_index)
+            .ok_or_else(|| Fault::invalid("/item/node".to_owned()))?;
+        let SlotKey::Item(base) = &slot.key else {
+            return Err(Fault::invalid(format!("/slots/{slot_index}/identity")));
+        };
+        let assumptions = source_assumptions(base)
+            .map_err(|_| Fault::invalid(format!("/slots/{slot_index}/identity")))?;
+        let mut peers = successors
+            .get_mut(row)
+            .ok_or_else(|| Fault::invalid("/item/node".to_owned()))?;
+        for assumption in assumptions {
+            let peer_row = slot_to_row
+                .get(&assumption)
+                .copied()
+                .ok_or_else(|| Fault::invalid(format!("/slots/{slot_index}/identity")))?;
+            peers.push(peer_row);
         }
-        rounds.push(FixedPointRound {
-            round,
-            assumptions: prior.iter().copied().collect(),
-            results,
-        });
-        if terminal || next == prior {
-            return Ok(Some(rounds));
-        }
-        prior = next;
+        peers.sort_unstable();
+        peers.dedup();
     }
-    Err(Fault::invalid("/guarantees".to_owned()))
+    let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    ledger.resume();
+    let components = composition_components(&successors, &mut ledger)
+        .map_err(|_| Fault::invalid("/item/node".to_owned()))?;
+    let mut groups = components
+        .into_iter()
+        .map(|mut rows| {
+            rows.sort_unstable();
+            let slots = rows
+                .iter()
+                .filter_map(|row| component_slots.get(*row).copied())
+                .collect::<Vec<_>>();
+            let cyclic = rows.len() > 1
+                || rows.first().is_some_and(|row| {
+                    successors
+                        .get(*row)
+                        .is_some_and(|peers| peers.contains(row))
+                });
+            (rows, SourceScc { slots, cyclic })
+        })
+        .collect::<Vec<_>>();
+    let mut group_of = BTreeMap::new();
+    for (group_index, (rows, _)) in groups.iter().enumerate() {
+        for row in rows {
+            group_of.insert(*row, group_index);
+        }
+    }
+    let mut dependencies = vec![BTreeSet::new(); groups.len()];
+    for (row, peers) in successors.iter().enumerate() {
+        let group = group_of[&row];
+        for peer in peers {
+            let dependency = group_of[peer];
+            if group != dependency {
+                dependencies[group].insert(dependency);
+            }
+        }
+    }
+    let mut ordered = Vec::with_capacity(groups.len());
+    let mut emitted = BTreeSet::new();
+    while ordered.len() < groups.len() {
+        let ready = groups
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                !emitted.contains(index)
+                    && dependencies[*index]
+                        .iter()
+                        .all(|dependency| emitted.contains(dependency))
+            })
+            .min_by(|(_, left), (_, right)| left.1.slots.cmp(&right.1.slots));
+        let Some((index, (_, group))) = ready else {
+            return Err(Fault::invalid("/item/node".to_owned()));
+        };
+        emitted.insert(index);
+        ordered.push(SourceScc {
+            slots: group.slots.clone(),
+            cyclic: group.cyclic,
+        });
+    }
+    groups.clear();
+    Ok(ordered)
 }
 
-fn fixed_point_item_key(
+#[implements("FR-530-AC-12")]
+fn source_assumptions(base: &ItemKey) -> Result<Vec<usize>, KeyWireError> {
+    let temporal = base.temporal.as_ref().ok_or(KeyWireError)?;
+    let subject: Value = serde_json::from_str(&temporal.subject).map_err(|_| KeyWireError)?;
+    match subject.get("assumptions") {
+        None => Ok(Vec::new()),
+        Some(value) => value
+            .as_array()
+            .ok_or(KeyWireError)?
+            .iter()
+            .map(|index| {
+                index
+                    .as_u64()
+                    .and_then(|index| usize::try_from(index).ok())
+                    .ok_or(KeyWireError)
+            })
+            .collect(),
+    }
+}
+
+#[implements("FR-530-AC-12")]
+fn find_fixed_point_result(
     base: &ItemKey,
-    prior: &BTreeSet<usize>,
-) -> Result<ItemKey, KeyWireError> {
+    expected: &ItemKey,
+    guarantees: &[PremiseResult],
+    comparisons: &mut u64,
+) -> Result<usize, Fault> {
+    let mut matched = None;
+    for (pool_index, result) in guarantees.iter().enumerate() {
+        *comparisons = (*comparisons)
+            .checked_add(1)
+            .ok_or_else(|| Fault::invalid("/guarantees".to_owned()))?;
+        validate_fixed_point_candidate(base, result.key(), pool_index)?;
+        if result.key() == expected {
+            if matched.replace(pool_index).is_some() {
+                return Err(Fault::invalid(format!("/guarantees/{pool_index}")));
+            }
+        }
+    }
+    matched.ok_or_else(|| Fault::invalid("/guarantees".to_owned()))
+}
+
+#[implements("FR-530-AC-12")]
+fn fixed_point_item_key(base: &ItemKey, prior: &BTreeSet<usize>) -> Result<ItemKey, KeyWireError> {
     let mut expected = base.clone();
     let temporal = expected.temporal.as_mut().ok_or(KeyWireError)?;
     let subject: Value = serde_json::from_str(&temporal.subject).map_err(|_| KeyWireError)?;
@@ -813,6 +1042,7 @@ fn fixed_point_item_key(
     Ok(expected)
 }
 
+#[implements("FR-530-AC-12")]
 fn validate_fixed_point_candidate(
     base: &ItemKey,
     candidate: &ItemKey,
@@ -827,8 +1057,8 @@ fn validate_fixed_point_candidate(
     else {
         return Err(Fault::invalid(pointer));
     };
-    let base_subject: Value =
-        serde_json::from_str(&base_temporal.subject).map_err(|_| Fault::invalid(pointer.clone()))?;
+    let base_subject: Value = serde_json::from_str(&base_temporal.subject)
+        .map_err(|_| Fault::invalid(pointer.clone()))?;
     let candidate_subject: Value = serde_json::from_str(&candidate_temporal.subject)
         .map_err(|_| Fault::invalid(pointer.clone()))?;
     let base_identity = base_subject.get("identity");
@@ -911,6 +1141,7 @@ fn read_slot_result(
 
 /// Read a premise result `{request, result}` with FR-331's strict readers.
 #[ix_trace_rs::string_edge]
+#[implements("FR-530-AC-12")]
 pub(super) fn read_premise_parts(
     value: &Value,
     pointer: &str,
@@ -1305,6 +1536,7 @@ mod held_slot_tests {
             composition_profile: None,
             cyclic: false,
             cycle_guarantees: Vec::new(),
+            cycle_guarantee_slots: Vec::new(),
             clause: None,
             relation_sources: Vec::new(),
             relation_node: None,

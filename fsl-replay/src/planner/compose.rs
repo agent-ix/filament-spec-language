@@ -18,13 +18,14 @@
 
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::selection::DefinitionRef;
+use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
 use super::declaration::{
     strength_implies, DerivedSlot, PlannerDeclaration, SlotBacking, SlotRole,
 };
 use super::key::{ClaimKind, ExtentClass, FairnessKey, KeyWireError, TemporalItemKind};
-use super::request::{Discharger, FixedPointRound, PremiseResult, SettlementRequest, SlotFill};
+use super::request::{Discharger, PremiseResult, SettlementRequest, SlotFill};
 use super::settle::{
     decide, fairness_value, fold_certification, item_outcome, Budget, PlannerCause, PlannerResult,
     PlannerValue, SettleRefusal, SlotOutcome, SlotValue,
@@ -108,19 +109,43 @@ pub struct DischargeRecord {
 /// One checked fixed-point round written into the composition discharge.
 #[derive(Clone, Debug)]
 pub struct FixedPointRecord {
-    /// The zero-based round number.
+    /// The zero-based SCC group marker.
+    pub scc: usize,
+    /// Whether this group is cyclic or an acyclic singleton.
+    pub kind: &'static str,
+    /// The group's component-guarantee slots.
+    pub component_guarantees: Vec<usize>,
+    /// The local rounds, each with one exact result per component guarantee.
+    pub rounds: Vec<FixedPointRoundRecord>,
+}
+
+/// One fixed-point round or acyclic singleton result group.
+#[derive(Clone, Debug)]
+pub struct FixedPointRoundRecord {
+    /// The zero-based round number within the SCC.
     pub round: usize,
-    /// Proved component-guarantee slots before this round.
+    /// The SCC-local proved slots before this round.
     pub assumptions: Vec<usize>,
-    /// Exact `{request, result}` evidence for every component guarantee.
-    pub results: Vec<Value>,
+    /// Exact group, slot, request and result evidence.
+    pub results: Vec<FixedPointResultRecord>,
+}
+
+/// One checked result, explicitly bound to its SCC and slot.
+#[derive(Clone, Debug)]
+pub struct FixedPointResultRecord {
+    /// The SCC group marker.
+    pub scc: usize,
+    /// The component-guarantee slot.
+    pub slot: usize,
+    /// The exact request/result pair.
+    pub pair: Value,
 }
 
 /// The planner's work budget ran out.
 struct Exhausted;
 
-/// FSpec FR-492 `limits.max_work`: one unit per slot read and per pool entry
-/// compared.
+/// FSpec FR-492 `limits.max_work`: slot reads, pool comparisons, SCC groups,
+/// local rounds and checked fixed-point results.
 struct Meter {
     spent: u64,
     max: u64,
@@ -132,6 +157,15 @@ impl Meter {
             return Err(Exhausted);
         }
         self.spent += 1;
+        Ok(())
+    }
+
+    fn charge_n(&mut self, units: u64) -> Result<(), Exhausted> {
+        let remaining = self.max.saturating_sub(self.spent);
+        if units > remaining {
+            return Err(Exhausted);
+        }
+        self.spent += units;
         Ok(())
     }
 }
@@ -190,6 +224,7 @@ struct Composition<'a> {
 }
 
 /// Settle an `assume-guarantee` composition from its admitted request.
+#[implements("FR-530-AC-12", "FR-530-AC-13")]
 pub(super) fn settle_composition(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
@@ -301,6 +336,23 @@ fn settle_fixed_point(
         spent: 0,
         max: max_work,
     };
+    let item = (declaration.role, declaration.node.clone());
+    if meter.charge_n(request.fixed_point_comparisons).is_err() {
+        return Ok(PlannerResult {
+            item,
+            value: PlannerValue::Incomplete,
+            cause: Some(PlannerCause::WorkLimit { value: max_work }),
+            certification: None,
+            slots: Vec::new(),
+            conclusion: None,
+            discharge: Some(DischargeRecord {
+                entries: Vec::new(),
+                composition_profile: declaration.composition_profile.clone(),
+                iterations: Vec::new(),
+            }),
+            mismatch: None,
+        });
+    }
     let mut slots = Vec::with_capacity(declaration.slots.len());
     let mut entries = Vec::new();
     for (index, derived) in declaration.slots.iter().enumerate() {
@@ -310,7 +362,6 @@ fn settle_fixed_point(
                 entries.extend(entry);
             }
             Err(Exhausted) => {
-                let item = (declaration.role, declaration.node.clone());
                 return Ok(PlannerResult {
                     item,
                     value: PlannerValue::Incomplete,
@@ -328,11 +379,11 @@ fn settle_fixed_point(
             }
         }
     }
-    let item = (declaration.role, declaration.node.clone());
-    let Some(rounds) = request.fixed_point.as_ref() else {
+    let Some(groups) = request.fixed_point.as_ref() else {
         return Err(SettleRefusal::Mismatch);
     };
-    if let Some(mismatch) = declaration.mismatch.clone() {
+    let mismatch = declaration.mismatch.clone();
+    if mismatch.is_some() {
         return Ok(PlannerResult {
             item,
             value: PlannerValue::Refuted,
@@ -345,129 +396,210 @@ fn settle_fixed_point(
                 composition_profile: declaration.composition_profile.clone(),
                 iterations: Vec::new(),
             }),
-            mismatch: Some(mismatch),
+            mismatch,
         });
     }
 
-    let component_slots = declaration
-        .slots
-        .iter()
-        .enumerate()
-        .filter(|(_, slot)| slot.role == SlotRole::ComponentGuarantee)
-        .collect::<Vec<_>>();
     let mut iteration_records = Vec::new();
-    let mut terminal_outcome = None;
-    for round in rounds {
-        let mut wire_results = Vec::with_capacity(round.results.len());
-        let mut round_outcomes = Vec::with_capacity(round.results.len());
-        let mut round_results = Vec::with_capacity(round.results.len());
-        let mut exhausted = meter.charge().is_err();
-        for (position, pool_index) in round.results.iter().enumerate() {
-            if exhausted || meter.charge().is_err() {
-                exhausted = true;
+    let mut terminal_outcome: Option<(PlannerValue, Option<PlannerCause>)> = None;
+    for group in groups {
+        if meter.charge().is_err() {
+            terminal_outcome = Some((
+                PlannerValue::Incomplete,
+                Some(PlannerCause::WorkLimit { value: max_work }),
+            ));
+            break;
+        }
+        let mut group_record = FixedPointRecord {
+            scc: group.scc,
+            kind: if group.cyclic { "cyclic" } else { "acyclic" },
+            component_guarantees: group.component_guarantees.clone(),
+            rounds: Vec::with_capacity(group.rounds.len()),
+        };
+        let mut local_prior = std::collections::BTreeSet::new();
+        let mut group_terminal = false;
+        for round in &group.rounds {
+            if meter.charge().is_err() {
+                terminal_outcome = Some((
+                    PlannerValue::Incomplete,
+                    Some(PlannerCause::WorkLimit { value: max_work }),
+                ));
+                group_terminal = true;
                 break;
             }
-            let Some(result) = request.guarantees.get(*pool_index) else {
-                return Err(SettleRefusal::Mismatch);
-            };
-            let Some(wire) = result.wire.clone() else {
-                return Err(SettleRefusal::Mismatch);
-            };
-            let Some((slot_index, derived)) = component_slots.get(position) else {
-                return Err(SettleRefusal::Mismatch);
-            };
-            let outcome = item_outcome(
-                *slot_index,
-                *derived,
-                result,
-                &std::collections::BTreeSet::new(),
-            );
-            if let Some(slot) = slots.get_mut(*slot_index) {
-                *slot = outcome.clone();
-            } else {
-                return Err(SettleRefusal::Mismatch);
+            let mut result_records = Vec::with_capacity(round.results.len());
+            let mut outcomes = Vec::with_capacity(round.results.len());
+            let mut labels = Vec::with_capacity(round.results.len());
+            for result_ref in &round.results {
+                if meter.charge().is_err() {
+                    terminal_outcome = Some((
+                        PlannerValue::Incomplete,
+                        Some(PlannerCause::WorkLimit { value: max_work }),
+                    ));
+                    group_terminal = true;
+                    break;
+                }
+                if result_ref.scc != group.scc {
+                    return Err(SettleRefusal::Mismatch);
+                }
+                let Some(result) = request.guarantees.get(result_ref.pool_index) else {
+                    return Err(SettleRefusal::Mismatch);
+                };
+                let Some(derived) = declaration.slots.get(result_ref.slot) else {
+                    return Err(SettleRefusal::Mismatch);
+                };
+                let Some(wire) = result.wire.as_ref() else {
+                    return Err(SettleRefusal::Mismatch);
+                };
+                let request_wire = wire
+                    .get("request")
+                    .cloned()
+                    .ok_or(SettleRefusal::Mismatch)?;
+                let result_wire = wire.get("result").cloned().ok_or(SettleRefusal::Mismatch)?;
+                let outcome = item_outcome(
+                    result_ref.slot,
+                    derived,
+                    result,
+                    &std::collections::BTreeSet::new(),
+                );
+                labels.push(ItemLabel::of(result.record.value()));
+                outcomes.push(outcome);
+                result_records.push(FixedPointResultRecord {
+                    scc: result_ref.scc,
+                    slot: result_ref.slot,
+                    pair: json!({
+                        "request": request_wire,
+                        "result": result_wire,
+                        "counterexamples": wire.get("counterexamples"),
+                    }),
+                });
             }
-            wire_results.push(wire);
-            round_outcomes.push(outcome);
-            round_results.push(result);
-        }
-        if !exhausted && round_results.len() == component_slots.len() {
-            iteration_records.push(FixedPointRecord {
+            if group_terminal {
+                break;
+            }
+            for (result_ref, outcome) in round.results.iter().zip(outcomes.iter()) {
+                let Some(slot) = slots.get_mut(result_ref.slot) else {
+                    return Err(SettleRefusal::Mismatch);
+                };
+                *slot = outcome.clone();
+            }
+            group_record.rounds.push(FixedPointRoundRecord {
                 round: round.round,
                 assumptions: round.assumptions.clone(),
-                results: wire_results,
+                results: result_records,
             });
-        }
-        if exhausted || round_results.len() != component_slots.len() {
-            let item = (declaration.role, declaration.node.clone());
-            return Ok(PlannerResult {
-                item,
-                value: PlannerValue::Incomplete,
-                cause: Some(PlannerCause::WorkLimit { value: max_work }),
-                certification: None,
-                slots,
-                conclusion: None,
-                discharge: Some(DischargeRecord {
-                    entries,
-                    composition_profile: declaration.composition_profile.clone(),
-                    iterations: iteration_records,
-                }),
-                mismatch: None,
-            });
-        }
-        for (result, outcome) in round_results.iter().zip(&round_outcomes) {
-            match ItemLabel::of(result.record.value()) {
-                ItemLabel::Refuted => {
-                    terminal_outcome = Some((PlannerValue::Refuted, None));
-                    break;
+
+            let refuted = labels
+                .iter()
+                .enumerate()
+                .filter(|(_, label)| **label == ItemLabel::Refuted)
+                .min_by_key(|(position, _)| round.results[*position].slot);
+            if let Some((_, _)) = refuted {
+                terminal_outcome = Some((PlannerValue::Refuted, None));
+                group_terminal = true;
+                break;
+            }
+            let typed = labels
+                .iter()
+                .enumerate()
+                .filter(|(_, label)| {
+                    matches!(label, ItemLabel::Unsupported | ItemLabel::Incomplete)
+                })
+                .min_by_key(|(position, _)| round.results[*position].slot);
+            if let Some((position, label)) = typed {
+                let outcome = outcomes.get(position).ok_or(SettleRefusal::Mismatch)?;
+                let value = if *label == ItemLabel::Unsupported {
+                    PlannerValue::Unsupported
+                } else {
+                    PlannerValue::Incomplete
+                };
+                terminal_outcome = Some((value, outcome.cause.clone()));
+                group_terminal = true;
+                break;
+            }
+            if !group.cyclic {
+                let label = labels.first().copied().unwrap_or(ItemLabel::Absent);
+                if label == ItemLabel::Proved {
+                    continue;
                 }
-                ItemLabel::Unsupported => {
+                let outcome = outcomes.first().ok_or(SettleRefusal::Mismatch)?;
+                terminal_outcome = Some((
+                    PlannerValue::Inconclusive,
+                    Some(PlannerCause::Inconclusive(
+                        crate::proof_result::InconclusiveCause::PremiseUnproved {
+                            premise: u64::try_from(
+                                round.results.first().ok_or(SettleRefusal::Mismatch)?.slot,
+                            )
+                            .unwrap_or(u64::MAX),
+                            result: outcome.value.premise_outcome(),
+                        },
+                    )),
+                ));
+                group_terminal = true;
+                break;
+            }
+            let mut next = local_prior.clone();
+            for (result_ref, label) in round.results.iter().zip(&labels) {
+                if *label == ItemLabel::Proved {
+                    next.insert(result_ref.slot);
+                }
+            }
+            if next == local_prior {
+                let complete = group
+                    .component_guarantees
+                    .iter()
+                    .all(|slot| next.contains(slot));
+                if !complete {
+                    let group_slots = group
+                        .component_guarantees
+                        .iter()
+                        .copied()
+                        .collect::<std::collections::BTreeSet<_>>();
+                    let cycle_index = declaration
+                        .cycle_guarantee_slots
+                        .iter()
+                        .position(|cycle| {
+                            cycle
+                                .iter()
+                                .copied()
+                                .collect::<std::collections::BTreeSet<_>>()
+                                == group_slots
+                        })
+                        .ok_or(SettleRefusal::Mismatch)?;
+                    let guarantees = declaration
+                        .cycle_guarantees
+                        .get(cycle_index)
+                        .ok_or(SettleRefusal::Mismatch)?;
+                    let diagnostic = json!({
+                        "code": "unsupported_projection",
+                        "cause": "unsupported-requested-capability",
+                        "detail": {
+                            "kind": "composition",
+                            "form": "fixed-point",
+                            "guarantees": guarantees,
+                        }
+                    });
                     terminal_outcome = Some((
                         PlannerValue::Unsupported,
-                        outcome.cause.clone(),
+                        Some(PlannerCause::Unsupported {
+                            cause: crate::proof_result::UnavailabilityCause::Disposition,
+                            diagnostic: Some(diagnostic),
+                        }),
                     ));
-                    break;
+                    group_terminal = true;
                 }
-                ItemLabel::Incomplete => {
-                    terminal_outcome = Some((PlannerValue::Incomplete, outcome.cause.clone()));
-                    break;
-                }
-                _ => {}
+                break;
             }
+            local_prior = next;
         }
-        if terminal_outcome.is_some() {
+        if !group_record.rounds.is_empty() {
+            iteration_records.push(group_record);
+        }
+        if group_terminal {
             break;
         }
     }
-    let (value, cause) = if let Some((value, cause)) = terminal_outcome {
-        (value, cause)
-    } else {
-        let all_proved = component_slots.iter().all(|(index, _)| {
-            slots.get(*index).is_some_and(|slot| {
-                slot.value == SlotValue::Label(ItemLabel::Proved)
-            })
-        });
-        if !all_proved {
-            let diagnostic = json!({
-                "code": "unsupported_projection",
-                "cause": "unsupported-requested-capability",
-                "detail": {
-                    "kind": "composition",
-                    "form": "fixed-point",
-                    "guarantees": &declaration.cycle_guarantees,
-                }
-            });
-            (
-                PlannerValue::Unsupported,
-                Some(PlannerCause::Unsupported {
-                    cause: crate::proof_result::UnavailabilityCause::Disposition,
-                    diagnostic: Some(diagnostic),
-                }),
-            )
-        } else {
-            decide(&slots)
-        }
-    };
+    let (value, cause) = terminal_outcome.unwrap_or_else(|| decide(&slots));
     let certification = (value == PlannerValue::Proved).then(|| fold_certification(&slots));
     Ok(PlannerResult {
         item,
@@ -793,11 +925,54 @@ impl DischargeRecord {
 }
 
 impl FixedPointRecord {
+    #[implements("FR-530-AC-12")]
     fn to_wire(&self) -> Result<Value, KeyWireError> {
+        let rounds = self
+            .rounds
+            .iter()
+            .map(FixedPointRoundRecord::to_wire)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(json!({
+            "scc": self.scc,
+            "kind": self.kind,
+            "component_guarantees": self.component_guarantees,
+            "rounds": rounds,
+        }))
+    }
+}
+
+impl FixedPointRoundRecord {
+    #[implements("FR-530-AC-12")]
+    fn to_wire(&self) -> Result<Value, KeyWireError> {
+        let results = self
+            .results
+            .iter()
+            .map(FixedPointResultRecord::to_wire)
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(json!({
             "round": self.round,
             "assumptions": self.assumptions,
-            "results": self.results,
+            "results": results,
         }))
+    }
+}
+
+impl FixedPointResultRecord {
+    #[implements("FR-530-AC-12")]
+    fn to_wire(&self) -> Result<Value, KeyWireError> {
+        let mut result = json!({
+            "scc": self.scc,
+            "slot": self.slot,
+            "request": self.pair.get("request").cloned().ok_or(KeyWireError)?,
+            "result": self.pair.get("result").cloned().ok_or(KeyWireError)?,
+        });
+        if let Some(counterexamples) = self
+            .pair
+            .get("counterexamples")
+            .filter(|value| !value.is_null())
+        {
+            result["counterexamples"] = counterexamples.clone();
+        }
+        Ok(result)
     }
 }
