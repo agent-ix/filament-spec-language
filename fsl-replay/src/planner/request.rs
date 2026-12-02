@@ -31,6 +31,7 @@ use super::json::{
     array, check_members, count, object, parse_strict, require, string, Cause, Fault, Parsed,
 };
 use super::key::{read_node, ItemKey, KeyWireError, SlotKey};
+use super::settle::Budget;
 use crate::bounds::DEFAULT_REPLAY_INPUT_BYTES;
 use crate::outcome::ItemLabel;
 use crate::proof_result::{child, Certification, TerminalRecord, TerminalValue};
@@ -250,6 +251,8 @@ pub struct SettlementRequest {
     pub(crate) discharges: Vec<Discharge>,
     /// `limits.max_work`, when the request sets it.
     pub(crate) max_work: Option<u64>,
+    /// The caller's fallback work budget used during request admission.
+    pub(crate) admission_budget: u64,
 }
 
 /// One SCC group in deterministic dependency-first order.
@@ -345,6 +348,10 @@ type Refusal = RequestRefusal;
 /// revision, and the declaration the request settles, are the checked
 /// package's own; the request names the declaration by its item node.
 ///
+/// This default reader uses [`Budget::default`]. Use
+/// [`read_settlement_request_with_budget`] when settlement will use a
+/// non-default caller budget.
+///
 /// # Errors
 ///
 /// [`RequestRefusal`] naming the first defect in FSpec FR-492's admission
@@ -356,6 +363,21 @@ pub fn read_settlement_request(
     dependencies: &DependencyGraphs,
     bytes: &[u8],
     limits: &ReadLimits,
+) -> Result<SettlementRequest, RequestRefusal> {
+    read_settlement_request_with_budget(package, dependencies, bytes, limits, Budget::default())
+}
+
+/// Read and admit one settlement request under the caller's fallback planner
+/// budget. Pass the same budget to [`super::settle`] so admission comparisons
+/// and settlement work share one `planner.max_work` cap. A request's explicit
+/// `limits.max_work` takes precedence over this fallback.
+#[ix_trace_rs::string_edge]
+pub fn read_settlement_request_with_budget(
+    package: &CheckedPackage,
+    dependencies: &DependencyGraphs,
+    bytes: &[u8],
+    limits: &ReadLimits,
+    budget: Budget,
 ) -> Result<SettlementRequest, RequestRefusal> {
     let document = parse_document(bytes, limits)?;
     let Value::Object(top) = &document else {
@@ -370,7 +392,7 @@ pub fn read_settlement_request(
     admit_header(composition, top, package.graph().package_name())?;
     let declaration = declare(package, top)?;
     let scope = held_scope(package, &declaration, dependencies);
-    admit_parsed(&declaration, top, scope.as_ref())
+    admit_parsed(&declaration, top, scope.as_ref(), budget)
 }
 
 /// Read and admit one settlement request for `declaration`.
@@ -381,11 +403,21 @@ pub(crate) fn read_declared(
     bytes: &[u8],
     limits: &ReadLimits,
 ) -> Result<SettlementRequest, RequestRefusal> {
+    read_declared_with_budget(declaration, bytes, limits, Budget::default())
+}
+
+#[cfg(test)]
+pub(crate) fn read_declared_with_budget(
+    declaration: &PlannerDeclaration,
+    bytes: &[u8],
+    limits: &ReadLimits,
+    budget: Budget,
+) -> Result<SettlementRequest, RequestRefusal> {
     let document = parse_document(bytes, limits)?;
     let Value::Object(top) = &document else {
         return Err(Fault::new(Cause::MalformedJson, "").into());
     };
-    admit_parsed(declaration, top, None)
+    admit_parsed(declaration, top, None, budget)
 }
 
 fn parse_document(bytes: &[u8], limits: &ReadLimits) -> Result<Value, Refusal> {
@@ -436,6 +468,7 @@ fn admit_parsed(
     declaration: &PlannerDeclaration,
     top: &Map<String, Value>,
     held: Option<&HeldScope<'_>>,
+    budget: Budget,
 ) -> Result<SettlementRequest, RequestRefusal> {
     // Steps 1 and 2: members, kinds, format, package, item.
     admit_header(
@@ -501,7 +534,7 @@ fn admit_parsed(
     let (fixed_point, fixed_point_comparisons, fixed_point_exhausted) = admit_fixed_point(
         declaration,
         &guarantees,
-        max_work.unwrap_or(DEFAULT_MAX_WORK),
+        max_work.unwrap_or(budget.max_work),
     )?;
     Ok(SettlementRequest {
         package: declaration.package.clone(),
@@ -513,6 +546,7 @@ fn admit_parsed(
         guarantees,
         discharges,
         max_work,
+        admission_budget: budget.max_work,
     })
 }
 
@@ -1682,7 +1716,7 @@ mod held_slot_tests {
         let Value::Object(top) = &document else {
             panic!("an object");
         };
-        admit_parsed(declaration, top, Some(&scope(graphs)))
+        admit_parsed(declaration, top, Some(&scope(graphs)), Budget::default())
     }
 
     fn refusal(

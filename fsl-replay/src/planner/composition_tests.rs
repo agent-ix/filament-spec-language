@@ -486,11 +486,11 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
     }
 }
 
-/// Pool-key admission stops at the request work limit and settlement reports
-/// the consumed comparison budget as incomplete.
+/// Pool-key admission stops at the caller's fallback budget when the request
+/// omits `limits.max_work`, and settlement reports that work as incomplete.
 #[trace("TC-1330", "FR-530-AC-13")]
 #[test]
-fn a_selected_cycle_stops_pool_key_admission_at_max_work() {
+fn a_selected_cycle_stops_pool_key_admission_at_caller_budget() {
     let (_fixture, declaration) = selected_cycle();
     let base = declaration
         .slots
@@ -502,16 +502,21 @@ fn a_selected_cycle_stops_pool_key_admission_at_max_work() {
         })
         .expect("the selected cycle has a component guarantee");
     let expected = with_assumptions(base, &[]);
-    let mut request = selected_cycle_request(
+    let request = selected_cycle_request(
         &declaration,
         vec![
             cycle_candidate(&expected, 900, "proved"),
             cycle_candidate(&expected, 901, "proved"),
         ],
     );
-    request["limits"] = json!({"max_work": 1});
-
-    let admitted = read(&declaration, &request).expect("the bounded request is admitted");
+    let budget = Budget { max_work: 1 };
+    let admitted = read_declared_with_budget(
+        &declaration,
+        &serde_json::to_vec(&request).expect("bytes"),
+        &ReadLimits::default(),
+        budget,
+    )
+    .expect("the bounded request is admitted");
     assert_eq!(admitted.fixed_point_comparisons, 1);
     assert!(admitted.fixed_point_exhausted);
     assert!(admitted
@@ -520,7 +525,7 @@ fn a_selected_cycle_stops_pool_key_admission_at_max_work() {
         .and_then(|groups| groups.first())
         .is_some_and(|group| group.rounds.is_empty()));
 
-    let result = settle_declared(&declaration, &admitted, Budget::default()).expect("settles");
+    let result = settle_declared(&declaration, &admitted, budget).expect("settles");
     assert_eq!(result.value, PlannerValue::Incomplete);
     assert!(result.slots.is_empty());
     assert_eq!(
