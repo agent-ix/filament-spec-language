@@ -5730,6 +5730,11 @@ impl PackageDeclarations {
                 .iter()
                 .map(|object| (object.name.name.clone(), object.name.span)),
         );
+        declared_type_spans.extend(
+            unit.aliases
+                .iter()
+                .map(|alias| (alias.name.name.clone(), alias.name.span)),
+        );
         // FR-094: generated roots for selected model declarations are located
         // at the source `model` selection that admits their package.
         declared_type_spans.extend(unit.model_selection_spans.clone());

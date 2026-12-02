@@ -1280,7 +1280,7 @@ mod tests {
                     elapsed: 2,
                 }),
                 tail: crate::DigitalTail::Running,
-                monitor: Some(monitor),
+                monitor: Some(monitor.into()),
                 accumulator: Some(accumulator),
                 pending: None,
                 elapsed: None,

@@ -14,6 +14,8 @@
 use ix_trace_rs::implements;
 use serde_json::Value;
 
+use super::MonitorMember;
+
 use super::{canonical_json, DigitalTail, ExactProbabilityGraphError, ProbabilityProductKey};
 use super::{GeneralLongRunControl, ModelKeyScope};
 use filament_exact::Cancel;
@@ -130,7 +132,7 @@ pub struct RegionKey {
     /// TS-5 tail control for the state.
     pub tail: DigitalTail,
     /// The checked claim's monitor state, or `None` when it has no monitor.
-    pub monitor: Option<Value>,
+    pub monitor: Option<MonitorMember>,
     /// The checked claim's exact measure accumulator, if present.
     pub accumulator: Option<Value>,
     /// The actual pending draw control, if present.
@@ -510,11 +512,11 @@ impl RegionKey {
     /// region is geometry, which each side tests against its own region.
     #[implements("FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
     pub fn validate(&self) -> Result<(), ExactProbabilityGraphError> {
-        let general = self.monitor.as_ref().is_some_and(general_monitor);
+        let general = self.monitor.as_deref().is_some_and(general_monitor);
         if general {
             super::GeneralLongRunControl::validate_monitor(
                 self.monitor
-                    .as_ref()
+                    .as_deref()
                     .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?,
             )
             .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
@@ -568,7 +570,7 @@ impl RegionKey {
             &clocks,
             &self.claim_clocks,
             self.corner.as_ref(),
-            window_monitor(self.monitor.as_ref()),
+            window_monitor(self.monitor.as_deref()),
         )
     }
 
@@ -595,7 +597,7 @@ impl RegionKey {
             quire_canonical::to_vec(&events, quire_canonical::Limits::new(u64::MAX))
                 .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?,
         );
-        if self.monitor.as_ref().is_some_and(general_monitor) {
+        if self.monitor.as_deref().is_some_and(general_monitor) {
             super::GeneralLongRunControl::validate_key(&key)
                 .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
         }
@@ -715,7 +717,7 @@ impl RegionKey {
         scope: &ModelKeyScope<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         scope.poll()?;
-        let general = control.is_some() || self.monitor.as_ref().is_some_and(general_monitor);
+        let general = control.is_some() || self.monitor.as_deref().is_some_and(general_monitor);
         if general
             && self
                 .corner
@@ -770,7 +772,7 @@ impl RegionKey {
             admit_model_with_scope(
                 model.clone().nth(1).ok_or_else(bad_region)?,
                 false,
-                window_monitor(self.monitor.as_ref()),
+                window_monitor(self.monitor.as_deref()),
                 self.corner
                     .as_ref()
                     .map_or(1, |corner| corner.ticks_per_unit),
@@ -914,7 +916,7 @@ impl Encode for RegionEvents<'_> {
         }
         writer.end_array()?;
         writer.end_array()?;
-        match (self.control, key.monitor.as_ref()) {
+        match (self.control, key.monitor.as_deref()) {
             (Some(control), None) => ControlEvents {
                 control,
                 bytes: self.bytes,
@@ -1141,7 +1143,7 @@ mod tests {
         let source = native_general();
         let control = GeneralLongRunControl::Ready { held: false };
         let mut legacy = source.clone();
-        legacy.monitor = Some(control.to_json().unwrap());
+        legacy.monitor = Some(control.to_json().unwrap().into());
         let expected = legacy.encode().unwrap();
         let identity = IdentityLimits::default();
         let cancel = Cancel::new();
@@ -1257,7 +1259,7 @@ mod tests {
             clocks: Vec::new(),
             claim_clocks: Vec::new(),
             tail: DigitalTail::Running,
-            monitor: Some(json!(["measure", null, "active"])),
+            monitor: Some(json!(["measure", null, "active"]).into()),
             accumulator: None,
             pending: None,
             corner: None,
@@ -1394,10 +1396,10 @@ mod tests {
             },
             3,
         );
-        key.monitor = Some(json!(["window", ["eventually", "0", "0", "1"]]));
+        key.monitor = Some(json!(["window", ["eventually", "0", "0", "1"]]).into());
         assert_eq!(key.validate(), Ok(()));
         assert!(text(&key).contains(r#"["window",["eventually","0","0","1"]]"#));
-        key.monitor = Some(json!(["deadline", "eventually", "pending"]));
+        key.monitor = Some(json!(["deadline", "eventually", "pending"]).into());
         assert_eq!(
             key.validate(),
             Err(ExactProbabilityGraphError::InvalidDigitalKey)

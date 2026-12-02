@@ -8,9 +8,9 @@ use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
 };
 use fsl_analyze::exact_probabilistic::{
-    build_product, decide_bounded_event, witness_scheduler, ActionChoice, EntryChoice,
-    ExactProbLimits, FhResult, MonitorVerdict, ProbBuild, ProbProduct, ProductAction, ProductKind,
-    ProductRefusal, ProductRequest, SchedulerChoice, WitnessError, WitnessScope,
+    build_product, decide_bounded_event, probe_deep_window_keys, witness_scheduler, ActionChoice,
+    EntryChoice, ExactProbLimits, FhResult, MonitorVerdict, ProbBuild, ProbProduct, ProductAction,
+    ProductKind, ProductRefusal, ProductRequest, SchedulerChoice, WitnessError, WitnessScope,
 };
 use fsl_analyze::exact_probabilistic::{
     product_construction_counts, reset_product_construction_counts, ProductStop,
@@ -3137,6 +3137,71 @@ fn a_window_product_keys_the_residual_and_enters_its_tail_in_one_move() {
         assert!(
             keys.iter().all(|key| !key.contains("\"deadline\"")),
             "{claim}: no deadline monitor or deadline clock"
+        );
+    }
+}
+
+/// QSL-3996: the builder's own `check_window_key` and `certificate_key` take a
+/// window state whose residual is 100,000 levels deep on a 512 KiB stack. A
+/// residual in normal form keys: the key holds the `["window", residual]`
+/// member written from bytes and the read-back accepts it. A residual out of
+/// order is refused at the read-back, and the refusal returns without the
+/// member having been built or dropped as a `Value`.
+#[trace("FR-356-AC-11", "TC-902")]
+#[test]
+fn a_deep_window_residual_is_keyed_by_the_builder_on_a_small_stack() {
+    const DEPTH: usize = 100_000;
+    let formula = "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)";
+    let world = retx(GUARD, true, "", &every_window("Deep", ">= 0.99", formula));
+    let probe = |sorted: bool| {
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Deep")
+            .expect("the claim checks");
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn_scoped(scope, || {
+                    probe_deep_window_keys(
+                        ProductRequest {
+                            subject: ModelSubject {
+                                simulation: world.request(),
+                                proof_bounds: Vec::new(),
+                            },
+                            claim,
+                            limits: ExactProbLimits::default(),
+                        },
+                        DEPTH,
+                        sorted,
+                        &Cancel::new(),
+                    )
+                    .expect("the probe builds")
+                })
+                .expect("the thread starts")
+                .join()
+                .expect("no overflow or panic on a 512 KiB stack")
+        })
+    };
+
+    let keyed = probe(true);
+    keyed
+        .window_check
+        .expect("a normal-form residual reads back");
+    let key = keyed.key.expect("a normal-form residual keys");
+    assert!(
+        key.windows(keyed.member.len())
+            .any(|part| part == keyed.member.as_slice()),
+        "the key holds the window member"
+    );
+
+    let refused = probe(false);
+    for result in [refused.window_check.map(|()| Vec::new()), refused.key] {
+        let refusal = result.expect_err("a residual out of order is refused");
+        assert!(
+            format!("{refusal:?}").contains("a-window-key-reads-back-in-normal-form"),
+            "{refusal:?}"
         );
     }
 }

@@ -1368,7 +1368,9 @@ fn jcs(value: &Value) -> Vec<u8> {
 /// The residual's member value (`["window", this]` is the monitor key),
 /// built from a heap stack. The `Value` itself is not stack-safe to drop,
 /// copy or compare when deep; a caller that holds a deep residual uses
-/// [`encode_bytes`].
+/// [`encode_bytes`], or hands the value on to a consumer that does not copy it
+/// and drops it with `quire_canonical::drop_value` (QSL-3996).
+/// [`monitor_key`] holds the same limits.
 pub(super) fn encode<T>(residual: &Residual<T>) -> Value {
     let Ok(member) = fold_tree(&mut EncodeMember(std::marker::PhantomData), residual);
     member
@@ -1548,9 +1550,57 @@ impl Iterator for MemberBytes<'_> {
     }
 }
 
+/// A residual `levels` deep with two obligations left at every level: an
+/// `and` or `or` (alternating) over an `always` obligation (occurrence 0) and
+/// the level below, which ends in an `eventually` obligation (occurrence 1).
+/// Unsorted, the level below comes first and every third level repeats the
+/// obligation; sorted, the obligation comes first, once. The test seam of
+/// QSL-3996 keys it through the digital builder.
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn pending_chain(levels: usize, sorted: bool) -> Residual<()> {
+    let obligation = || {
+        Residual::Pending(Obligation {
+            kind: Kind::Always,
+            occurrence: 0,
+            place: Place::ZERO,
+            tag: (),
+        })
+    };
+    let mut chain = Residual::Pending(Obligation {
+        kind: Kind::Eventually,
+        occurrence: 1,
+        place: Place::ZERO,
+        tag: (),
+    });
+    for level in 0..levels {
+        let operands = if sorted {
+            vec![obligation(), chain]
+        } else if level % 3 == 0 {
+            vec![chain, obligation(), obligation()]
+        } else {
+            vec![chain, obligation()]
+        };
+        chain = if level % 2 == 0 {
+            Residual::Or(Operands(operands))
+        } else {
+            Residual::And(Operands(operands))
+        };
+    }
+    chain
+}
+
+/// The bytes of `["window", residual]`, written from a heap stack.
+#[cfg(feature = "test-support")]
+pub(super) fn monitor_key_bytes<T>(residual: &Residual<T>) -> Vec<u8> {
+    let mut bytes = b"[\"window\",".to_vec();
+    bytes.extend(encode_bytes(residual));
+    bytes.push(b']');
+    bytes
+}
+
 /// The monitor key member, `["window", residual]`.
 pub(super) fn monitor_key<T>(residual: &Residual<T>) -> Value {
-    json!(["window", encode(residual)])
+    Value::Array(vec![json!("window"), encode(residual)])
 }
 
 /// Flatten, fold constants, remove duplicate operands, sort them on their
@@ -1958,7 +2008,16 @@ impl TailState {
             Tag::Ready => "idle-ready",
             Tag::Delayed => "idle-delayed",
         };
-        jcs(&json!([tag, model, encode(&self.residual)]))
+        // The member is written from bytes: a `Value` of a deep residual is not
+        // stack-safe to copy or drop (QSL-3996). The bytes are `jcs` of the array.
+        let mut key = b"[".to_vec();
+        key.extend(jcs(&json!(tag)));
+        key.push(b',');
+        key.extend(jcs(&Value::Array(model)));
+        key.push(b',');
+        key.extend(encode_bytes(&self.residual));
+        key.push(b']');
+        key
     }
 }
 

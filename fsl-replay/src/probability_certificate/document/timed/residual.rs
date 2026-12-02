@@ -1755,7 +1755,7 @@ mod tests {
                 Vec::new()
             },
             tail: crate::DigitalTail::Running,
-            monitor: Some(monitor),
+            monitor: Some(monitor.into()),
             accumulator: None,
             pending: None,
             corner: None,

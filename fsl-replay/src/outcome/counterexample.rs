@@ -42,11 +42,12 @@ pub enum CounterexampleWireError {
     /// The counterexample's member has no FR-286 spelling yet.
     #[error("the counterexample's {0} has no wire spelling")]
     Unspelled(&'static str),
-    /// A state lists the populations of a second model, which the record does
+    /// The item reads the populations of another model, which the record does
     /// not carry (FSpec FR-485-AC-20).
-    #[error("the counterexample's state spans the models {models:?}")]
+    #[error("the counterexample's item reads the models {models:?}")]
     CrossModelState {
-        /// The context model's name, then every other model's.
+        /// The context model's name, then each other model's the item reads,
+        /// in ascending declaration key.
         models: Vec<String>,
     },
 }

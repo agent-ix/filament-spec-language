@@ -67,6 +67,14 @@ pub(crate) enum HybridSite {
     Over(usize),
 }
 
+struct CapturedFormulaNode {
+    identity: &'static str,
+    member: Option<Member>,
+    arguments: Vec<MemberTerm>,
+    children: Vec<usize>,
+    parts: Vec<(FormulaPart, Option<usize>)>,
+}
+
 /// The `Origin::TypeDeclaration` name of `site`. Spaced, so it names no
 /// declared type.
 pub(crate) fn hybrid_site(site: HybridSite) -> String {
@@ -517,11 +525,13 @@ impl Lowering<'_> {
                             "filament.op.temporal.false"
                         };
                         done.push(self.captured_formula_node(
-                            identity,
-                            None,
-                            Vec::new(),
-                            Vec::new(),
-                            Vec::new(),
+                            CapturedFormulaNode {
+                                identity,
+                                member: None,
+                                arguments: Vec::new(),
+                                children: Vec::new(),
+                                parts: Vec::new(),
+                            },
                             boolean.clone(),
                             location,
                         )?);
@@ -529,11 +539,13 @@ impl Lowering<'_> {
                     HybridFormula::Holds(term) => {
                         let operand = self.hybrid_term_captured(term, scope, location)?;
                         done.push(self.captured_formula_node(
-                            "filament.op.temporal.holds",
-                            None,
-                            vec![MemberTerm::Leaf(operand.term)],
-                            Vec::new(),
-                            vec![(FormulaPart::Holds, operand.edge)],
+                            CapturedFormulaNode {
+                                identity: "filament.op.temporal.holds",
+                                member: None,
+                                arguments: vec![MemberTerm::Leaf(operand.term)],
+                                children: Vec::new(),
+                                parts: vec![(FormulaPart::Holds, operand.edge)],
+                            },
                             boolean.clone(),
                             location,
                         )?);
@@ -598,11 +610,13 @@ impl Lowering<'_> {
                         None => None,
                     };
                     done.push(self.captured_formula_node(
-                        identity,
-                        member,
-                        arguments,
-                        children,
-                        Vec::new(),
+                        CapturedFormulaNode {
+                            identity,
+                            member,
+                            arguments,
+                            children,
+                            parts: Vec::new(),
+                        },
                         boolean.clone(),
                         location,
                     )?);
@@ -618,11 +632,7 @@ impl Lowering<'_> {
     #[implements("FR-531-AC-65")]
     fn captured_formula_node(
         &mut self,
-        identity: &'static str,
-        member: Option<Member>,
-        arguments: Vec<MemberTerm>,
-        children: Vec<usize>,
-        parts: Vec<(FormulaPart, Option<usize>)>,
+        captured: CapturedFormulaNode,
         boolean: NodeKey,
         location: &Location,
     ) -> Result<(NodeKey, usize), SemanticCheckRefusal> {
@@ -635,16 +645,17 @@ impl Lowering<'_> {
             BodyTerm::application(
                 Operator::TemporalFormula,
                 Operation {
-                    member,
-                    ..Operation::plain(identity)
+                    member: captured.member,
+                    ..Operation::plain(captured.identity)
                 },
                 boolean,
-                arguments,
+                captured.arguments,
             ),
         )?;
         let selected =
             self.selected_record(key.clone().into(), OccurrenceRole::Expression, location)?;
-        let edge = self.captured_edge(Some(selected), children, parts, location)?;
+        let edge =
+            self.captured_edge(Some(selected), captured.children, captured.parts, location)?;
         Ok((key, edge))
     }
 

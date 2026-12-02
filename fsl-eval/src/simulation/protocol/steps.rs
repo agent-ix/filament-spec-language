@@ -1042,6 +1042,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         clippy::too_many_arguments,
         reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
     )]
+    #[implements("FR-1048-AC-1", "FR-1048-AC-2")]
     fn event(
         &self,
         state: &ProtocolState<M>,
@@ -1067,7 +1068,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .unwrap_or(0);
             (
                 occurrence,
-                super::BusinessEffectOccurrence::new(ordinal, node, path.clone(), occurrence),
+                super::BusinessEffectOccurrence::new(
+                    ordinal,
+                    text.clone(),
+                    path.clone(),
+                    occurrence,
+                ),
             )
         });
         // ST-2: an `effect` is enabled only while its attempt's binder is
@@ -1646,6 +1652,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// FR-206: emit each checked call as a typed recommendation while
     /// keeping the model component untouched.
+    #[implements("FR-1048-AC-1")]
     fn recommend(
         &self,
         state: &ProtocolState<M>,
@@ -1691,6 +1698,17 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .push(undetermined(self.program.text(step.node)?, outcome));
                 return Ok(());
             }
+        }
+        if !self.related_admits(
+            instance,
+            step.path,
+            step.node,
+            None,
+            None,
+            &observed,
+            &mut gathered.findings,
+        )? {
+            return Ok(());
         }
         let text = self.program.text(step.node)?.to_owned();
         for application in applications.applications {

@@ -50,6 +50,7 @@ pub(super) struct PendingRow<L = CheckedProtocolLocation> {
 /// Every `protocol_locations` row of the emitted protocols, in the
 /// (application, occurrence, `term_ordinal`) order FSpec FR-322-AC-291
 /// requires.
+#[implements("FR-1048-AC-4")]
 pub(super) fn checked_protocol_locations(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -69,6 +70,20 @@ pub(super) fn checked_protocol_locations(
         for body in slot_bodies(protocol) {
             if roots.insert(body.root().location()) {
                 slots.push(body);
+            }
+        }
+        // Checker premises carry the same admitted application locations,
+        // while remaining outside the protocol-slot member registry.
+        for proof in protocol
+            .slots
+            .repeats
+            .iter()
+            .filter_map(|repeat| repeat.loop_proof.as_ref())
+        {
+            for body in [&proof.invariant, &proof.variant] {
+                if roots.insert(body.root().location()) {
+                    slots.push(body);
+                }
             }
         }
     }
