@@ -3,6 +3,7 @@
 
 use filament_exact::Rational;
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use ix_trace_rs::implements;
@@ -23,6 +24,79 @@ pub(crate) enum AdvanceError {
         clause: Option<String>,
     },
     StateKey,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ActionDerivationError;
+
+/// Derive a grouped random action from one completed native candidate.
+#[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+pub(crate) fn derive_action(
+    system: &ModelSystem<'_>,
+    transition: &ModelTransition,
+    receiver: &filament_exact::ObjectReference,
+    arguments: &[filament_exact::Value],
+    state: &ModelSimState,
+) -> Result<Action, ActionDerivationError> {
+    let mut positions = system
+        .random_parameter_positions(transition.operation())
+        .collect::<Vec<_>>();
+    positions.sort_unstable();
+    let mut probability = Rational::from_integer(filament_exact::Integer::one());
+    let mut random = Vec::with_capacity(positions.len());
+    let mut scheduled_arguments =
+        Vec::with_capacity(arguments.len().saturating_sub(positions.len()));
+    for (position, value) in arguments.iter().enumerate() {
+        if positions.binary_search(&position).is_ok() {
+            let Some(mass) =
+                system.random_value_probability(transition.operation(), position, value)
+            else {
+                return Err(ActionDerivationError);
+            };
+            probability = probability.mul(&mass);
+            random.push(value.clone());
+        } else {
+            scheduled_arguments.push(value.clone());
+        }
+    }
+    let identity = ScheduledIdentity {
+        operation: transition.operation().to_owned(),
+        receiver: receiver.clone(),
+        arguments: scheduled_arguments,
+    };
+    Ok(Action {
+        identity,
+        draws: vec![Draw {
+            transition: transition.clone(),
+            random,
+            probability,
+            successors: vec![(transition.clone(), state.clone())],
+            rewards: Vec::new(),
+        }],
+    })
+}
+
+/// Merge one completed candidate into its scheduled action, keeping separate
+/// random draws and grouping equal transition identities as successors.
+#[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+pub(crate) fn group_action(actions: &mut Vec<Action>, mut action: Action) {
+    let Some(existing) = actions
+        .iter_mut()
+        .find(|candidate| candidate.identity == action.identity)
+    else {
+        actions.push(action);
+        return;
+    };
+    for draw in action.draws.drain(..) {
+        match existing
+            .draws
+            .iter_mut()
+            .find(|candidate| candidate.transition == draw.transition)
+        {
+            Some(candidate) => candidate.successors.extend(draw.successors),
+            None => existing.draws.push(draw),
+        }
+    }
 }
 
 pub(crate) fn actions_at(
@@ -50,70 +124,22 @@ pub(crate) fn actions_at(
                 arguments,
                 state,
                 ..
-            } => {
-                let mut positions = system
-                    .random_parameter_positions(transition.operation())
-                    .collect::<Vec<_>>();
-                positions.sort_unstable();
-                let mut probability = Rational::from_integer(filament_exact::Integer::one());
-                let mut random = Vec::with_capacity(positions.len());
-                let mut scheduled_arguments =
-                    Vec::with_capacity(arguments.len().saturating_sub(positions.len()));
-                for (position, value) in arguments.iter().enumerate() {
-                    if positions.binary_search(&position).is_ok() {
-                        let Some(mass) = system.random_value_probability(
-                            transition.operation(),
-                            position,
-                            value,
-                        ) else {
-                            denied = Some(ExpansionStop {
-                                cause: CatalogCode::new(
-                                    "runtime_invariant",
-                                    "established-invariant-broken",
-                                ),
-                                limit: None,
-                            });
-                            return Control::Stop;
-                        };
-                        probability = probability.mul(&mass);
-                        random.push(value.clone());
-                    } else {
-                        scheduled_arguments.push(value.clone());
-                    }
+            } => match derive_action(system, transition, receiver, arguments, state) {
+                Ok(action) => {
+                    group_action(&mut actions, action);
+                    Control::Continue
                 }
-                let identity = ScheduledIdentity {
-                    operation: transition.operation().to_owned(),
-                    receiver: receiver.clone(),
-                    arguments: scheduled_arguments,
-                };
-                let draw = Draw {
-                    transition: transition.clone(),
-                    random,
-                    probability,
-                    successors: vec![(transition.clone(), state.clone())],
-                    rewards: Vec::new(),
-                };
-                match actions
-                    .iter_mut()
-                    .find(|action| action.identity == identity)
-                {
-                    Some(action) => match action
-                        .draws
-                        .iter_mut()
-                        .find(|candidate| candidate.transition == *transition)
-                    {
-                        Some(existing) => existing
-                            .successors
-                            .push((transition.clone(), state.clone())),
-                        None => action.draws.push(draw),
-                    },
-                    None => actions.push(Action {
-                        identity,
-                        draws: vec![draw],
-                    }),
+                Err(ActionDerivationError) => {
+                    denied = Some(ExpansionStop {
+                        cause: CatalogCode::new(
+                            "runtime_invariant",
+                            "established-invariant-broken",
+                        ),
+                        limit: None,
+                    });
+                    Control::Stop
                 }
-                Control::Continue
-            }
+            },
             Event::Undetermined {
                 transition,
                 clause,

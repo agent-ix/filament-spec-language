@@ -2305,170 +2305,197 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         self.within_max_clocks(post)?;
         let mut steps = Vec::new();
         for instance in self.instances(&vector, state) {
-            if !self.bits_follow(&vector, &instance, state, post) {
+            if let Some(step) =
+                self.guarded_step_for_candidate(&vector, &instance, state, invocation, post)?
+            {
+                steps.push(step);
+            }
+        }
+        Ok(steps)
+    }
+
+    /// Derive one admitted transition's timed guard, reset, carry and task
+    /// metadata. Both full expansions and candidate replay use this path.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    fn guarded_step_for_candidate(
+        &self,
+        vector: &super::frames::EnabledVector,
+        instance: &[(usize, usize)],
+        state: &ModelSimState,
+        transition: &ModelTransition,
+        post: &ModelSimState,
+    ) -> Result<Option<GuardedStep>, TimedStop> {
+        if !self.bits_follow(vector, instance, state, post) {
+            return Ok(None);
+        }
+        let transition = self
+            .instance_transition(transition, instance)
+            .ok_or_else(|| stop(BROKEN))?;
+        let task_releases = self.task_releases_for(transition.operation())?;
+        let mut parts = vec![Vec::new()];
+        let mut guards = Vec::new();
+        for guard in self.model.into_iter().flat_map(|model| model.guards()) {
+            let operation = guard.operation();
+            if operation.declaring != vector.declaring
+                || operation.declaration.name() != vector.name
+            {
                 continue;
             }
-            let transition = self
-                .instance_transition(invocation, &instance)
-                .ok_or_else(|| stop(BROKEN))?;
-            let task_releases = self.task_releases_for(transition.operation())?;
-            let mut parts = vec![Vec::new()];
-            let mut guards = Vec::new();
-            for guard in self.model.into_iter().flat_map(|model| model.guards()) {
-                let operation = guard.operation();
-                if operation.declaring != vector.declaring
-                    || operation.declaration.name() != vector.name
+            guards.push(guard.clause().to_owned());
+            let mut clause_parts = Vec::new();
+            for part in guard.parts() {
+                if !self.presences_hold(state, &vector.receiver, part.presences().iter().copied())
+                    || !self.element_presences_hold(
+                        state,
+                        &vector.receiver,
+                        part.element_presences(),
+                    )
                 {
                     continue;
                 }
-                guards.push(guard.clause().to_owned());
-                let mut clause_parts = Vec::new();
-                for part in guard.parts() {
-                    if !self.presences_hold(state, receiver, part.presences().iter().copied())
-                        || !self.element_presences_hold(state, receiver, part.element_presences())
-                    {
-                        continue;
-                    }
-                    let data = match (part.data(), self.elements(state, receiver, part.elements()))
-                    {
-                        (None, _) => true,
-                        (Some(_), None) => false,
-                        (Some(data), Some(elements)) => {
-                            self.about_one(state, data, receiver, elements, || TimedSite::Guard {
+                let data = match (
+                    part.data(),
+                    self.elements(state, &vector.receiver, part.elements()),
+                ) {
+                    (None, _) => true,
+                    (Some(_), None) => false,
+                    (Some(data), Some(elements)) => {
+                        self.about_one(state, data, &vector.receiver, elements, || {
+                            TimedSite::Guard {
                                 clause: guard.clause().to_owned(),
-                            })?
-                        }
-                    };
-                    if data {
-                        let Some(base) = self.bound(state, receiver, part.clocks(), &instance)?
-                        else {
-                            continue;
-                        };
-                        clause_parts.extend(self.instantiated(
-                            state,
-                            receiver,
-                            part.families(),
-                            base,
-                            &|| TimedSite::Guard {
-                                clause: guard.clause().to_owned(),
-                            },
-                        )?);
+                            }
+                        })?
                     }
-                }
-                parts = parts
-                    .iter()
-                    .flat_map(|left| {
-                        clause_parts
-                            .iter()
-                            .map(move |right| left.iter().chain(right).cloned().collect::<Vec<_>>())
-                    })
-                    .collect();
-            }
-
-            let mut resets = Vec::new();
-            let mut carries = self.written(receiver, post, &mut resets);
-            let (whole, unwritten) = (resets.len(), {
-                self.matched(receiver, state, post, &mut resets, &mut carries);
-                resets.len()
-            });
-            for (clause, reset) in self
-                .model()
-                .resets()
-                .iter()
-                .filter(|resets| {
-                    resets.operation().declaring == vector.declaring
-                        && resets.operation().declaration.name() == vector.name
-                })
-                .flat_map(|resets| resets.resets().iter().map(|reset| (resets.clause(), reset)))
-            {
-                let Some(selection) = reset.selection() else {
-                    let place = match reset.parameter() {
-                        Some(parameter) => instance
-                            .iter()
-                            .find(|(position, _)| *position == parameter)
-                            .map(|(_, place)| *place)
-                            .filter(|place| {
-                                self.places
-                                    .get(*place)
-                                    .is_some_and(|held| held.clock == reset.clock())
-                            }),
-                        None if !reset.slots().is_empty() => {
-                            self.place_at(receiver, reset.clock(), reset.slots())
-                        }
-                        None => self.place(receiver, reset.clock()),
-                    };
-                    if let Some(place) = place {
-                        resets.push((place, reset.value().clone()));
-                    }
-                    continue;
                 };
-                for slot in 0_u64.. {
-                    let Some(place) = self.place_at(receiver, reset.clock(), &[slot]) else {
-                        break;
-                    };
-                    let binding = ElementBinding::new(
-                        selection.name().to_owned(),
-                        selection.path().to_vec(),
-                        SlotRef::Held(slot),
-                    );
-                    let Some(elements) =
-                        self.elements(post, receiver, std::slice::from_ref(&binding))
+                if data {
+                    let Some(base) =
+                        self.bound(state, &vector.receiver, part.clocks(), instance)?
                     else {
                         continue;
                     };
-                    if selection.presence_condition()
-                        && !self
-                            .places
-                            .get(place)
-                            .is_some_and(|held| self.live(held, post))
-                    {
-                        continue;
-                    }
-                    let selected = match selection.predicate() {
-                        None => true,
-                        Some(predicate) => {
-                            self.about_one(post, predicate, receiver, elements, || {
-                                TimedSite::Reset {
-                                    clause: clause.to_owned(),
-                                }
-                            })?
-                        }
-                    };
-                    if selected {
-                        resets.push((place, reset.value().clone()));
-                    }
+                    clause_parts.extend(self.instantiated(
+                        state,
+                        &vector.receiver,
+                        part.families(),
+                        base,
+                        &|| TimedSite::Guard {
+                            clause: guard.clause().to_owned(),
+                        },
+                    )?);
                 }
             }
-            let writes: Vec<usize> = resets[..whole]
+            parts = parts
                 .iter()
-                .chain(&resets[unwritten..])
-                .map(|(place, _)| *place)
+                .flat_map(|left| {
+                    clause_parts
+                        .iter()
+                        .map(move |right| left.iter().chain(right).cloned().collect::<Vec<_>>())
+                })
                 .collect();
-            if !self.slot_bits_follow(state, post, &writes) {
+        }
+
+        let mut resets = Vec::new();
+        let mut carries = self.written(&vector.receiver, post, &mut resets);
+        let (whole, unwritten) = (resets.len(), {
+            self.matched(&vector.receiver, state, post, &mut resets, &mut carries);
+            resets.len()
+        });
+        for (clause, reset) in self
+            .model()
+            .resets()
+            .iter()
+            .filter(|resets| {
+                resets.operation().declaring == vector.declaring
+                    && resets.operation().declaration.name() == vector.name
+            })
+            .flat_map(|resets| resets.resets().iter().map(|reset| (resets.clause(), reset)))
+        {
+            let Some(selection) = reset.selection() else {
+                let place = match reset.parameter() {
+                    Some(parameter) => instance
+                        .iter()
+                        .find(|(position, _)| *position == parameter)
+                        .map(|(_, place)| *place)
+                        .filter(|place| {
+                            self.places
+                                .get(*place)
+                                .is_some_and(|held| held.clock == reset.clock())
+                        }),
+                    None if !reset.slots().is_empty() => {
+                        self.place_at(&vector.receiver, reset.clock(), reset.slots())
+                    }
+                    None => self.place(&vector.receiver, reset.clock()),
+                };
+                if let Some(place) = place {
+                    resets.push((place, reset.value().clone()));
+                }
                 continue;
-            }
-            for (place, clock) in self.places.iter().enumerate() {
-                if !self.live(clock, state)
-                    && self.live(clock, post)
-                    && resets.iter().all(|(reset, _)| *reset != place)
-                    && carries.iter().all(|(carried, _)| *carried != place)
+            };
+            for slot in 0_u64.. {
+                let Some(place) = self.place_at(&vector.receiver, reset.clock(), &[slot]) else {
+                    break;
+                };
+                let binding = ElementBinding::new(
+                    selection.name().to_owned(),
+                    selection.path().to_vec(),
+                    SlotRef::Held(slot),
+                );
+                let Some(elements) =
+                    self.elements(post, &vector.receiver, std::slice::from_ref(&binding))
+                else {
+                    continue;
+                };
+                if selection.presence_condition()
+                    && !self
+                        .places
+                        .get(place)
+                        .is_some_and(|held| self.live(held, post))
                 {
-                    resets.push((place, zero()));
+                    continue;
+                }
+                let selected = match selection.predicate() {
+                    None => true,
+                    Some(predicate) => {
+                        self.about_one(post, predicate, &vector.receiver, elements, || {
+                            TimedSite::Reset {
+                                clause: clause.to_owned(),
+                            }
+                        })?
+                    }
+                };
+                if selected {
+                    resets.push((place, reset.value().clone()));
                 }
             }
-            steps.push(GuardedStep {
-                transition: transition.clone(),
-                receiver: receiver.clone(),
-                operation: vector.operation.clone(),
-                post: post.clone(),
-                parts,
-                resets,
-                carries,
-                guards,
-                task_releases,
-            });
         }
-        Ok(steps)
+        let writes: Vec<usize> = resets[..whole]
+            .iter()
+            .chain(&resets[unwritten..])
+            .map(|(place, _)| *place)
+            .collect();
+        if !self.slot_bits_follow(state, post, &writes) {
+            return Ok(None);
+        }
+        for (place, clock) in self.places.iter().enumerate() {
+            if !self.live(clock, state)
+                && self.live(clock, post)
+                && resets.iter().all(|(reset, _)| *reset != place)
+                && carries.iter().all(|(carried, _)| *carried != place)
+            {
+                resets.push((place, zero()));
+            }
+        }
+        Ok(Some(GuardedStep {
+            transition,
+            receiver: vector.receiver.clone(),
+            operation: vector.operation.clone(),
+            post: post.clone(),
+            parts,
+            resets,
+            carries,
+            guards,
+            task_releases,
+        }))
     }
 
     #[implements("FR-231-AC-1")]
@@ -2508,204 +2535,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 };
                 self.within_max_clocks(post)?;
                 for instance in &instances {
-                    if !self.bits_follow(&vector, instance, state, post) {
-                        continue;
-                    }
-                    let transition = &self
-                        .instance_transition(transition, instance)
-                        .ok_or_else(|| stop(BROKEN))?;
-                    let task_releases = self.task_releases_for(transition.operation())?;
-                    let mut parts = vec![Vec::new()];
-                    let mut guards = Vec::new();
-                    for guard in self.model.into_iter().flat_map(|model| model.guards()) {
-                        let operation = guard.operation();
-                        if operation.declaring != vector.declaring
-                            || operation.declaration.name() != vector.name
-                        {
-                            continue;
-                        }
-                        guards.push(guard.clause().to_owned());
-                        let mut clause_parts = Vec::new();
-                        for part in guard.parts() {
-                            if !self.presences_hold(
-                                state,
-                                &vector.receiver,
-                                part.presences().iter().copied(),
-                            ) || !self.element_presences_hold(
-                                state,
-                                &vector.receiver,
-                                part.element_presences(),
-                            ) {
-                                continue;
-                            }
-                            let data = match (
-                                part.data(),
-                                self.elements(state, &vector.receiver, part.elements()),
-                            ) {
-                                (None, _) => true,
-                                // A part reading a slot the collection does not
-                                // hold is not enabled.
-                                (Some(_), None) => false,
-                                (Some(data), Some(elements)) => {
-                                    self.about_one(state, data, &vector.receiver, elements, || {
-                                        TimedSite::Guard {
-                                            clause: guard.clause().to_owned(),
-                                        }
-                                    })?
-                                }
-                            };
-                            if data {
-                                // A part reading a `Clock` parameter bound to a
-                                // place of another clock is not this instance's.
-                                let Some(base) =
-                                    self.bound(state, &vector.receiver, part.clocks(), instance)?
-                                else {
-                                    continue;
-                                };
-                                clause_parts.extend(self.instantiated(
-                                    state,
-                                    &vector.receiver,
-                                    part.families(),
-                                    base,
-                                    &|| TimedSite::Guard {
-                                        clause: guard.clause().to_owned(),
-                                    },
-                                )?);
-                            }
-                        }
-                        parts = parts
-                            .iter()
-                            .flat_map(|left| {
-                                clause_parts.iter().map(move |right| {
-                                    left.iter().chain(right).cloned().collect::<Vec<_>>()
-                                })
-                            })
-                            .collect();
-                    }
-                    // The clocks the step carries with their elements and the
-                    // fresh elements' zeros first: a reset of the post-state
-                    // then writes the element the post-state holds.
-                    let mut resets: Vec<(usize, Rational)> = Vec::new();
-                    let mut carries = self.written(&vector.receiver, post, &mut resets);
-                    // The fresh elements a frame enumerates are no write.
-                    let (whole, unwritten) = (resets.len(), {
-                        self.matched(&vector.receiver, state, post, &mut resets, &mut carries);
-                        resets.len()
-                    });
-                    for (clause, reset) in self
-                        .model()
-                        .resets()
-                        .iter()
-                        .filter(|resets| {
-                            resets.operation().declaring == vector.declaring
-                                && resets.operation().declaration.name() == vector.name
-                        })
-                        .flat_map(|resets| {
-                            resets.resets().iter().map(|reset| (resets.clause(), reset))
-                        })
+                    if let Some(step) =
+                        self.guarded_step_for_candidate(&vector, instance, state, transition, post)?
                     {
-                        let Some(selection) = reset.selection() else {
-                            let place = match reset.parameter() {
-                                Some(parameter) => instance
-                                    .iter()
-                                    .find(|(position, _)| *position == parameter)
-                                    .map(|(_, place)| *place)
-                                    .filter(|place| {
-                                        self.places
-                                            .get(*place)
-                                            .is_some_and(|held| held.clock == reset.clock())
-                                    }),
-                                None if !reset.slots().is_empty() => {
-                                    self.place_at(&vector.receiver, reset.clock(), reset.slots())
-                                }
-                                None => self.place(&vector.receiver, reset.clock()),
-                            };
-                            if let Some(place) = place {
-                                resets.push((place, reset.value().clone()));
-                            }
-                            continue;
-                        };
-                        // Each slot the post-state holds whose element the
-                        // selection's predicate admits: the postcondition reads
-                        // the collection the step leaves.
-                        for slot in 0_u64.. {
-                            let Some(place) =
-                                self.place_at(&vector.receiver, reset.clock(), &[slot])
-                            else {
-                                break;
-                            };
-                            let binding = ElementBinding::new(
-                                selection.name().to_owned(),
-                                selection.path().to_vec(),
-                                SlotRef::Held(slot),
-                            );
-                            let Some(elements) = self.elements(
-                                post,
-                                &vector.receiver,
-                                std::slice::from_ref(&binding),
-                            ) else {
-                                continue;
-                            };
-                            // `present(e) implies e = c` resets the elements
-                            // present in the post-state alone: an absent
-                            // element is no write and stays absent (FSpec
-                            // FR-322 `SD-02`).
-                            if selection.presence_condition()
-                                && !self
-                                    .places
-                                    .get(place)
-                                    .is_some_and(|held| self.live(held, post))
-                            {
-                                continue;
-                            }
-                            let selected = match selection.predicate() {
-                                None => true,
-                                Some(predicate) => self.about_one(
-                                    post,
-                                    predicate,
-                                    &vector.receiver,
-                                    elements,
-                                    || TimedSite::Reset {
-                                        clause: clause.to_owned(),
-                                    },
-                                )?,
-                            };
-                            if selected {
-                                resets.push((place, reset.value().clone()));
-                            }
-                        }
+                        steps.push(step);
                     }
-                    let writes: Vec<usize> = resets[..whole]
-                        .iter()
-                        .chain(&resets[unwritten..])
-                        .map(|(place, _)| *place)
-                        .collect();
-                    if !self.slot_bits_follow(state, post, &writes) {
-                        continue;
-                    }
-                    // A clock whose object or slot the step makes live takes
-                    // the constant of its write, 0 when the step writes none
-                    // (FSpec FR-181 "Timed subjects").
-                    for (place, clock) in self.places.iter().enumerate() {
-                        if !self.live(clock, state)
-                            && self.live(clock, post)
-                            && resets.iter().all(|(reset, _)| *reset != place)
-                            && carries.iter().all(|(carried, _)| *carried != place)
-                        {
-                            resets.push((place, zero()));
-                        }
-                    }
-                    steps.push(GuardedStep {
-                        transition: transition.clone(),
-                        receiver: vector.receiver.clone(),
-                        operation: vector.operation.clone(),
-                        post: post.clone(),
-                        parts,
-                        resets,
-                        carries,
-                        guards,
-                        task_releases,
-                    });
                 }
             }
         }

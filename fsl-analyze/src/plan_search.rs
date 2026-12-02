@@ -19,7 +19,7 @@ pub mod replay;
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, CancelCause, Integer, LimitKind, Rational};
+use filament_exact::{Cancel, CancelCause, LimitKind, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     Action, Draw, ModelFinding, ModelSimState, ModelSystem, ScheduledIdentity,
@@ -1758,66 +1758,19 @@ impl<R: PlanRules> Search<'_, '_, R> {
                         arguments,
                         state,
                         ..
-                    } => {
-                        let mut positions = system
-                            .random_parameter_positions(transition.operation())
-                            .collect::<Vec<_>>();
-                        positions.sort_unstable();
-                        let mut probability = Rational::from_integer(Integer::one());
-                        let mut random = Vec::with_capacity(positions.len());
-                        let mut scheduled_arguments =
-                            Vec::with_capacity(arguments.len().saturating_sub(positions.len()));
-                        for (position, value) in arguments.iter().enumerate() {
-                            if positions.binary_search(&position).is_ok() {
-                                let Some(mass) = system.random_value_probability(
-                                    transition.operation(),
-                                    position,
-                                    value,
-                                ) else {
-                                    stopped = Some(Stop::Error(PlanSearchError::ReplayRejected(
-                                        "a native random value is absent from its checked support",
-                                    )));
-                                    return Control::Stop;
-                                };
-                                probability = probability.mul(&mass);
-                                random.push(value.clone());
-                            } else {
-                                scheduled_arguments.push(value.clone());
-                            }
+                    } => match distribution::derive_action(
+                        system, transition, receiver, arguments, state,
+                    ) {
+                        Ok(action) => {
+                            distribution::group_action(&mut actions, action);
+                            Ok(())
                         }
-                        let identity = ScheduledIdentity {
-                            operation: transition.operation().to_owned(),
-                            receiver: receiver.clone(),
-                            arguments: scheduled_arguments,
-                        };
-                        let draw = Draw {
-                            transition: transition.clone(),
-                            random,
-                            probability,
-                            successors: vec![(transition.clone(), state.clone())],
-                            rewards: Vec::new(),
-                        };
-                        match actions
-                            .iter_mut()
-                            .find(|action| action.identity == identity)
-                        {
-                            Some(action) => match action
-                                .draws
-                                .iter_mut()
-                                .find(|candidate| candidate.transition == *transition)
-                            {
-                                Some(existing) => existing
-                                    .successors
-                                    .push((transition.clone(), state.clone())),
-                                None => action.draws.push(draw),
-                            },
-                            None => actions.push(Action {
-                                identity,
-                                draws: vec![draw],
-                            }),
+                        Err(distribution::ActionDerivationError) => {
+                            Err(Stop::Error(PlanSearchError::ReplayRejected(
+                                "a native random value is absent from its checked support",
+                            )))
                         }
-                        Ok(())
-                    }
+                    },
                     Event::Disabled(_) => Ok(()),
                     Event::Undetermined {
                         outcome, clause, ..
