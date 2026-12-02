@@ -518,11 +518,17 @@ fn settle_fixed_point(
                 break;
             }
             if !group.cyclic {
-                let label = labels.first().copied().unwrap_or(ItemLabel::Absent);
-                if label == ItemLabel::Proved {
+                if labels.first() == Some(&ItemLabel::Proved) {
                     continue;
                 }
                 let outcome = outcomes.first().ok_or(SettleRefusal::Mismatch)?;
+                let result = match outcome.value {
+                    SlotValue::Label(label) => crate::proof_result::PremiseOutcome::Label(label),
+                    SlotValue::Supplied | SlotValue::Absent => {
+                        crate::proof_result::PremiseOutcome::Absent
+                    }
+                    SlotValue::Assumption => crate::proof_result::PremiseOutcome::Assumption,
+                };
                 terminal_outcome = Some((
                     PlannerValue::Inconclusive,
                     Some(PlannerCause::Inconclusive(
@@ -531,7 +537,7 @@ fn settle_fixed_point(
                                 round.results.first().ok_or(SettleRefusal::Mismatch)?.slot,
                             )
                             .unwrap_or(u64::MAX),
-                            result: outcome.value.premise_outcome(),
+                            result,
                         },
                     )),
                 ));

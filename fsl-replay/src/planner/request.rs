@@ -864,8 +864,7 @@ fn admit_fixed_point(
                 break;
             }
             if !layout.cyclic {
-                let label = round_labels.first().copied().unwrap_or(ItemLabel::Absent);
-                if label == ItemLabel::Proved {
+                if round_labels.first() == Some(&ItemLabel::Proved) {
                     global_proved.insert(layout.slots[0]);
                 } else {
                     group_terminal = true;
@@ -922,7 +921,7 @@ fn source_sccs(declaration: &PlannerDeclaration) -> Result<Vec<SourceScc>, Fault
         };
         let assumptions = source_assumptions(base)
             .map_err(|_| Fault::invalid(format!("/slots/{slot_index}/identity")))?;
-        let mut peers = successors
+        let peers = successors
             .get_mut(row)
             .ok_or_else(|| Fault::invalid("/item/node".to_owned()))?;
         for assumption in assumptions {
@@ -1101,7 +1100,7 @@ fn validate_fixed_point_candidate(
     if base_identity != candidate_identity {
         return Err(Fault::invalid(pointer));
     }
-    let assumptions = |subject: &Value| -> Result<BTreeSet<Value>, Fault> {
+    let assumptions = |subject: &Value| -> Result<BTreeSet<u64>, Fault> {
         let Some(value) = subject.get("assumptions") else {
             return Ok(BTreeSet::new());
         };
@@ -1109,7 +1108,11 @@ fn validate_fixed_point_candidate(
             .as_array()
             .ok_or_else(|| Fault::invalid(pointer.clone()))?
             .iter()
-            .cloned()
+            .map(|value| {
+                value
+                    .as_u64()
+                    .ok_or_else(|| Fault::invalid(pointer.clone()))
+            })
             .collect())
     };
     let authorized = assumptions(&base_subject)?;
