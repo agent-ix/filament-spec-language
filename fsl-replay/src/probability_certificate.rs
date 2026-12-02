@@ -372,6 +372,9 @@ pub fn digital_probability_product_key(
         elapsed,
         window,
     } = input;
+    // A residual monitor member can be deep; it is moved, never copied or
+    // dropped by recursion (QSL-3996).
+    let monitor = HeldMember(monitor);
     let claim_clocks = usize::from(deadline.is_some())
         + usize::from(elapsed.is_some())
         + usize::from(window.is_some());
@@ -448,17 +451,33 @@ pub fn digital_probability_product_key(
             tail.tag()
         ]
     ]);
-    let product = json!([
-        "filament.probability-product-key/v1",
-        binding,
-        null,
-        null,
+    let mut monitor = monitor;
+    let monitor = monitor.0.take();
+    let product = Value::Array(vec![
+        json!("filament.probability-product-key/v1"),
+        binding.unwrap_or(Value::Null),
+        Value::Null,
+        Value::Null,
         model,
-        monitor,
-        accumulator,
-        pending
+        monitor.unwrap_or(Value::Null),
+        accumulator.unwrap_or(Value::Null),
+        pending.unwrap_or(Value::Null),
     ]);
-    canonical_json(&product).map(ProbabilityProductKey)
+    let key = canonical_json(&product).map(ProbabilityProductKey);
+    quire_canonical::drop_value(product);
+    key
+}
+
+/// A monitor member held until it is moved into the key, dropped from a heap
+/// stack when an early refusal leaves it behind.
+struct HeldMember(Option<Value>);
+
+impl Drop for HeldMember {
+    fn drop(&mut self) {
+        if let Some(member) = self.0.take() {
+            quire_canonical::drop_value(member);
+        }
+    }
 }
 
 fn canonical_json(value: &Value) -> Result<Vec<u8>, ExactProbabilityGraphError> {
@@ -3019,6 +3038,9 @@ fn rejected(
 fn rational(value: i64) -> Rational {
     Rational::from_integer(Integer::from(value))
 }
+
+#[cfg(test)]
+mod deep_monitor_tests;
 
 #[cfg(test)]
 mod tests {

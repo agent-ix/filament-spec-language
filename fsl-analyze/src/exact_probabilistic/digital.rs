@@ -144,6 +144,70 @@ fn lattice_undefined(
     }
 }
 
+/// What [`probe_window_keys`] read: the two production key paths on one
+/// window state whose residual is `depth` levels deep.
+#[cfg(feature = "test-support")]
+#[derive(Debug)]
+pub struct WindowKeyProbe {
+    /// `Builder::check_window_key` on the state.
+    pub window_check: Result<(), ProductRefusal>,
+    /// `Builder::certificate_key` on the state: the key bytes.
+    pub key: Result<Vec<u8>, ProductRefusal>,
+    /// The bytes of the residual's `["window", residual]` monitor member,
+    /// written from `encode_bytes`; the key holds them when it is written.
+    pub member: Vec<u8>,
+}
+
+/// Key the first initial state of a window claim with a residual `depth`
+/// levels deep (`sorted`: in normal form; otherwise a refused member) through
+/// the builder's own `check_window_key` and `certificate_key`, so a test can
+/// run both on a small stack. The claim's formula must be
+/// `always[..] eventually[..]` (occurrences 0 and 1).
+#[cfg(feature = "test-support")]
+pub(super) fn probe_window_keys<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    timed: TimedSystem<'s, 'a>,
+    claim: &CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &'s Cancel,
+    depth: usize,
+    sorted: bool,
+) -> Result<WindowKeyProbe, ProductRefusal> {
+    let builder = configured(system, timed, claim, limits, cancel, None)?;
+    let into_refusal = |halt: Halt| match halt {
+        Halt::Refusal(refusal) => refusal,
+        Halt::Undefined(_) => fault("a-key-probe-reads-no-undefined-atom"),
+    };
+    let initial = builder
+        .timed
+        .initial()
+        .into_iter()
+        .next()
+        .ok_or_else(|| fault("a-key-probe-has-an-initial-state"))?;
+    let residual = residual::pending_chain(depth, sorted);
+    let member = residual::monitor_key_bytes(&residual);
+    let state = DState {
+        model: initial.discrete().clone(),
+        clocks: builder.digital(initial.clocks()).map_err(into_refusal)?,
+        corner: None,
+        deadline: None,
+        tail: Tail::Running,
+        tied: Vec::new(),
+        residual: Some(residual),
+        window: None,
+    };
+    let window_check = builder.check_window_key(&state, &[]).map_err(into_refusal);
+    let key = builder
+        .certificate_key(&state, 0, None, None)
+        .map(|key| key.as_bytes().to_vec())
+        .map_err(into_refusal);
+    Ok(WindowKeyProbe {
+        window_check,
+        key,
+        member,
+    })
+}
+
 #[implements(
     "FR-877-AC-7",
     "FR-877-AC-8",
@@ -2373,8 +2437,11 @@ impl<'c> Builder<'_, '_, 'c> {
                 ClockPlace::Integer(_) | ClockPlace::Saturated => 0,
             })
             .collect();
-        residual::read_key(self.formula()?, &residual::encode(residual), &classes)
-            .map(|_| ())
+        let formula = self.formula()?;
+        let member = residual::encode(residual);
+        let read = residual::read_key(formula, &member, &classes);
+        quire_canonical::drop_value(member);
+        read.map(|_| ())
             .map_err(|_| fault("a-window-key-reads-back-in-normal-form").into())
     }
 
@@ -2767,7 +2834,10 @@ impl<'c> Builder<'_, '_, 'c> {
             ]),
             _ => JsonValue::Null,
         });
-        let monitor = match &state.residual {
+        // The residual's monitor member is built last, after every step that can
+        // refuse, and handed to a consumer that drops it from a heap stack: a
+        // deep member is not stack-safe to drop (QSL-3996).
+        let with_residual = |monitor: Option<JsonValue>| match &state.residual {
             Some(residual) => Some(residual::monitor_key(residual)),
             None => monitor,
         };
@@ -2785,6 +2855,7 @@ impl<'c> Builder<'_, '_, 'c> {
             return Err(fault("a-region-key-has-no-tie-decision-state").into());
         }
         let key = if self.subdivisions == 1 {
+            let pending = self.tied_pending(&state.tied)?;
             digital_probability_product_key(DigitalProductKeyInput {
                 binding,
                 discrete,
@@ -2804,12 +2875,12 @@ impl<'c> Builder<'_, '_, 'c> {
                 tail,
                 monitor: match &window_key {
                     Some((monitor, _, _)) => Some(monitor.clone()),
-                    None => monitor,
+                    None => with_residual(monitor),
                 },
                 accumulator: window_key
                     .as_ref()
                     .map(|(_, accumulator, _)| accumulator.clone()),
-                pending: self.tied_pending(&state.tied)?,
+                pending,
                 elapsed: measure,
                 window: window_key.as_ref().map(|(_, _, clock)| *clock),
             })
@@ -2819,7 +2890,13 @@ impl<'c> Builder<'_, '_, 'c> {
             let (clocks, claim_clocks) =
                 self.region_places(clocks, deadline, measure, &obligations)?;
             self.check_window_key(state, &clocks)?;
-            RegionKey {
+            let pending = if self.lattice_elapsed || matches!(self.form, Form::WindowFormula { .. })
+            {
+                self.tied_pending(&state.tied)?
+            } else {
+                None
+            };
+            let mut key = RegionKey {
                 binding,
                 discrete,
                 unit,
@@ -2831,16 +2908,15 @@ impl<'c> Builder<'_, '_, 'c> {
                 clocks,
                 claim_clocks,
                 tail,
-                monitor,
+                monitor: with_residual(monitor),
                 accumulator: None,
-                pending: if self.lattice_elapsed || matches!(self.form, Form::WindowFormula { .. })
-                {
-                    self.tied_pending(&state.tied)?
-                } else {
-                    None
-                },
+                pending,
+            };
+            let encoded = key.encode();
+            if let Some(member) = key.monitor.take() {
+                quire_canonical::drop_value(member);
             }
-            .encode()
+            encoded
         }
         .map_err(|_| fault("certificate-timed-product-key-encodes"))?;
         Ok(key)
