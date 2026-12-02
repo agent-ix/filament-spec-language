@@ -5734,15 +5734,18 @@ fn replay_produced_witness(
 }
 
 /// Compare a concrete model successor with the model projection in its timed
-/// digital certificate key, or with the stored model key for an untimed state.
+/// digital certificate key, or with the stored model key for any other state.
 #[implements("FR-204-AC-56")]
 fn replay_model_state_matches(key: &crate::exact_probabilistic::ProbKey, actual: &[u8]) -> bool {
-    let Some(certificate_state) = &key.certificate_state else {
+    // The checker's own decoder of a digital timed key's model projection
+    // (ADR-038 RL-5). An untimed product's key is no timed key, and its
+    // stored model bytes are the successor's own state key.
+    let Some(model) = key
+        .certificate_state
+        .as_ref()
+        .and_then(fsl_replay::timed_certificate_model_state)
+    else {
         return key.model == actual;
-    };
-    // The checker's own decoder of the key's model projection (ADR-038 RL-5).
-    let Some(model) = fsl_replay::timed_certificate_model_state(certificate_state) else {
-        return false;
     };
     serde_json::from_slice::<serde_json::Value>(actual).is_ok_and(|actual| actual == model)
 }
