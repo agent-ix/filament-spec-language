@@ -147,7 +147,12 @@ fn predecessors(
     kernel::support_predecessors(product, reached, |_| true, &mut candidate.admission())
 }
 
-#[implements("FR-196-AC-16", "FR-196-AC-18", "FSpec-FR-725-AC-15")]
+#[implements(
+    "FR-196-AC-16",
+    "FR-196-AC-18",
+    "FSpec-FR-725-AC-15",
+    "FSpec-FR-421-AC-19"
+)]
 fn reset(
     system: &ModelSystem<'_>,
     part: &ConditionalPart,
@@ -278,9 +283,13 @@ fn reset(
     }
     let objective = match part.post.kind {
         crate::exact_probabilistic::ProductKind::Mdp => match output.certificate.optimization {
-            fsl_replay::LongRunOptimization::Minimum => UnboundedObjective::Min,
-            fsl_replay::LongRunOptimization::Maximum => UnboundedObjective::Max,
-            _ => return Err(ProbabilityDocumentError::OptimizationMismatch.into()),
+            fsl_replay::LongRunOptimization::Minimum
+            | fsl_replay::LongRunOptimization::WorkloadMinimum => UnboundedObjective::Min,
+            fsl_replay::LongRunOptimization::Maximum
+            | fsl_replay::LongRunOptimization::WorkloadMaximum => UnboundedObjective::Max,
+            fsl_replay::LongRunOptimization::Workload => {
+                return Err(ProbabilityDocumentError::OptimizationMismatch.into())
+            }
         },
         _ => return Err(ProbabilityDocumentError::OptimizationMismatch.into()),
     };
