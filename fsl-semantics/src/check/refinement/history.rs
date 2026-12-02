@@ -106,9 +106,12 @@ fn bounded(declared: &ValueType) -> bool {
 
 /// The qualified name an enum-typed row is written with, through `Option`.
 fn enum_name(written: &TypeForm) -> Option<&NameForm> {
-    match &written.head {
-        TypeFormHead::Name(name) => Some(name),
-        _ => written.arguments.first().and_then(enum_name),
+    let mut current = written;
+    loop {
+        match &current.head {
+            TypeFormHead::Name(name) => return Some(name),
+            _ => current = current.arguments.first()?,
+        }
     }
 }
 
@@ -434,6 +437,7 @@ mod stack_safe_history_tests {
     use super::*;
     use crate::small_stack::on_small_stack;
     use filament_exact::Integer;
+    use fsl_forms::BuiltinType;
     use ix_trace_rs::trace;
 
     /// The old recursive `bounded`.
@@ -618,6 +622,63 @@ mod stack_safe_history_tests {
                 .expect("the literal is a value of the deep option");
             let nodes = value.fold(|_, kids: &[usize]| 1 + kids.iter().sum::<usize>());
             assert_eq!(nodes, 20_001);
+        });
+    }
+
+    /// The old recursive `enum_name`.
+    fn enum_name_recursive(written: &TypeForm) -> Option<&NameForm> {
+        match &written.head {
+            TypeFormHead::Name(name) => Some(name),
+            _ => written.arguments.first().and_then(enum_name_recursive),
+        }
+    }
+
+    const SPAN: Span = Span { start: 0, end: 0 };
+
+    fn wrapped(leaf: TypeForm, layers: usize) -> TypeForm {
+        (0..layers).fold(leaf, |inner, _| {
+            TypeForm::builtin(BuiltinType::Option, SPAN).with_arguments(vec![inner])
+        })
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_enum_name_matches_recursive() {
+        let mut named = 0;
+        for leaf in [
+            TypeForm::name("Colour", SPAN),
+            TypeForm::builtin(BuiltinType::Integer, SPAN),
+            TypeForm::builtin(BuiltinType::Option, SPAN),
+            TypeForm::builtin(BuiltinType::Map, SPAN).with_arguments(vec![
+                TypeForm::builtin(BuiltinType::Integer, SPAN),
+                TypeForm::name("Second", SPAN),
+            ]),
+        ] {
+            for layers in 0..8 {
+                let form = wrapped(leaf.clone(), layers);
+                let new = enum_name(&form);
+                assert_eq!(
+                    format!("{new:?}"),
+                    format!("{:?}", enum_name_recursive(&form)),
+                    "{form:?}"
+                );
+                named += usize::from(new.is_some());
+            }
+        }
+        assert_eq!(named, 8);
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_enum_name_deep() {
+        on_small_stack(|| {
+            let form = wrapped(TypeForm::name("Colour", SPAN), 100_000);
+            assert_eq!(
+                enum_name(&form).map(|name| name.name.as_str()),
+                Some("Colour")
+            );
+            let none = wrapped(TypeForm::builtin(BuiltinType::Integer, SPAN), 100_000);
+            assert!(enum_name(&none).is_none());
         });
     }
 }
