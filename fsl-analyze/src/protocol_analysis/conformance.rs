@@ -1500,7 +1500,7 @@ fn every_behavior_result(
         max_live_instances: form.max_live_instances,
         limits: form.limits,
     };
-    let certificate = crate::model_check::protocol_certificate_request(
+    let Some(certificate) = crate::model_check::protocol_certificate_request(
         certificate_subject,
         &[],
         item,
@@ -1508,8 +1508,9 @@ fn every_behavior_result(
         form.max_messages,
         form.max_live_instances,
         None,
-    )
-    .expect("the admitted protocol item names its package");
+    ) else {
+        return internal_fault();
+    };
     let outcome = match crate::model_check::check_protocol(request, cancel) {
         Ok(outcome) => outcome,
         Err(_) => return internal_fault(),

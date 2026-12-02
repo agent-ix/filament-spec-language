@@ -24,9 +24,9 @@ use fsl_replay::shared_wire::{StateLocus, WireDefectKind};
 use fsl_replay::{
     evaluate_protocol_trace, settle_protocol_check, undefined_finding, CounterexampleKind,
     ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelStep,
-    ModelTraceSubject, ProtocolCertificateRequest, ProtocolTraceEnd, ProtocolTraceSubject,
-    ProtocolWire, QualifiedName, ReplayTargetMembers, RequestTargetWire, TemporalCounterexample,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    ModelTraceSubject, ProtocolTraceEnd, ProtocolTraceSubject, ProtocolWire, QualifiedName,
+    ReplayTargetMembers, RequestTargetWire, TemporalCounterexample, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{CheckedProtocol, TemporalClauseNode};
 use ix_trace_rs::implements;

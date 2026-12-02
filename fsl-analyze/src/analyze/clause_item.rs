@@ -31,10 +31,9 @@ use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::{
     replay_model_trace_with_temporal_selections, replay_protocol_trace_from_package,
     CertificateRequest, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelTraceReplayResult,
-    ModelTraceSubject, PackageReadRefusal, ProtocolCertificateRequest, ProtocolTraceSubject,
-    QualifiedName, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource,
-    ReplayTargetMembers, RequestTargetWire, StateEnvironment, TemporalCounterexample, Witness,
-    WitnessEnvelope, WitnessPacket,
+    ModelTraceSubject, PackageReadRefusal, ProtocolTraceSubject, QualifiedName, ReplayPackage,
+    ReplayRefusal, ReplayRequestWire, ReplaySource, ReplayTargetMembers, RequestTargetWire,
+    StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope, WitnessPacket,
 };
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
@@ -1478,7 +1477,9 @@ impl<'a> PackageProtocolWork<'a> {
                     max_live_instances: self.form.max_live_instances,
                     limits: self.form.limits,
                 };
-                let certificate = crate::model_check::protocol_certificate_request(certificate_subject, &[], make_item(), self.form.max_store_buffer, self.form.max_messages, self.form.max_live_instances, Some(&self.occurrence)).unwrap_or_else(|| unreachable!("the admitted protocol item names its package"));
+                let Some(certificate) = crate::model_check::protocol_certificate_request(certificate_subject, &[], make_item(), self.form.max_store_buffer, self.form.max_messages, self.form.max_live_instances, Some(&self.occurrence)) else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
                 let trace = ProtocolTraceSubject {
                     model: ModelTraceSubject {
                         timed: None,

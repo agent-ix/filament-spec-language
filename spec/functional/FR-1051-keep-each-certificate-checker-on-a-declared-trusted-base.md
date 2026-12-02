@@ -309,7 +309,7 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   refinement does not open and no certificate of it is accepted), and
   refuses a certificate that does not name the refinement of the claim it
   settles (FR-149-AC-12). O-9 otherwise stays as written, for the model
-  evaluator of the zone and protocol-closure checkers. The closure,
+  evaluator of the zone checkers. The model and protocol closure,
   SCC-components and SMT proof checkers read their model input, clause,
   letters and invariant name from the checked package: their request names
   the package and the item by its claim occurrence, and a clause the package
@@ -375,13 +375,13 @@ item a row already records raises the count and fails the check (AC-23).
 | P-12 | Producer call into checker | `contract_check.rs` | The operation-contract arm in `fsl-analyze` selects the claim, builds the target, enumerates declared and initial cases, evaluates each case and writes and reads its counterexample with the code its replay uses. On the package route and for refinement simulation items the producer writes the claim and the target itself, as data, and derives each step row's operation and each occurrence's extent with its own code; the package route reads the refinement rows with `PackageRefinement::read` (P-6) | QSL-3501 |
 | P-13 | Producer call into checker | `certificate/zone.rs` | Zone construction and DBM closure (`Zone::zero`, `Zone::from_matrix`), used by the zone producers to write certificates | QSL-3501 |
 | P-14 | Producer call into checker | `certificate/zone_certificate/task_check.rs` | The checker's task-product exploration and recomputed `task_product` member (`explore_task_product`, `recomputed_member`), re-exported at the `fsl-replay` crate root, whose only other callers are tests | QSL-3501 |
-| O-2 | Producer object | `model_check/replay.rs`, `certificate/zone_certificate.rs`, `certificate/closure.rs`, `certificate/smt.rs` | Counterexample replay and the zone checker read atoms through the producer's letters, and the reference-literal and timed replays step the producer's system. The closure, SCC-components, protocol-closure and SMT proof checkers read every atom through the letters the producer put in the request's model-check item | QSL-3501 |
+| O-2 | Producer object | `model_check/replay.rs`, `certificate/zone_certificate.rs` | Counterexample replay and the zone checker read atoms through the producer's letters, and the reference-literal and timed replays step the producer's system | QSL-3501 |
 | O-3 | Producer object | `outcome/counterexample.rs` | Task-product trace replay checks keys of the producer's own product object | QSL-3501 |
 | O-4 | Producer object | `model_check/refinement_replay.rs` | Refinement replay steps the systems the producer opened | QSL-3501 |
 | O-5 | Producer object | `model_check/hyper_replay.rs`, `model_check/finite_hyper_replay.rs`, `certificate/product.rs` | Hyper trace and match-witness replay take the producer's systems, letters and step matcher; model-relation replay takes its systems and evaluator; finite hyper replay decides with the producer's population, body closure and quantifier list; the package-hyper and model-relation closure requests carry the producer's evaluator | QSL-3501 |
 | O-6 | Producer object | `contract_check.rs` | The operation-contract replay reads the `ModelSystem` the producer opened through `self` | QSL-3501 |
 | O-8 | Producer object | `certificate/zone_certificate.rs` | `check_zone_certificate`, `check_state_graph_certificate` and `check_free_delay_zone_certificate` take the producer's `item_of` closure, which maps the certificate's obligation to the item identity the FR-245 identity check compares | QSL-3501 |
-| O-9 | Producer object | `certificate/closure.rs`, `certificate/smt.rs`, `certificate/zone_certificate.rs` | The zone, closure, SCC-components, protocol-closure and SMT proof checkers take the producer's model evaluator in the request's subject and evaluate the model's values with it | QSL-3501 |
+| O-9 | Producer object | `certificate/zone_certificate.rs` | The zone checkers take the producer's model evaluator in the request's subject and evaluate the model's values with it | QSL-3501 |
 
 ### Routes
 

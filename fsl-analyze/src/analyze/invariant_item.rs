@@ -85,8 +85,8 @@ pub(super) fn invariant_item<'a>(
         temporal_clock_selections: &[],
         subject: super::checked_model_subject(&subject(binding))?,
         item: fsl_replay::CheckItem::Invariant {
-            node: clause.node(),
-            claim: clause.claim(),
+            node: clause.node().clone(),
+            claim: clause.claim().clone(),
         },
         smt_encoding: form.smt_encoding.unwrap_or_default(),
     };
@@ -244,8 +244,8 @@ impl<'a> PackageInvariantSubject<'a> {
                 proof_bounds: self.form.proof_bounds.clone(),
             },
             item: fsl_replay::CheckItem::Invariant {
-                node: &self.clause.identity,
-                claim: &self.clause.claim,
+                node: self.clause.identity.clone(),
+                claim: self.clause.claim.clone(),
             },
             smt_encoding: self.form.smt_encoding.unwrap_or_default(),
         };

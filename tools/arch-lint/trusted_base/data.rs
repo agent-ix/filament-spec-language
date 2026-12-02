@@ -630,10 +630,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
                 "certificate/zone_certificate.rs",
                 &["fsl-replay/src/certificate/zone_certificate.rs"],
             ),
-            (
-                "certificate/closure.rs",
-                &["fsl-replay/src/certificate/closure.rs"],
-            ),
         ],
     ),
     row(
@@ -686,16 +682,10 @@ const EXCEPTIONS: &[ExceptionRow] = &[
     row(
         "O-9",
         Rule::ProducerObject,
-        &[
-            (
-                "certificate/closure.rs",
-                &["fsl-replay/src/certificate/closure.rs"],
-            ),
-            (
-                "certificate/zone_certificate.rs",
-                &["fsl-replay/src/certificate/zone_certificate.rs"],
-            ),
-        ],
+        &[(
+            "certificate/zone_certificate.rs",
+            &["fsl-replay/src/certificate/zone_certificate.rs"],
+        )],
     ),
 ];
 

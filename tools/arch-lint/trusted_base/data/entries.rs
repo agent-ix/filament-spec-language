@@ -803,18 +803,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         1,
     ),
     object(
-        "O-2",
-        "fsl_replay::certificate::closure::check_protocol_closure",
-        "ModelLetters",
-        1,
-    ),
-    object(
-        "O-2",
-        "fsl_replay::certificate::closure::check_protocol_components",
-        "ModelLetters",
-        1,
-    ),
-    object(
         "O-3",
         "fsl_replay::outcome::counterexample::replay_task_product_trace",
         "TaskProductSystem",
@@ -974,18 +962,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "O-8",
         "fsl_replay::certificate::zone_certificate::check_zone_certificate",
         "closure",
-        1,
-    ),
-    object(
-        "O-9",
-        "fsl_replay::certificate::closure::check_protocol_closure",
-        "ModelEvaluator",
-        1,
-    ),
-    object(
-        "O-9",
-        "fsl_replay::certificate::closure::check_protocol_components",
-        "ModelEvaluator",
         1,
     ),
     object(

@@ -931,7 +931,7 @@ pub fn derived_protocol_item<'a, S>(
         | (ObligationKind::RaceFreedom { models }, ItemKind::RaceFreedom) => models,
         (ObligationKind::ProtocolLoopInvariant { models, repeat }, ItemKind::LoopInvariant) => {
             if !matches!(item.request.item, ModelCheckItem::LoopInvariant { repeat: found } if found == *repeat)
-                || !matches!(item.certificate.item, ModelCheckItem::LoopInvariant { repeat: found } if found == *repeat)
+                || !matches!(item.certificate.item, fsl_replay::CheckItem::LoopInvariant { repeat: found } if found == *repeat)
             {
                 return Err(DerivedItemMismatch::OtherItem { index, kind });
             }
@@ -939,7 +939,7 @@ pub fn derived_protocol_item<'a, S>(
         }
         (ObligationKind::ProtocolLoopTermination { models, repeat }, ItemKind::LoopTermination) => {
             if !matches!(item.request.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat)
-                || !matches!(item.certificate.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat)
+                || !matches!(item.certificate.item, fsl_replay::CheckItem::LoopTermination { repeat: found } if found == *repeat)
             {
                 return Err(DerivedItemMismatch::OtherItem { index, kind });
             }
@@ -957,8 +957,23 @@ pub fn derived_protocol_item<'a, S>(
                     resolved.parallel == *parallel && resolved.model == *model
                 })
     };
+    let certificate_decides = matches!(
+        (&item.certificate.item, kind),
+        (
+            fsl_replay::CheckItem::DeadlockFreedom,
+            ItemKind::DeadlockFreedom
+        ) | (fsl_replay::CheckItem::RaceFreedom, ItemKind::RaceFreedom)
+            | (
+                fsl_replay::CheckItem::LoopInvariant { .. },
+                ItemKind::LoopInvariant
+            )
+            | (
+                fsl_replay::CheckItem::LoopTermination { .. },
+                ItemKind::LoopTermination
+            )
+    );
     if !decides(&item.request.item)
-        || !decides(&item.certificate.item)
+        || !certificate_decides
         || !over(&item.request.subject.memory)
         || !over(&item.certificate.subject.memory)
     {

@@ -373,6 +373,71 @@ fn a_protocol_clause_item_is_settled_by_en1_not_refused() {
 /// The claim's one atom, a predicate of the bound cell's `v`.
 pub(crate) struct CellV(pub(crate) fn(i64) -> bool);
 
+/// The checker reads the protocol claim from its package, so producer
+/// letters that call every state safe cannot certify `v = 0` after Fill
+/// changes it. The nonnegative invariant remains an honest control.
+#[trace("FR-1051-AC-4", "FR-338-AC-1")]
+#[test]
+fn protocol_closure_rejects_the_producers_lying_letters() {
+    let letters = CellV(|_| true);
+    for (formula, expected) in [
+        ("always holds(k.v = 0)", false),
+        ("always holds(k.v >= 0)", true),
+    ] {
+        let case = repaired_fill(formula);
+        let outcome = case.check("Fill", &letters);
+        let ModelCheckOutcome::Holds {
+            certificate: ProofCertificate::Closure(certificate),
+            ..
+        } = &outcome
+        else {
+            panic!("the producer's letters write a closure: {outcome:?}");
+        };
+        let request = fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("Fill"),
+            &case.temporal_clock_selections,
+            ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the source package names its clause");
+        let checked = check_protocol_closure(
+            &request,
+            certificate,
+            &ModelCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the package's own subject admits");
+        if expected {
+            assert_eq!(checked, TemporalCertificateCheck::Accepted);
+            assert_eq!(
+                case.record("Fill", &letters, &outcome).label,
+                ResultLabel::Proved
+            );
+        } else {
+            assert!(
+                matches!(
+                    checked,
+                    TemporalCertificateCheck::Rejected(CertificateRejection {
+                        rule: CertificateRule::BadState,
+                        ..
+                    })
+                ),
+                "{checked:?}"
+            );
+            assert_ne!(
+                case.record("Fill", &letters, &outcome).label,
+                ResultLabel::Proved
+            );
+        }
+    }
+}
+
 impl ModelLetters for CellV {
     crate::units::unguarded!();
 
