@@ -1737,8 +1737,8 @@ fn a_refused_guard_does_not_make_an_urgent_operation_look_disabled() {
     let body = rpc_unit(
         4,
         "function narrow using v(n: Integer): Int[0, 2] pure { n }\n\
-         pre RefusedWork using v on M::Call::work { narrow(self.phase + 1) >= 0 }\n\
-         urgent Prompt M::Call::work;",
+         pre RefusedSend using v on M::Call::send { narrow(self.phase + 3) >= 0 }\n\
+         urgent Prompt M::Call::send;",
     );
     let world = try_world_of_mode(
         rpc_document(true),
@@ -1747,7 +1747,7 @@ fn a_refused_guard_does_not_make_an_urgent_operation_look_disabled() {
         json!([{
             "key": "c",
             "type": ident("Call"),
-            "fields": initial_fields(json!({"phase": {"integer": "2"}})),
+            "fields": initial_fields(json!({})),
         }]),
         CheckMode::Kernel,
     )
