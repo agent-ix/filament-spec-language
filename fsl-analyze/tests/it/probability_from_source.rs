@@ -2691,18 +2691,20 @@ fn a_verdict_spells_its_bindings_and_instances() {
     }
 }
 
+const CENSORED_LATE_CLAIM: &str =
+    "probabilistic Late using ev on M over (m: M::Msg) under Even on origin \
+        with alpha 0.01, beta 0.01, indifference 0.01 \
+        { quantile 0.95 of (steps from holds(m.attempts = 0) \
+        until holds(m.delivered) within 1) <= 1 }";
+
 /// A source item's censored samples keep their declared one-step horizon and
 /// remain spellable witnesses; the item reports only the actual retention cap.
 #[trace("TC-3136", "FR-621-AC-15", "FSpec-FR-410-AC-7")]
 #[test]
 fn an_item_keeps_censored_witnesses_with_their_declared_horizon() {
-    let late = "probabilistic Late using ev on M over (m: M::Msg) under Even on origin \
-        with alpha 0.01, beta 0.01, indifference 0.01 \
-        { quantile 0.95 of (steps from holds(m.attempts = 0) \
-        until holds(m.delivered) within 1) <= 1 }";
     let document = run(
         "witness-omitted",
-        late,
+        CENSORED_LATE_CLAIM,
         json!([{"claim": "Late", "probabilistic": {
             "evidence": "statistical", "method": {"type": "okamoto"},
             "seed": "7", "max_witnesses": 2}}]),
@@ -2761,11 +2763,7 @@ fn an_item_notes_each_witness_its_verdict_omits() {
         settle_statistical, StatisticalLimits, StatisticalMethod, StatisticalOutcome, SubjectLimits,
     };
 
-    let late = "probabilistic Late using ev on M over (m: M::Msg) under Even on origin \
-        with alpha 0.01, beta 0.01, indifference 0.01 \
-        { quantile 0.95 of (steps from holds(m.attempts = 0) \
-        until holds(m.delivered) within 1) <= 1 }";
-    let world = World::new(&prob_world::link(late));
+    let world = World::new(&prob_world::link(CENSORED_LATE_CLAIM));
     let mut outcome = check_statistical(
         StatisticalRequest {
             workers: 1,
