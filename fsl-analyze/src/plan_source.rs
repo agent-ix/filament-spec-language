@@ -551,19 +551,17 @@ impl<'a> SourcePlan<'a> {
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn elapsed(&self, view: &PlanView<'_>) -> Option<Rational> {
         let time_source = self.plan.shape().time_source.as_ref()?;
-        Some(
-            view.steps
-                .iter()
-                .fold(Rational::from_integer(Integer::zero()), |sum, step| {
-                    let duration = match &time_source.source {
-                        fsl_semantics::source::TimeSourceKind::Dense => step.delay().clone(),
-                        fsl_semantics::source::TimeSourceKind::Tick { .. } => {
-                            self.timed.as_ref()?.tick_of(step.invocation().operation())
-                        }
-                    };
-                    sum.add(&duration)
-                }),
-        )
+        view.steps
+            .iter()
+            .try_fold(Rational::from_integer(Integer::zero()), |sum, step| {
+                let duration = match &time_source.source {
+                    fsl_semantics::source::TimeSourceKind::Dense => step.delay().clone(),
+                    fsl_semantics::source::TimeSourceKind::Tick { .. } => {
+                        self.timed.as_ref()?.tick_of(step.invocation().operation())
+                    }
+                };
+                Some(sum.add(&duration))
+            })
     }
 
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
