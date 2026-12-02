@@ -185,6 +185,12 @@ impl Builder<'_, '_, '_> {
         // Empty given windows leave one empty draw vector, as in an all-free
         // workload race; the row still chooses finite free delays.
         let sets: Vec<_> = free.iter().map(|(_, _, set)| set.clone()).collect();
+        let row_bytes = u64::try_from(free.len())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(u64::try_from(std::mem::size_of::<ClassDelta>()).unwrap_or(u64::MAX))
+            .saturating_add(
+                u64::try_from(std::mem::size_of::<Vec<ClassDelta>>()).unwrap_or(u64::MAX),
+            );
         let mut classes = chain.joint_bounded(&sets, |count| -> Step<()> {
             self.poll()?;
             if count >= self.max_states {
@@ -193,19 +199,33 @@ impl Builder<'_, '_, '_> {
                     self.max_states,
                 ));
             }
+            let retained = u64::try_from(count)
+                .unwrap_or(u64::MAX)
+                .saturating_add(1)
+                .saturating_mul(row_bytes);
+            if retained > self.max_working_bytes {
+                return Err(Self::stopped(
+                    ModelCheckLimit::CertificateMaxWorkingBytes,
+                    usize::try_from(self.max_working_bytes).unwrap_or(usize::MAX),
+                ));
+            }
             Ok(())
         })?;
         // Equal-valued policies retain the first choice. Prefer an attaining
         // integer delay before an open class, then the least class vector;
         // every class remains in the product (FR-204, canonical witnesses).
-        classes.sort_by_key(|row| {
-            let non_integer = row.iter().any(|class| {
+        let non_integer = |row: &[ClassDelta]| {
+            row.iter().any(|class| {
                 !chain
                     .region(class.steps as usize)
                     .and_then(|region| region.places().last().copied())
                     .is_some_and(|place| matches!(place, ClockPlace::Integer(_)))
-            });
-            (non_integer, row.clone())
+            })
+        };
+        classes.sort_by(|left, right| {
+            non_integer(left)
+                .cmp(&non_integer(right))
+                .then_with(|| left.cmp(right))
         });
         let representative = free[0].1.clone();
         let mut planned = Vec::new();
