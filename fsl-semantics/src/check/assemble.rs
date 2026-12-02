@@ -4850,7 +4850,7 @@ impl PackageDeclarations {
 
     #[implements("FR-091-AC-44")]
     #[implements("FR-104-AC-15")]
-    #[implements("FR-276-AC-2")]
+    #[implements("FR-276-AC-2", "FR-569-AC-11", "FR-531-AC-65")]
     fn assemble_with_execution_points_and_cancel_and_owners(
         package_name: String,
         unit: ParsedUnit,
@@ -4863,7 +4863,7 @@ impl PackageDeclarations {
         let SourceUnits {
             primary: source,
             sources,
-            source_owners,
+            mut source_owners,
         } = source_units;
         let source_order: Vec<SourceOwner> = sources.iter().map(SourceOwner::from).collect();
         let AssemblyRun {
@@ -4910,6 +4910,23 @@ impl PackageDeclarations {
             .map(|selection| (selection.alias.clone(), selection.span))
             .collect();
         let mut unit = Unit::new(forms, package_bearing, model_selection_spans);
+        if !unit.objects.is_empty() {
+            source_name_collisions(&unit, &selections, &mut errors);
+            if !errors.is_empty() {
+                return refuse(errors);
+            }
+            for object in &unit.objects {
+                let defining_source = source_owners
+                    .get(&object.name.name)
+                    .unwrap_or(&source)
+                    .clone();
+                for member in &object.members {
+                    if let fsl_forms::ObjectMemberForm::Population(population) = member {
+                        source_owners.insert(population.name.name.clone(), defining_source.clone());
+                    }
+                }
+            }
+        }
         // FR-393: retain the parsed timed forms through S2. FR-230 checks
         // their meaning, including the facet gate, at S3.
         let owner = SourceOwner::from(&source);
@@ -4935,7 +4952,6 @@ impl PackageDeclarations {
         // model, under the alias no `model` declaration can take.
         let mut source_object_identity_fields = BTreeMap::new();
         if !unit.objects.is_empty() {
-            source_name_collisions(&unit, &selections, &mut errors);
             if errors.is_empty() {
                 // An object type is visible only in the unit that declares
                 // it: each declaring unit gets its own source model.
@@ -5916,6 +5932,14 @@ impl PackageDeclarations {
                 .iter()
                 .map(|object| (object.name.name.clone(), object.name.span)),
         );
+        declared_type_spans.extend(unit.objects.iter().flat_map(|object| {
+            object.members.iter().filter_map(|member| match member {
+                fsl_forms::ObjectMemberForm::Population(population) => {
+                    Some((population.name.name.clone(), population.name.span))
+                }
+                _ => None,
+            })
+        }));
         declared_type_spans.extend(
             unit.aliases
                 .iter()

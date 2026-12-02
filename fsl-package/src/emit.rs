@@ -2368,6 +2368,7 @@ impl<'g> Candidate<'g> {
     /// `value`/`enum_value` node; on eligible nodes it is present exactly
     /// when the node has a `declaration` occurrence.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-569-AC-11", "FSpec-FR-322-AC-51")]
     fn declaration_matches_occurrences(&self) -> bool {
         // The `EnumValue` arm is not distinguished by any fixture today:
         // occurrence-recording never attaches a `Declaration`-role
@@ -2380,7 +2381,10 @@ impl<'g> Candidate<'g> {
         // `Declaration` occurrence to an enum-value node (for example while
         // building out a future enum-value declaration form), this arm is
         // what keeps that node refused instead of silently accepted.
-        let forced_absent = matches!(
+        let source_population = self.tag == CheckedNodeTag::Relation
+            && self.node.semantic_form() == "population"
+            && matches!(self.node.owner(), Some(Owner::Source(_)));
+        let forced_absent = (matches!(
             self.tag,
             CheckedNodeTag::Expression
                 | CheckedNodeTag::Relation
@@ -2391,7 +2395,8 @@ impl<'g> Candidate<'g> {
             || matches!(
                 CheckedNodeKind::decode(self.tag, self.node.semantic_form()),
                 Some(CheckedNodeKind::Value(ValueForm::EnumValue))
-            );
+            ))
+            && !source_population;
         let declared = !forced_absent
             && self
                 .occurrences
@@ -5677,6 +5682,50 @@ fn checked_dispatch_tables(
     Ok(rows)
 }
 
+/// Borrow only the final producer's explicitly dropped candidate identities.
+#[implements("FR-531-AC-65", "FR-531-AC-68")]
+fn original_omitted_use_keys<'a>(
+    candidates: &'a Candidates<'_>,
+    dropped: &HashSet<usize>,
+    budget: &mut UseEmissionBudget<'_>,
+) -> Result<Vec<&'a NodeKey>, EmitRefusal> {
+    use fsl_semantics::check::{SourceUseBudget, SourceUseLocus};
+    let locus = SourceUseLocus::Root(0);
+    budget.charge(
+        filament_contract_model::NativeJoinChargeKind::Work,
+        1,
+        locus,
+    )?;
+    let count = dropped.len();
+    count
+        .checked_mul(std::mem::size_of::<&NodeKey>())
+        .ok_or(EmitRefusal::UseLocationSizeOverflow { locus })?;
+    budget.metadata_items(count, locus)?;
+    let mut keys = Vec::new();
+    keys.try_reserve_exact(count)
+        .map_err(|source| EmitRefusal::UseLocationEntryAllocation {
+            additional: count as u128,
+            source,
+            locus,
+        })?;
+    for (position, candidate) in candidates.values().enumerate() {
+        budget.charge(
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )?;
+        if dropped.contains(&position) {
+            budget.charge(
+                filament_contract_model::NativeJoinChargeKind::Work,
+                1,
+                locus,
+            )?;
+            keys.push(&candidate.key);
+        }
+    }
+    Ok(keys)
+}
+
 /// Combine the independently retained producer decision families into the
 /// one FR-322 checked-term carrier.
 #[allow(
@@ -5701,6 +5750,7 @@ fn checked_term_data(
     canonical_keys: &[NodeKey],
     use_source_keys: &[NodeKey],
     timed_substitutions: &[(NodeKey, NodeKey)],
+    omitted_use_keys: &[&NodeKey],
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
     meter: &mut OutputMeter,
     use_budget: &mut impl use_locations::UseProducerBudget,
@@ -5738,6 +5788,7 @@ fn checked_term_data(
             canonical_keys,
             source_keys: use_source_keys,
             substitutions: timed_substitutions,
+            omitted_keys: omitted_use_keys,
             source_map,
             excluded_regions: excluded_use_regions,
         },
@@ -9961,6 +10012,11 @@ fn emit_package_nodes(
         &nodes,
         &equality_producer_identity_rows,
     )?;
+    let omitted_use_keys = if has_consuming_roots && !dropped.is_empty() {
+        original_omitted_use_keys(&candidates, &dropped, &mut use_budget)?
+    } else {
+        Vec::new()
+    };
     let mut checked_term_data = checked_term_data(
         graph,
         &emitted_node_ids,
@@ -9974,10 +10030,12 @@ fn emit_package_nodes(
         &canonical_keys,
         &use_source_keys,
         &timed_substitutions,
+        &omitted_use_keys,
         &regions,
         &mut meter,
         &mut use_budget,
     )?;
+    drop(omitted_use_keys);
     if value_validity.renumbering.renumbers() {
         let mut row_ids = emitted_node_ids.clone();
         row_ids.extend(

@@ -37,6 +37,7 @@ pub(super) struct UseGraph<'a> {
     pub canonical_keys: &'a [NodeKey],
     pub source_keys: &'a [NodeKey],
     pub substitutions: &'a [(NodeKey, NodeKey)],
+    pub omitted_keys: &'a [&'a NodeKey],
     pub source_map: &'a [CheckedSourceMapEntry],
     pub excluded_regions: &'a [CheckedSourceRegion],
 }
@@ -61,6 +62,7 @@ pub(super) fn checked_use_locations(
         canonical_keys,
         source_keys,
         substitutions,
+        omitted_keys,
         source_map,
         excluded_regions,
     } = graph_rows;
@@ -101,6 +103,13 @@ pub(super) fn checked_use_locations(
             .map_err(super::source_use_refusal)?;
         let index = canonical_position(&canonical, new, budget, locus)?;
         insert_canonical(&mut canonical, old, index, budget, locus)?;
+    }
+    for key in omitted_keys {
+        let locus = SourceUseLocus::Root(0);
+        let class = order
+            .class(key, budget, locus)
+            .map_err(super::source_use_refusal)?;
+        insert_omitted(&mut canonical, class, budget, locus)?;
     }
     let mut source_entries = Vec::new();
     for (index, source_key) in source_keys.iter().enumerate() {
@@ -148,7 +157,10 @@ pub(super) fn checked_use_locations(
         let class = order
             .class(root.declaration, budget, locus)
             .map_err(super::source_use_refusal)?;
-        let root_position = canonical_position(&canonical, class, budget, locus)?;
+        let Some(root_position) = published_position(&canonical, class, budget, locus)? else {
+            next_root = roots.next_root(budget).map_err(super::source_use_refusal)?;
+            continue;
+        };
         let declaration = &nodes[root_position].node_id;
         let root_key = canonical_classes[root_position];
         let claim = checked_occurrence(root.occurrence).ok_or(EmitRefusal::SourceMapInvariant)?;
@@ -319,36 +331,74 @@ fn excludes_region(
         && region.end <= candidate.end)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Publication {
+    Written(usize),
+    ExplicitlyOmitted,
+}
+
 /// Retain one native-key correspondence before allocating its map entry.
 #[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn insert_canonical(
-    index: &mut Vec<Option<usize>>,
+    index: &mut Vec<Option<Publication>>,
     key: usize,
     position: usize,
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
-) -> Result<Option<usize>, EmitRefusal> {
+) -> Result<Option<Publication>, EmitRefusal> {
     budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
     while index.len() <= key {
         budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
         reserve_slot(index, budget, locus)?;
         index.push(None);
     }
-    Ok(index[key].replace(position))
+    Ok(index[key].replace(Publication::Written(position)))
+}
+
+#[implements("FR-531-AC-65", "FR-531-AC-68")]
+fn insert_omitted(
+    index: &mut Vec<Option<Publication>>,
+    key: usize,
+    budget: &mut impl UseProducerBudget,
+    locus: SourceUseLocus,
+) -> Result<(), EmitRefusal> {
+    budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+    // A final written identity or its original timed alias is authoritative.
+    if index.get(key).copied().flatten().is_some() {
+        return Ok(());
+    }
+    while index.len() <= key {
+        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        reserve_slot(index, budget, locus)?;
+        index.push(None);
+    }
+    index[key] = Some(Publication::ExplicitlyOmitted);
+    Ok(())
+}
+
+#[implements("FR-531-AC-65", "FR-531-AC-68")]
+fn published_position(
+    index: &[Option<Publication>],
+    key: usize,
+    budget: &mut impl UseProducerBudget,
+    locus: SourceUseLocus,
+) -> Result<Option<usize>, EmitRefusal> {
+    budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+    match index.get(key).copied().flatten() {
+        Some(Publication::Written(position)) => Ok(Some(position)),
+        Some(Publication::ExplicitlyOmitted) => Ok(None),
+        None => Err(EmitRefusal::UseLocationInvariant { locus: Some(locus) }),
+    }
 }
 
 #[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn canonical_position(
-    index: &[Option<usize>],
+    index: &[Option<Publication>],
     key: usize,
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
 ) -> Result<usize, EmitRefusal> {
-    budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-    index
-        .get(key)
-        .copied()
-        .flatten()
+    published_position(index, key, budget, locus)?
         .ok_or(EmitRefusal::UseLocationInvariant { locus: Some(locus) })
 }
 
