@@ -3770,13 +3770,17 @@ fn a_timed_formula_reads_no_position_inside_a_delay_on_either_route() {
     //   its idle tail's stutters follow a positive delay, so after 4 ms.
     // - Invariant: the run ends in a time-lock at the 2 ms position, the
     //   last one it has, so none is stamped 4 ms: 0, refuted.
+    //
+    // A proof is the checker-accepted certificate's exact value 1; a
+    // refutation is the one path, `send` after its given delay, that misses
+    // the event with probability 1 (FR-204-AC-47).
     let exact_expected: Vec<_> = [
-        ("Eventually", "refuted"),
-        ("Always", "proved"),
-        ("Until", "refuted"),
-        ("Window", "refuted"),
-        ("AtHorizon", "proved"),
-        ("Invariant", "refuted"),
+        ("Eventually", "refuted violation path-set 1 send@5/1"),
+        ("Always", "proved certified 1/1"),
+        ("Until", "refuted violation path-set 1 send@5/1"),
+        ("Window", "refuted violation path-set 1 send@6/1"),
+        ("AtHorizon", "proved certified 1/1"),
+        ("Invariant", "refuted violation path-set 1 send@2/1"),
     ]
     .into_iter()
     .map(|(name, word)| (name, word.to_owned()))
@@ -3784,7 +3788,10 @@ fn a_timed_formula_reads_no_position_inside_a_delay_on_either_route() {
     assert_eq!(exact, exact_expected, "exact route");
 }
 
-/// The exact route's outcome word for the claim `name`.
+/// The exact route's outcome for the claim `name`, under a policy that
+/// settles `proved` only on a checker-certified proof: the result word, then
+/// for a proof its certification and exact value, and for a refutation its
+/// category, evidence form, path count and first step with its delay in ms.
 fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
     let item = fsl_analyze::analyze::exact_probabilistic_item(
         fsl_foundation::RequestIndex::new(0),
@@ -3807,16 +3814,46 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
         &engines,
         vec![item],
         &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
+        fsl_replay::CertificationPolicy::RequireCertified,
     )
     .remove(0);
-    let terminal = record.terminal().expect("a terminal record");
-    let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
-        .expect("the outcome serializes");
-    outcome["result"]
-        .as_str()
-        .expect("a result word")
-        .to_owned()
+    let outcome = serde_json::to_value(
+        record
+            .outcome_item(&world.package)
+            .expect("a terminal record")
+            .expect("the outcome item is written"),
+    )
+    .expect("the outcome serializes");
+    let text = |value: &serde_json::Value| value.as_str().expect("a string").to_owned();
+    let result = text(&outcome["result"]);
+    match result.as_str() {
+        "proved" => {
+            let value = &outcome["basis"]["value"];
+            format!(
+                "proved {} {}/{}",
+                text(&outcome["certification"]),
+                text(&value["numerator"]),
+                text(&value["denominator"])
+            )
+        }
+        "refuted" => {
+            let evidence = &outcome["counterexample"]["evidence"];
+            let paths = evidence["paths"].as_array().expect("paths");
+            let step = &paths[0][0];
+            let delay = &step["delay"];
+            let operation = text(&step["transition"]["operation"]);
+            format!(
+                "refuted {} {} {} {}@{}/{}",
+                text(&outcome["category"]),
+                text(&evidence["type"]),
+                paths.len(),
+                operation.rsplit('/').next().expect("a segment"),
+                text(&delay["numerator"]),
+                text(&delay["denominator"])
+            )
+        }
+        _ => result,
+    }
 }
 
 /// TC-709 step 5's fixtures: `send` moves `phase` 0 to 1 and, where `reply`
