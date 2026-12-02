@@ -21,9 +21,9 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    open_systems, replay_refinement_trace_retained, settle_refinement, settle_refinement_refusal,
-    AbstractInitial, RefinementTraceSettlement, SimulationCertificateRequest,
-    TemporalCounterexample,
+    open_systems, replay_refinement_trace, settle_refinement, settle_refinement_refusal,
+    AbstractInitial, RefinementReplayRequest, RefinementTraceSettlement,
+    SimulationCertificateRequest, TemporalCounterexample,
 };
 use fsl_semantics::check::{AbstractSide, Capability, CheckedRefinement, DeclarationFamily};
 use fsl_semantics::model::state::ModelState;
@@ -168,31 +168,30 @@ fn run(
     let Some(checked) = super::checked_subject(concrete, form.proof_bounds.clone()) else {
         return EngineReport::Refused(super::Refusal::Failed(super::items::BROKEN));
     };
-    let certified = SimulationCertificateRequest {
-        concrete: checked,
-        refinement: fsl_replay::RefinementRead::name(refinement).to_owned(),
-        abstract_initial: abstract_initial.clone(),
+    let replay_request = RefinementReplayRequest {
+        subject: SimulationCertificateRequest {
+            concrete: checked,
+            refinement: fsl_replay::RefinementRead::name(refinement).to_owned(),
+            abstract_initial: abstract_initial.clone(),
+        },
+        abstract_protocol_binding: None,
+        limits: form.limits,
+        retained: Some(retained),
     };
     // FR-630 "Outputs": the replay that reproduces a counterexample gives
     // the abstract image of each of its positions.
     let mut steps = None;
     let mut output = Ok(None);
     let replay = |payload: &TemporalCounterexample| {
-        let systems = open_systems(refinement, concrete, package, abstract_initial.clone())
-            .map_err(|_| {
-                fsl_replay::ReplayRefusal::Fault(InternalFault::new(
-                    "analyze",
-                    "the-refinement-subjects-reopen",
-                ))
-            })?;
-        let settled = replay_refinement_trace_retained(
-            refinement,
-            &systems,
-            payload,
-            &form.limits,
-            Some(retained),
-        )?;
+        let settled = replay_refinement_trace(&replay_request, payload)?;
         if let RefinementTraceSettlement::Reproduced { mapped, .. } = &settled {
+            let systems = open_systems(refinement, concrete, package, abstract_initial.clone())
+                .map_err(|_| {
+                    fsl_replay::ReplayRefusal::Fault(InternalFault::new(
+                        "analyze",
+                        "the-refinement-subjects-reopen",
+                    ))
+                })?;
             steps = Some(counterexample_steps(refinement, &systems, mapped)?);
             output = super::reference_output::refinement(
                 &systems,
@@ -204,7 +203,13 @@ fn run(
         }
         Ok(settled)
     };
-    let settled = settle_refinement(&outcome, &form.limits, &certified, cancel, replay);
+    let settled = settle_refinement(
+        &outcome,
+        &form.limits,
+        &replay_request.subject,
+        cancel,
+        replay,
+    );
     match output {
         Ok(output) => EngineReport::Refinement(Box::new(settled.record), steps, output),
         Err(cause) => EngineReport::Refused(cause),

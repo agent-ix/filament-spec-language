@@ -20,11 +20,9 @@
 //! be taken by no loop step, and the loop is `Divergence` when every step is
 //! a `stutter`, `AbstractUnfair` otherwise.
 //!
-//! What this does not do yet: the facade around it that recompiles the
-//! packages and resolves the refinement node by its identity. The recompile is
-//! blocked on S4 emitting a refinement, which today is refused as not
-//! emitted, so a refinement unit does not compile through the replay request;
-//! the caller passes the systems of an already-checked package.
+//! Checked-package entries resolve the declaration and open both subjects
+//! from their retained checked owner. Byte provisioning and recompilation
+//! belong to the separate request facade.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,7 +32,6 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{Constraint, Identity, Strength};
 use fsl_eval::simulation::model::{ClockValuation, ModelFinding, TimedSystem};
 use fsl_eval::simulation::{Limits, TransitionSystem};
-use fsl_foundation::budget::Budget;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -43,12 +40,11 @@ use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
 };
-use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
+use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     close_loop, disagreement, fault, loop_states_of, no_value_cause, reexecute, refused,
     timed_prefix, unfair_constraint, ModelTraceRefusal, Position,
 };
-use crate::refinement::RefinementRead;
 use crate::refinement::ReplayStop;
 use crate::refinement::{
     abstract_classes, candidate_edge_target_ordinal, candidate_lasso_has_fair_run, check_initial,
@@ -59,6 +55,7 @@ use crate::refinement::{
     ProtocolAssumptionWitness, ProtocolRelationError, ProtocolStateRelation, RefinementFailure,
     RefinementPosition, RefinementSystems, RowClockStep, StepVerdict, Taken,
 };
+use crate::refinement::{with_replay_systems, RefinementRead, RefinementReplayRequest};
 use crate::result::DisagreementCause;
 use crate::timed::explore::{explore, widen, Closure};
 
@@ -107,7 +104,7 @@ fn protocol_undetermined_locus(locus: &str) -> Option<&str> {
 /// closes, and rechecks the checked predicate locus for a finite
 /// undetermined-relation witness.
 #[implements("FR-145-AC-7")]
-pub fn replay_protocol_assumption_witness(
+fn protocol_assumption_witness_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     witness: &ProtocolAssumptionWitness,
@@ -823,8 +820,8 @@ enum Found {
     Stopped(ReachedLimit),
 }
 
-/// FR-145: replay `payload`, a refinement counterexample of `refinement`
-/// over `systems`.
+/// FR-145: replay `payload` against the checked declaration and subject
+/// bindings of `request`, under its original resource policy.
 ///
 /// # Errors
 ///
@@ -834,29 +831,76 @@ enum Found {
 /// refinement failure, a lasso's history values or candidates differ at the
 /// end of its loop from its entry, a lasso is unfair under `F_C`, or an
 /// internal fault occurs.
-#[implements("FR-255-AC-30")]
 pub fn replay_refinement_trace(
-    refinement: &dyn RefinementRead,
-    systems: &RefinementSystems<'_>,
+    request: &RefinementReplayRequest<'_, '_>,
     payload: &TemporalCounterexample,
-    limits: &ModelCheckLimits,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    replay_refinement_trace_retained(refinement, systems, payload, limits, None)
+    with_replay_systems(
+        request,
+        RefinementTraceSettlement::Stopped,
+        |refinement, systems| refinement_trace_on(refinement, systems, payload),
+    )
 }
 
-/// FR-255-AC-28: [`replay_refinement_trace`] with the item's
-/// `analysis.retained_bytes` allowance `retained`: the protocol closures of
-/// the replay are charged to it, a clone sharing the counters the check
-/// spent. `None` runs under the published default allowance.
+/// Replay the assumption witness against freshly opened checked subjects.
+///
+/// # Errors
+/// Preserves typed subject admission, identity and paired-path refusals.
+pub fn replay_protocol_assumption_witness(
+    request: &RefinementReplayRequest<'_, '_>,
+    witness: &ProtocolAssumptionWitness,
+) -> Result<ProtocolAssumptionReplaySettlement, ReplayRefusal> {
+    with_replay_systems(
+        request,
+        ProtocolAssumptionReplaySettlement::Stopped,
+        |refinement, systems| protocol_assumption_witness_on(refinement, systems, witness),
+    )
+}
+
+/// Replay a timed refinement counterexample under the original exploration
+/// ceilings and retained-byte allowance.
+///
+/// # Errors
+/// Preserves typed subject admission, clock and replay refusals.
+pub fn replay_timed_refinement_trace(
+    request: &RefinementReplayRequest<'_, '_>,
+    payload: &TemporalCounterexample,
+) -> Result<RefinementTraceSettlement, ReplayRefusal> {
+    with_replay_systems(
+        request,
+        RefinementTraceSettlement::Stopped,
+        |refinement, systems| {
+            timed_refinement_trace_on(refinement, systems, payload, &request.limits.limits)
+        },
+    )
+}
+
+/// Replay the free-delay reading of the retained refinement with fresh
+/// checker subjects and the original resource policy.
+///
+/// # Errors
+/// Preserves typed subject admission, clock and replay refusals.
+pub fn replay_free_delay_refinement_trace(
+    request: &RefinementReplayRequest<'_, '_>,
+    payload: &TemporalCounterexample,
+) -> Result<RefinementTraceSettlement, ReplayRefusal> {
+    with_replay_systems(
+        request,
+        RefinementTraceSettlement::Stopped,
+        |refinement, systems| {
+            free_delay_refinement_trace_on(refinement, systems, payload, &request.limits.limits)
+        },
+    )
+}
+
+/// Re-execute against the checker-owned systems whose resource policy has
+/// already been installed by the native request admission.
 #[implements("FR-255-AC-28")]
-pub fn replay_refinement_trace_retained(
+fn refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
-    limits: &ModelCheckLimits,
-    retained: Option<&Budget>,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    bound_protocol_replay(systems, &limits.limits, retained);
     let Some(recorded) = payload.refinement.as_ref() else {
         return Err(refused(ModelTraceRefusal::NoRefinementFailure));
     };
@@ -869,23 +913,6 @@ pub fn replay_refinement_trace_retained(
         close_loop(&systems.concrete, &positions, lasso.clone())?;
     }
     settle_positions(refinement, systems, payload, recorded, &positions, true)
-}
-
-/// FR-255-AC-30: the protocol closures of one replay together expand at most
-/// `limits.max_transitions` transitions; a replay over a system with no
-/// protocol side has nothing to bound.
-#[implements("FR-255-AC-30")]
-fn bound_protocol_replay(
-    systems: &RefinementSystems<'_>,
-    limits: &Limits,
-    retained: Option<&Budget>,
-) {
-    if let Some(protocol) = systems.abstract_protocol.as_ref() {
-        protocol.bound_replay_transitions(widen(limits.max_transitions));
-        if let Some(retained) = retained {
-            protocol.share_replay_retained(retained);
-        }
-    }
 }
 
 /// FSpec FR-430: replay `payload`, a refinement counterexample of
@@ -907,7 +934,7 @@ fn bound_protocol_replay(
 /// time (FR-237's refusals), the payload names no refinement failure, a
 /// lasso's history or candidates drift, it is unfair under `F_C`, or an
 /// internal fault occurs.
-pub fn replay_timed_refinement_trace(
+fn timed_refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
@@ -928,7 +955,7 @@ pub fn replay_timed_refinement_trace(
 /// FR-900-AC-5: replay a refinement counterexample over an untimed concrete
 /// model, whose arbitrary delays are shared with the abstract model's
 /// derived clocks. The concrete time source has zero clock placements.
-pub fn replay_free_delay_refinement_trace(
+fn free_delay_refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
@@ -949,7 +976,6 @@ fn replay_refinement_trace_with_time_source(
     exploration: &Limits,
     timed: &TimedSystem<'_, '_>,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    bound_protocol_replay(systems, exploration, None);
     let Some(recorded) = payload.refinement.as_ref() else {
         return Err(refused(ModelTraceRefusal::NoRefinementFailure));
     };

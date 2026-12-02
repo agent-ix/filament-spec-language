@@ -619,14 +619,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         )],
     ),
     row(
-        "O-4",
-        Rule::ProducerObject,
-        &[(
-            "model_check/refinement_replay.rs",
-            &["fsl-replay/src/model_check/refinement_replay.rs"],
-        )],
-    ),
-    row(
         "O-5",
         Rule::ProducerObject,
         &[

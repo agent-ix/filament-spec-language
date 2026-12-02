@@ -725,36 +725,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         1,
     ),
     object(
-        "O-4",
-        "fsl_replay::model_check::refinement_replay::replay_free_delay_refinement_trace",
-        "RefinementSystems",
-        1,
-    ),
-    object(
-        "O-4",
-        "fsl_replay::model_check::refinement_replay::replay_protocol_assumption_witness",
-        "RefinementSystems",
-        1,
-    ),
-    object(
-        "O-4",
-        "fsl_replay::model_check::refinement_replay::replay_refinement_trace",
-        "RefinementSystems",
-        1,
-    ),
-    object(
-        "O-4",
-        "fsl_replay::model_check::refinement_replay::replay_refinement_trace_retained",
-        "RefinementSystems",
-        1,
-    ),
-    object(
-        "O-4",
-        "fsl_replay::model_check::refinement_replay::replay_timed_refinement_trace",
-        "RefinementSystems",
-        1,
-    ),
-    object(
         "O-5",
         "fsl_replay::certificate::product::check_model_relation_closure",
         "ModelEvaluator",

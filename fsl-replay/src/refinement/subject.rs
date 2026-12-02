@@ -27,6 +27,15 @@ use ix_trace_rs::implements;
 use crate::refinement::history::initial_history;
 use crate::refinement::map::{map_state, subject_models};
 
+/// Request-owned binding for the selected abstract protocol subject.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AbstractProtocolBinding {
+    /// The object bound to the protocol's checked `over` input.
+    pub over: ModelInstance,
+    /// The binding of the clause's symbolic capacities (FSpec FR-785).
+    pub capacities: Vec<CapacityBinding>,
+}
+
 /// The abstract subject's initial states (FSL FR-630 "Request item").
 #[derive(Clone, Debug)]
 pub enum AbstractInitial {

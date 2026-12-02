@@ -305,10 +305,6 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-58"],
     ),
     (
-        "fsl_replay::model_check::refinement_replay::replay_refinement_trace_retained",
-        &["R-58"],
-    ),
-    (
         "fsl_replay::model_check::refinement_replay::replay_timed_refinement_trace",
         &["R-59"],
     ),

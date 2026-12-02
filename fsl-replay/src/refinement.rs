@@ -17,6 +17,7 @@ mod package;
 mod protocol_system;
 mod protocol_witness;
 mod read;
+mod replay_subject;
 mod step;
 mod step_view;
 mod subject;
@@ -68,14 +69,16 @@ pub use read::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, RefinementWorld, StepMapping,
 };
+pub(crate) use replay_subject::with_systems as with_replay_systems;
+pub use replay_subject::RefinementReplayRequest;
 pub use step_view::{
     step_view_over, ProtocolStep, ProtocolStepView, ProtocolSteps, StateIndex, StepViewRefusal,
     UnsteppedConstruct,
 };
 pub use subject::{
     open_protocol_systems, open_protocol_systems_with_initial_limit, open_systems,
-    open_systems_with_initial_limit, AbstractInitial, ProtocolSystemsRefusal, RefinementSystems,
-    SubjectRefusal,
+    open_systems_with_initial_limit, AbstractInitial, AbstractProtocolBinding,
+    ProtocolSystemsRefusal, RefinementSystems, SubjectRefusal,
 };
 
 pub(crate) use step::stop_verdict;

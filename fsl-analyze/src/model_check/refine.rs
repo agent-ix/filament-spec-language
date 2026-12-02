@@ -45,7 +45,9 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Vertex,
 };
-use fsl_eval::model_subject::{CapacityBinding, ModelInstance, ModelSubject};
+#[cfg(test)]
+use fsl_eval::model_subject::ModelInstance;
+use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, GuardSite, GuardStop, ModelFinding, ModelSimState, ModelSystem,
 };
@@ -115,14 +117,7 @@ pub struct RefinementCheckRequest<'a> {
     pub retained: Option<&'a Budget>,
 }
 
-/// Request-owned binding for the selected abstract protocol subject.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AbstractProtocolBinding {
-    /// The object bound to the protocol's checked `over` input.
-    pub over: ModelInstance,
-    /// The binding of the clause's symbolic capacities (FSpec FR-785).
-    pub capacities: Vec<CapacityBinding>,
-}
+pub use fsl_replay::AbstractProtocolBinding;
 
 /// The protocol operation whose checked contract could not be evaluated,
 /// and the contract clause that was undefined.
