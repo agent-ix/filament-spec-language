@@ -548,14 +548,14 @@ fn operations(
 #[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11", "FR-923-AC-3")]
 fn class_row_operations(
     subject: &RunSubject<'_, '_, '_>,
-    before: &Keyed,
-    from: &Reached,
+    predecessor: (&Keyed, &Reached),
     step: &super::super::super::ProbabilityWitnessStep,
     row: &crate::FreeDelayActionRow,
     post: &Keyed,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<Option<Operations>, ProbabilityDocumentError> {
+    let (before, from) = predecessor;
     if subject.route != TimedProbabilityRoute::Region
         || row.free.is_empty()
         || step.action.is_some() != step.transition.is_some()
@@ -1346,7 +1346,7 @@ fn follow(
             for row in rows {
                 charge_work(meter, cancel, 1)?;
                 let Some(operations) =
-                    class_row_operations(subject, before, from, step, row, post, cancel, meter)?
+                    class_row_operations(subject, (before, from), step, row, post, cancel, meter)?
                 else {
                     continue;
                 };
