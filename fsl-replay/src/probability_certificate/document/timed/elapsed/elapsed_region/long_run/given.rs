@@ -366,26 +366,18 @@ pub(super) fn draw_public(
     Ok(true)
 }
 
-/// Pure Given plans have exactly one full completion for each public vector.
-/// Mixed-source free completions enter the same Fire/Wait stage only after
-/// their whole strict source-law cells and causal post trees are checked.
+/// Reconstruct every complete plan after the public Given vector. Each
+/// alternative fixes its entire original law before any physical wait.
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn commit_fixed_race(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
     current: &SourceNode,
-    original: &fsl_semantics::check::CheckedProbabilisticClaim,
+    _original: &fsl_semantics::check::CheckedProbabilisticClaim,
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
     let super::SourceContext { timed, caps, scale } = *source;
-    if crate::probability_certificate::document::timed::admission::delays_of(
-        timed.system(),
-        original,
-    )? != fsl_eval::simulation::model::DelayClass::Given
-    {
-        return Err(unavailable());
-    }
     let GeneralLongRunControl::Given { held, ready, given } = &current.control else {
         return Err(unavailable());
     };
@@ -395,74 +387,68 @@ pub(super) fn commit_fixed_race(
         .min()
         .ok_or_else(unavailable)?;
     let waiting = current.frame.begin_plan(caps, bound, budget)?;
-    let prefire = after_integral_delay(&waiting, timed, bound, scale, caps, budget)?
-        .ok_or_else(unavailable)?;
-    let tie = given
-        .iter()
-        .filter(|(_, delay)| *delay == bound)
-        .map(|(schedule, _)| schedule.clone())
-        .collect::<Vec<_>>();
-    let mut choices = physical_choices(&prefire, timed, scale, budget)?;
-    choices.retain(|choice| tie.binary_search(&choice.schedule).is_ok());
-    if !choices.iter().map(|choice| &choice.schedule).eq(tie.iter()) {
-        return Err(unavailable());
-    }
-    // The fixed integral wait and all original current draws/posts must be
-    // legal at the ACTUAL pre-fire region. No future draw selects this plan.
-    if !fixed_law(&current.frame, &prefire, given, timed, caps, scale, budget)? {
-        return Err(unavailable());
-    }
-    let fire = graph.admit(
-        timed,
-        caps,
-        scale,
-        SourceNode {
-            frame: prefire,
-            control: GeneralLongRunControl::Fire {
-                held: *held,
-                ready: ready.clone(),
-                given: given.clone(),
-                tie,
+    for plan in super::plans::enumerate(&current.frame, given, timed, caps, scale, budget)? {
+        let fire = graph.admit(
+            timed,
+            caps,
+            scale,
+            SourceNode {
+                frame: plan.frame,
+                control: GeneralLongRunControl::Fire {
+                    held: *held,
+                    ready: ready.clone(),
+                    given: given.clone(),
+                    tie: plan.tie,
+                },
+                binding: current.binding.clone(),
+                activation: current.activation.clone(),
+                pending: None,
+                tail: DigitalTail::Running,
+                payload: Payload::Fire(plan.choices),
+                actions: Vec::new(),
             },
-            binding: current.binding.clone(),
-            activation: current.activation.clone(),
-            pending: None,
-            tail: DigitalTail::Running,
-            payload: Payload::Fire(choices),
-            actions: Vec::new(),
-        },
-        budget,
-    )?;
-    let wait = graph.admit(
-        timed,
-        caps,
-        scale,
-        SourceNode {
-            frame: waiting,
-            control: GeneralLongRunControl::Wait {
-                held: *held,
-                fire: fire.clone(),
+            budget,
+        )?;
+        if !graph.law_cells.contains_key(&fire) {
+            budget.retain(
+                fire.as_bytes()
+                    .len()
+                    .saturating_add(std::mem::size_of::<LawCell>() + 128),
+            )?;
+            graph.law_cells.insert(fire.clone(), plan.cell);
+        }
+        let wait = graph.admit(
+            timed,
+            caps,
+            scale,
+            SourceNode {
+                frame: waiting.clone(),
+                control: GeneralLongRunControl::Wait {
+                    held: *held,
+                    fire: fire.clone(),
+                },
+                binding: current.binding.clone(),
+                activation: current.activation.clone(),
+                pending: None,
+                tail: DigitalTail::Running,
+                payload: Payload::None,
+                actions: Vec::new(),
             },
-            binding: current.binding.clone(),
-            activation: current.activation.clone(),
-            pending: None,
-            tail: DigitalTail::Running,
-            payload: Payload::None,
-            actions: Vec::new(),
-        },
-        budget,
-    )?;
-    graph.action(
-        key,
-        super::SourceAction::deterministic(
-            ProductAction::PostState(fire),
-            wait,
-            Rational::from_integer(Integer::from(0_u64)),
-            None,
-            false,
-        ),
-        budget,
-    )
+            budget,
+        )?;
+        graph.action(
+            key,
+            super::SourceAction::deterministic(
+                ProductAction::PostState(fire),
+                wait,
+                Rational::from_integer(Integer::from(0_u64)),
+                None,
+                false,
+            ),
+            budget,
+        )?;
+    }
+    Ok(())
 }
 
 /// A fixed current Given plan cannot idle, redraw or initiate another race.
@@ -755,6 +741,7 @@ use super::law_cell::{self, LawCell};
 /// including every racer's proposal window, every positive current draw and
 /// all feasible causal posts, before permitting closure at either corner.
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+#[cfg(test)]
 fn fixed_law(
     ready: &Frame,
     fire: &Frame,

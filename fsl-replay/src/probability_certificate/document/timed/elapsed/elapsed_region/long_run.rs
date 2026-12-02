@@ -1354,6 +1354,7 @@ impl SourceGraph {
     "FSpec-FR-725-AC-16",
     "FSpec-FR-725-AC-19"
 )]
+#[cfg(test)]
 fn enumerate_every_free(
     timed_system: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
