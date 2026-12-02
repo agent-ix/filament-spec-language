@@ -1679,41 +1679,65 @@ pub fn replay_checked_source_model_trace(
     finish_own_letters(Some(&letters), original)
 }
 
-/// FR-237: the replay of a counterexample over the timed subject `timed`,
-/// once [`replay_model_trace`] has recompiled the package, resolved the
-/// item (`clause`, `None` for a derived item) and re-admitted the subject:
-/// each delay, guard, post-state key and time invariant is checked in
-/// exact arithmetic, a lasso's closure, total delay and fairness over time,
-/// the formula over the timed lasso, a finite violation's admitted
-/// endpoint and a time-lock's arm, the last two by a fresh exploration
-/// under `exploration`. `letters` reads the clause's atoms and `meter`
-/// bounds each evaluation. A reproduced lasso comes with its FR-133
-/// hints.
-///
-/// It skips FR-128's recompile, identity, fairness-set and admission
-/// checks so it is test support only: the
-/// production path is [`replay_model_trace`].
+/// Replay a timed counterexample from its checked subject and native claim.
+/// The checker resolves the claim, builds its timed system and reads its atoms
+/// from the retained checked package. The exploration and clock bounds are
+/// the original run's bounds.
 ///
 /// # Errors
-///
-/// [`ReplayRefusal`] as [`replay_model_trace`] refuses a timed
-/// counterexample.
+/// Returns the same identity, fairness, admission and timed-step refusals as
+/// the ordinary model replay entry.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn replay_timed_counterexample(
-    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    payload: &TemporalCounterexample,
-    clause: Option<&CheckedTemporalClause>,
-    letters: &dyn ModelLetters,
-    meter: ScalarLimits,
-    exploration: &fsl_eval::simulation::Limits,
-) -> Result<(ModelTraceSettlement, Vec<StrongFairnessHint>), ReplayRefusal> {
-    let formula = clause.map(|clause| FormulaReplay {
-        clause,
-        letters,
-        meter,
+    subject: &CheckedSubject<'_>,
+    reading: &TimedReplay,
+    envelope: &WitnessEnvelope<TemporalCounterexample>,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let SubjectPackage::Source { package, .. } = subject.package else {
+        return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
+            clause_node: envelope.clause_node().clone(),
+        }));
+    };
+    let payload = envelope.family_payload();
+    let clause = resolve_item(envelope, package, DerivedAnchors::Model, |clause| {
+        if payload.fairness == clause.fairness() {
+            Ok(())
+        } else {
+            Err(refused(ModelTraceRefusal::FairnessSet {
+                payload: payload.fairness.clone(),
+                recompiled: clause.fairness().to_vec(),
+            }))
+        }
+    })?;
+    let system = ModelSystem::new(subject.simulation())
+        .map_err(ReplayRefusal::Admission)?
+        .with_proof_bounds(&subject.proof_bounds);
+    let clause = clause.map(|clause| clause.evaluator_view());
+    let letters = clause
+        .as_ref()
+        .map(|clause| own_clause_letters(&system, clause, envelope.occurrence_key()))
+        .transpose()?;
+    let formula = clause
+        .as_ref()
+        .zip(letters.as_ref())
+        .map(|(clause, letters)| FormulaReplay {
+            clause,
+            letters,
+            meter: subject.limits.meter,
+        });
+    let original = timed::settle(
+        &timed::timed_subject(&system, &reading.model, reading.max_clocks)?,
+        payload,
+        formula,
+        &reading.exploration,
+    )
+    .map(|(settlement, hints)| ModelTraceReplayResult {
+        settlement,
+        hints,
+        terminals: package.graph().terminal_keys(),
     });
-    timed::settle(timed, payload, formula, exploration)
+    finish_own_letters(letters.as_ref(), original)
 }
 
 /// FR-217 (ADR-027 PX-2): replay `envelope`'s protocol counterexample over
