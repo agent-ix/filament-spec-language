@@ -2,6 +2,7 @@
 //! FR-487 "Evaluating a match conjunct": the value a conjunct's slot takes
 //! from the step label of its trace variable.
 
+use ix_trace_rs::implements;
 use std::str::FromStr;
 
 use filament_checked::model::hyper::StepRead;
@@ -76,6 +77,7 @@ fn operation_text(operation: &filament_checked::model::operation::OperationKey) 
 /// other type has no decoding, and `None` stands for it as for a malformed text.
 /// `#[string_edge]`: reads the canonical text the model's own encoder wrote.
 #[ix_trace_rs::string_edge]
+#[implements("FR-356-AC-11")]
 pub(crate) fn decode(text: &str, value_type: &ValueType) -> Option<Value> {
     if !decodable_argument(value_type) {
         return None;

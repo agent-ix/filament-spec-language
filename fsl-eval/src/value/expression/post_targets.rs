@@ -18,6 +18,7 @@ use filament_checked::node::{Connective, NodeKind};
 use filament_eval::FamilyOutcome;
 use filament_exact::{OrderingOperator, Outcome, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
+use ix_trace_rs::implements;
 
 use super::evaluate::node_source::NodeSource;
 use super::CallFailure;
@@ -163,6 +164,7 @@ pub(super) fn targets<'a, N: NodeSource<'a>>(
 /// defined on every candidate: a comparison whose operands are each a
 /// literal, an operation argument, or `self.g` or `pre(self.g)` of a
 /// required Boolean, enumeration or integer field, or `not` of one.
+#[implements("FR-356-AC-11")]
 fn always_defined<'a, N: NodeSource<'a>>(mut conjunct: N) -> bool {
     #[cfg(feature = "test-support")]
     if super::chain_oracle::is_recursive() {

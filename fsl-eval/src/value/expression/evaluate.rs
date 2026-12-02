@@ -5494,6 +5494,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// Whether `operand` reads a slot FR-106 check 6.5 witnessed out of
     /// range: an `Attribute` node whose latest read was witnessed, seen
     /// through `value(..)`.
+    #[implements("FR-356-AC-11")]
     fn reads_witnessed(&self, mut operand: N) -> bool {
         #[cfg(feature = "test-support")]
         if super::chain_oracle::is_recursive() {
@@ -6052,6 +6053,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// Whether `node` is a relationship navigation, possibly under `value`,
     /// `pre` or a coercion.
+    #[implements("FR-356-AC-11")]
     fn navigated(mut node: N) -> bool {
         #[cfg(feature = "test-support")]
         if super::chain_oracle::is_recursive() {
@@ -6082,6 +6084,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// The path of the value `node` evaluated to, when it has one: a clause
     /// binding, a quantifier element, a selection or the payload of an
     /// optional value read from one.
+    #[implements("FR-356-AC-11")]
     fn located(&self, mut node: N) -> Option<RuntimeValuePath> {
         #[cfg(feature = "test-support")]
         if super::chain_oracle::is_recursive() {
