@@ -401,7 +401,6 @@ analyzers. The driver runs the chain. All of them use a set of shared `no_std` l
 The compiler is a Cargo workspace with explicit dependency layers, defined in [the layering policy](spec/architecture/layering.toml).
 `make arch-lint-layering` checks every workspace package against that policy,
 including optional, target-specific, dev and build dependencies.
-The strict check reports existing violations.
 `make arch-lint` runs the API-surface, qualified-core and trusted-base checks.
 The cross-repository check runs separately with
 `make arch-lint-direction IR_CLONE=<path> RT_CLONE=<path> CG_CLONE=<path>`.

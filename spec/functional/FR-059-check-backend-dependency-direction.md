@@ -132,9 +132,8 @@ The check SHALL fail with a diagnostic for a missing or malformed policy,
 unknown policy fields or versions, duplicate package rules or edges, unknown
 allow-list targets, a missing or new workspace package, and every forbidden
 edge. A missing policy or incomplete coverage SHALL NOT produce success.
-`make arch-lint-layering` SHALL run the local check independently. Existing
-aggregate checks retain their scope while the strict check reports current
-violations without suppressions. The cross-repository direction check remains
+`make arch-lint-layering` SHALL run the local check independently of existing
+aggregate checks. The cross-repository direction check remains
 a separate command requiring the other repositories' checkouts.
 
 ## Acceptance Criteria
