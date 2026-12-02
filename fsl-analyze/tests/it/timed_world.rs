@@ -281,7 +281,7 @@ fn general_share_world(each: bool, guard: &str, delays: &str, lower: &str, upper
         })
     };
     package["types"][1]["operations"][0]["params"] = json!([parameter("a", "which")]);
-    package["types"][1]["operations"][1]["params"] = json!([parameter("b", "activate")]);
+    package["types"][1]["operations"][1]["params"] = json!([parameter("b", "hit")]);
     let activation = if each {
         "on each (q: M::Call) when holds(q.phase = 1)"
     } else {
@@ -296,9 +296,9 @@ fn general_share_world(each: bool, guard: &str, delays: &str, lower: &str, upper
          self.retried = (pre(self.retried) or which) }}\n\
          pre B using v on M::Call::b {{ self.phase = 0 and {guard} }}\n\
          post TookB using v on M::Call::b {{ \
-         self.phase = (if activate then 1 else 2) and \
+         self.phase = (if hit then 1 else 2) and \
          self.inflight = (self.late and self.retried) }}\n\
-         random M::Call::b(activate) ~ {{ true: 1, false: 1 }};\n\
+         random M::Call::b(hit) ~ {{ true: 1, false: 1 }};\n\
          {delays}\
          workload Shares on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
          time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\

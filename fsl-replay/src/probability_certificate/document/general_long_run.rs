@@ -1610,6 +1610,156 @@ mod tests {
         let mut meter = limits().accounting_meter(&cancel);
         assert!(identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut 0).is_err());
     }
+    #[trace("FR-196-AC-15", "FR-920-AC-12", "FR-921-AC-33", "FSpec-FR-725-AC-15")]
+    #[test]
+    fn general_activation_exact_role_uses_native_keys_and_preserves_ordinary_codec_boundary() {
+        use super::super::{
+            ExactProbabilityValue, ProbabilityCertificateDocument, ProbabilityObjective,
+            TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
+        };
+        let cancel = Cancel::new();
+        let origin = key(&GeneralLongRunControl::Ready { held: false });
+        let waiting = origin
+            .with_activation(
+                &reference(),
+                ActivationPhase::Waiting,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &cancel,
+            )
+            .unwrap();
+        let active = origin
+            .with_activation(
+                &reference(),
+                ActivationPhase::Active,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &cancel,
+            )
+            .unwrap();
+        let mut keys = vec![waiting, active.clone()];
+        keys.sort();
+        let mut expected: ProbabilityCertificateDocument = super::super::tests::document();
+        expected.cyclic_dtmc = true;
+        expected.optimization = ProbabilityObjective::Workload;
+        expected.timed = Some(TimedProbabilityObjective {
+            route: TimedProbabilityRoute::Region,
+            unit: crate::fixture_node(2),
+            scale: 1,
+            form: TimedProbabilityForm::Reach,
+            chain: None,
+        });
+        expected.targets = vec![active];
+        expected.values = keys
+            .iter()
+            .map(|state| ExactProbabilityValue {
+                state: state.clone(),
+                value: filament_exact::Rational::from_integer(1_u64.into()),
+            })
+            .collect();
+        expected.ranking = keys.iter().map(|state| (state.clone(), 0)).collect();
+        let bytes = super::super::write_general_activation_probability_certificate(
+            &expected,
+            limits(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            super::super::read_general_activation_probability_certificate(
+                &bytes,
+                limits(),
+                &cancel
+            )
+            .unwrap(),
+            expected
+        );
+        let mut meter = limits().accounting_meter(&cancel);
+        let mut storage = limits().storage_bytes;
+        assert!(
+            matches!(
+                super::super::read_general_activation_with_budget(
+                    &bytes,
+                    limits(),
+                    &cancel,
+                    &mut meter,
+                    &mut storage
+                ),
+                Err(ProbabilityDocumentError::Limit {
+                    limit: super::super::ProbabilityDocumentLimit::StorageBytes,
+                    ..
+                })
+            ),
+            "the activation role retains the original spent storage prefix"
+        );
+        assert_eq!(storage, limits().storage_bytes);
+        assert!(
+            super::super::read_probability_certificate(&bytes, limits(), &cancel).is_err(),
+            "ordinary exact admission remains closed to General/Each keys"
+        );
+        for member in ["policy", "reward", "event"] {
+            let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+            if member == "policy" {
+                wire[member] = json!([]);
+            } else {
+                wire["objective"][member] = json!(if member == "event" {
+                    "always"
+                } else {
+                    "forged"
+                });
+            }
+            let changed = super::super::canonical(&wire, limits().bytes).unwrap();
+            assert!(
+                super::super::read_general_activation_probability_certificate(
+                    &changed,
+                    limits(),
+                    &cancel
+                )
+                .is_err(),
+                "unexpected {member} widens activation role"
+            );
+        }
+        let mut forged = expected.clone();
+        forged.optimization = ProbabilityObjective::WorkloadMinimum;
+        assert!(
+            super::super::write_general_activation_probability_certificate(
+                &forged,
+                limits(),
+                &cancel
+            )
+            .is_err()
+        );
+        let mut forged = expected.clone();
+        forged.cyclic_dtmc = false;
+        assert!(
+            super::super::write_general_activation_probability_certificate(
+                &forged,
+                limits(),
+                &cancel
+            )
+            .is_err()
+        );
+        let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+        wire["kind"] = json!("upper");
+        assert!(
+            super::super::read_general_activation_probability_certificate(
+                &super::super::canonical(&wire, limits().bytes).unwrap(),
+                limits(),
+                &cancel
+            )
+            .is_err()
+        );
+        let mut forged = expected;
+        forged.values[0].state = changed(&forged.values[0].state, |key| {
+            key.as_array_mut().unwrap().push(json!(0))
+        });
+        assert!(
+            super::super::write_general_activation_probability_certificate(
+                &forged,
+                limits(),
+                &cancel
+            )
+            .is_err(),
+            "ninth slots belong only to reset roots"
+        );
+    }
 }
 
 /// Family identification does not establish a source or numerical premise.
