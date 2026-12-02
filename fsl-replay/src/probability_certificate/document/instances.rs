@@ -1935,7 +1935,10 @@ pub(super) fn admit_on_each_window_subsystem(
     decode_timed_windows(bytes, limits, cancel, &mut meter).map(|_| ())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
 #[implements("FR-204-AC-57")]
 fn replay_on_each_window_subsystem(
     system: &ModelSystem<'_>,
@@ -2998,7 +3001,10 @@ pub(super) fn check(
 }
 
 #[implements("FR-204-AC-57")]
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
 pub(super) fn check_timed_windows(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -3011,7 +3017,10 @@ pub(super) fn check_timed_windows(
     check_timed_windows_mode(system, claims, item, bytes, limits, cancel, work, true)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
 #[implements("FR-204-AC-57")]
 fn check_timed_windows_mode(
     system: &ModelSystem<'_>,
@@ -3046,7 +3055,7 @@ fn check_timed_windows_mode(
     };
     let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    let scale = super::timed::window_digital_scale(system, &timed, &claim)?;
+    let scale = super::timed::window_digital_scale(system, &timed, &claim, limits, cancel)?;
     let starts = timed.initial();
     let instances = Instances::of(system, &claim)?;
     if starts.len() != instances.initials.len() {

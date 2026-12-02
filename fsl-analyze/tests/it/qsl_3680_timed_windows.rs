@@ -384,3 +384,135 @@ fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
         "one instance activates after the initial position and the other at it: {envelope:#}"
     );
 }
+
+const WINDOW_CLAIM: &str =
+    "probability >= 0.5 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 10 ms <= 1]";
+
+fn window_limits() -> fsl_replay::ProbabilityDocumentLimits {
+    fsl_replay::ProbabilityDocumentLimits {
+        bytes: 1 << 20,
+        storage_bytes: 1 << 22,
+        states: 4096,
+        edges: 65_536,
+        scalar_bits: 1 << 20,
+        accounting: timed_world::METER,
+    }
+}
+
+/// The separate checker's verdict on `bytes` as the claim `Probe` of `world`.
+fn check_window_document(world: &timed_world::World, bytes: &[u8]) -> Result<(), String> {
+    let claims = world.package.graph().probabilistic_model().claims();
+    let identity = fsl_analyze::analyze::claim_identity(
+        world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Probe")
+            .expect("the claim checks"),
+    )
+    .expect("identity");
+    match world
+        .checker()
+        .check_document(claims, &identity, bytes, window_limits(), &Cancel::new())
+    {
+        Ok(
+            fsl_replay::ExactProbabilityCertificateCheck::Accepted(_)
+            | fsl_replay::ExactProbabilityCertificateCheck::AcceptedVacuous(_),
+        ) => Ok(()),
+        other => Err(format!("{other:?}")),
+    }
+}
+
+fn honest_window_document(world: &timed_world::World) -> Json {
+    let record = settle(world);
+    let terminal = record.terminal().expect("a terminal result");
+    let bytes = terminal
+        .exact_certificate_document()
+        .expect("a retained document");
+    serde_json::from_slice(bytes).expect("canonical document JSON")
+}
+
+/// FR-204-AC-57, FR-1051-AC-11, FR-1051-AC-13 (R-63): every single mutation of
+/// the accepted on-each window envelope is rejected by the separate checker.
+#[trace("FR-204-AC-57", "FR-1051-AC-11", "FR-1051-AC-13")]
+#[test]
+fn on_each_timed_window_document_rejects_each_single_mutation() {
+    let world = on_each_window_world(WINDOW_CLAIM);
+    let document = honest_window_document(&world);
+    assert_eq!(
+        document["objective"]["profile"],
+        "filament.probability-objective/on-each-timed-window/v1"
+    );
+    // The reset ranking is an existence witness of descent toward the
+    // target: raising one rank keeps every row's own descent and survives where
+    // no predecessor sits exactly one rank above it. Each such survivor is
+    // listed with that reason; any other survivor fails the test.
+    let mut allowed = Vec::new();
+    let result = loop {
+        let outcome = fsl_certificate_mutation::check_document(
+            fsl_certificate_mutation::Fixture {
+                route: "R-63 on-each-timed-window/v1",
+                name: "on-each-window-steps",
+                document: document.clone(),
+                allowed_to_survive: allowed.clone(),
+            },
+            |bytes| match check_window_document(&world, bytes) {
+                Ok(()) => fsl_certificate_mutation::Verdict::Accepted,
+                Err(_) => fsl_certificate_mutation::Verdict::Rejected,
+            },
+        );
+        match outcome {
+            Ok(count) => break count,
+            Err(fsl_certificate_mutation::HarnessError::UnexpectedSurvivor {
+                member,
+                mutation: fsl_certificate_mutation::MutationKind::RankPlus,
+                ..
+            }) if member.contains("/reset/ranking/") && member.ends_with("/rank") => {
+                allowed.push(fsl_certificate_mutation::AllowedMutation {
+                    id: fsl_certificate_mutation::MutationId {
+                        member,
+                        kind: fsl_certificate_mutation::MutationKind::RankPlus,
+                    },
+                    reason: "A higher rank still descends to the target and no predecessor needs the old rank, so the reset process remains a valid proof of descent.".into(),
+                });
+            }
+            Err(error) => panic!("every unlisted mutation is rejected: {error:?}"),
+        }
+    };
+    assert!(result > 0, "the fixture has generated single mutations");
+    let registered = fsl_certificate_mutation::registered_routes();
+    fsl_certificate_mutation::require_routes(&["R-63"], registered.iter().map(String::as_str))
+        .expect("R-63 is registered by its Routes-table id");
+}
+
+/// FR-204-AC-57, FND-001: an activation document whose route is forged to the
+/// region route is refused although the envelope is otherwise honest: the
+/// checker decides the route itself.
+#[trace("FR-204-AC-57")]
+#[test]
+fn on_each_timed_window_checker_refuses_a_forged_route() {
+    let world = on_each_window_world(WINDOW_CLAIM);
+    let honest = honest_window_document(&world);
+    check_window_document(&world, &serde_json::to_vec(&honest).unwrap())
+        .expect("the honest document is accepted");
+    let mut forged = honest.clone();
+    let mut changed = 0;
+    for root in forged["roots"].as_array_mut().expect("roots") {
+        for activation in root["activations"].as_array_mut().expect("activations") {
+            let inner = URL_SAFE_NO_PAD
+                .decode(activation["document"].as_str().expect("document"))
+                .expect("base64");
+            let mut inner: Json = serde_json::from_slice(&inner).expect("inner JSON");
+            assert_eq!(inner["objective"]["timed"]["route"], "digital");
+            inner["objective"]["timed"]["route"] = "region".into();
+            activation["document"] = URL_SAFE_NO_PAD
+                .encode(serde_json::to_vec(&inner).unwrap())
+                .into();
+            changed += 1;
+        }
+    }
+    assert!(changed > 0, "the fixture has activations");
+    let error = check_window_document(&world, &serde_json::to_vec(&forged).unwrap())
+        .expect_err("a forged route is refused");
+    assert!(error.contains("ObjectiveMismatch"), "{error}");
+}

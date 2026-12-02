@@ -1109,7 +1109,9 @@ fn run_timed(
             if timed_steps_each
                 && !matches!(
                     error,
-                    FhError::Cancelled(_) | FhError::PolicyIterationLimit | FhError::MaxWorkingBytes
+                    FhError::Cancelled(_)
+                        | FhError::PolicyIterationLimit
+                        | FhError::MaxWorkingBytes
                 ) =>
         {
             return not_yet();
@@ -1451,7 +1453,10 @@ fn run_timed(
 /// admitted model, the root's timed state, and its instance binding; this
 /// helper does not re-admit the source or choose activation mass.
 #[implements("FR-204-AC-57")]
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
 pub(super) fn on_each_window_document(
     system: &ModelSystem<'_>,
     timed: TimedSystem<'_, '_>,
@@ -5735,63 +5740,11 @@ fn replay_model_state_matches(key: &crate::exact_probabilistic::ProbKey, actual:
     let Some(certificate_state) = &key.certificate_state else {
         return key.model == actual;
     };
-    let Ok(product) = serde_json::from_slice::<serde_json::Value>(certificate_state.as_bytes())
-    else {
+    // The checker's own decoder of the key's model projection (ADR-038 RL-5).
+    let Some(model) = fsl_replay::timed_certificate_model_state(certificate_state) else {
         return false;
     };
-    let Some(root) = product.as_array().filter(|root| root.len() == 8) else {
-        return false;
-    };
-    let Some(state) = root
-        .get(4)
-        .and_then(serde_json::Value::as_array)
-        .filter(|state| {
-            state.len() == 2
-                && state.first().and_then(serde_json::Value::as_str)
-                    == Some("filament.simulation.state-key/v1")
-        })
-    else {
-        return false;
-    };
-    let Some(nested) = state
-        .get(1)
-        .and_then(serde_json::Value::as_array)
-        .filter(|nested| {
-            nested.len() == 8
-                && nested.first().and_then(serde_json::Value::as_str)
-                    == Some("filament.probability-product-key/v1")
-        })
-    else {
-        return false;
-    };
-    let Some(nested_state) = nested
-        .get(4)
-        .and_then(serde_json::Value::as_array)
-        .filter(|state| {
-            state.len() == 2
-                && state.first().and_then(serde_json::Value::as_str)
-                    == Some("filament.simulation.state-key/v1")
-        })
-    else {
-        return false;
-    };
-    let Some(digital) = nested_state
-        .get(1)
-        .and_then(serde_json::Value::as_array)
-        .filter(|digital| {
-            digital.len() == 7
-                && digital.first().and_then(serde_json::Value::as_str) == Some("digital")
-        })
-    else {
-        return false;
-    };
-    let Some(model) = digital.get(1) else {
-        return false;
-    };
-    let Ok(actual) = serde_json::from_slice::<serde_json::Value>(actual) else {
-        return false;
-    };
-    &actual == model
+    serde_json::from_slice::<serde_json::Value>(actual).is_ok_and(|actual| actual == model)
 }
 
 /// The checker's own subject over the package `simulation` is over

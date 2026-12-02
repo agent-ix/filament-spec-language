@@ -5813,6 +5813,45 @@ mod time_window_exact {
         );
     }
 
+    /// FSpec FR-407-AC-28 and FR-204-AC-28: the undefined-window replay
+    /// compares the site's clock valuation with the final product key's own
+    /// live clocks, not only its timestamp. The honest witness reproduces; one
+    /// with a forged clock valuation under the true timestamp is refused as
+    /// parity.
+    #[trace("TC-709", "FR-204-AC-28", "FSpec-FR-407-AC-28")]
+    #[test]
+    fn undefined_window_replay_rejects_a_forged_clock_valuation() {
+        let world = send(
+            10,
+            "reward cost on M::Call::reply = 3;\n",
+            "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25",
+        );
+        let record = settle(&world);
+        let undefined = record
+            .probabilistic_counterexample
+            .as_ref()
+            .and_then(|token| token.undefined())
+            .expect("the undefined evidence");
+        let subject = world.checker();
+        let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+        assert!(matches!(
+            subject.replay_undefined(&undefined.path.item, undefined, &limits, &Cancel::new()),
+            Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+        ));
+        let mut forged = undefined.clone();
+        let point = forged
+            .evaluation
+            .site
+            .time
+            .as_mut()
+            .expect("the undefined site records its time");
+        point.clocks.push(ratio(7, 1));
+        assert!(matches!(
+            subject.replay_undefined(&forged.path.item, &forged, &limits, &Cancel::new()),
+            Ok(fsl_replay::ProbabilityWitnessReplay::Parity)
+        ));
+    }
+
     /// AC-27's `Send` with `reply` taking `reply` (a `discrete` support, or,
     /// with `None`, no operation taking a `delay` line: free delays), `extra`
     /// declarations and the claim read under `scheduler`.

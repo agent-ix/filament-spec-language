@@ -408,6 +408,7 @@ route; a route it does not yet cover is tracked by QSL-3500.
 | R-55 to R-57 | Hyper trace tuple; model relation; finite hyper refutation | covered, except R-56 (model relations): not yet |
 | R-58 to R-61 | Refinement trace; timed refinement trace; free-delay refinement trace; protocol assumption witness | not yet (refinement, protocols) |
 | R-62 | Operation-contract counterexample | not yet (contract claims) |
+| R-63 | EN-5 `on-each-timed-window/v1` (kind `timed-windows`): per-instance time-window documents of an `on each` time-window claim under a workload, digital route | covered |
 
 ### Rejection evidence by mutation
 

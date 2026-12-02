@@ -1013,7 +1013,10 @@ pub(super) fn absorbing(
 /// independently rebuilt timed-window graph. Timed horizons have no
 /// position-count rank; their canonical rank is zero, while the time clock
 /// and window monitor remain part of each full product key.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
 #[implements("FR-204-AC-56")]
 pub(super) fn check_measure_values(
     source: &CheckerGraph,
@@ -1045,10 +1048,10 @@ pub(super) fn check_measure_values(
     // Canonical producer keys sort using the producer's extra zero rank.
     // Removing that rank can change their lexical order, so restore the
     // checker graph's canonical key order after normalization.
-    document.values.sort_by(|left, right| left.state.cmp(&right.state));
     document
-        .ranking
-        .sort_by(|left, right| left.0.cmp(&right.0));
+        .values
+        .sort_by(|left, right| left.state.cmp(&right.state));
+    document.ranking.sort_by(|left, right| left.0.cmp(&right.0));
     let keys = document
         .values
         .iter()
@@ -1125,7 +1128,7 @@ fn unsupported_graph(error: ExactProbabilityGraphError) -> ProbabilityDocumentEr
 
 /// A graph pass's failure, with the meter's own refusal where a charge
 /// stopped it.
-fn graph_failure(
+pub(super) fn graph_failure(
     work: &mut GraphWork<'_>,
     error: ExactProbabilityGraphError,
 ) -> ProbabilityDocumentError {
@@ -1462,7 +1465,10 @@ pub(super) fn check_with(
 /// Check an inner timed-window certificate from an independently rebuilt
 /// activation root and the `on each` instance reference.
 #[implements("FR-204-AC-57")]
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
 pub(super) fn check_with_starts(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -1489,7 +1495,10 @@ pub(super) fn check_with_starts(
 /// Check the timed-window document and return the independently rebuilt
 /// product's initial key for an activation-envelope identity check.
 #[implements("FR-204-AC-57")]
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
 pub(super) fn check_with_starts_and_initial(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -1512,7 +1521,10 @@ pub(super) fn check_with_starts_and_initial(
     .ok_or(ProbabilityDocumentError::ObjectiveMismatch)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
 #[implements("FR-204-AC-57")]
 fn check_with_options(
     system: &ModelSystem<'_>,
@@ -1548,7 +1560,8 @@ fn check_with_options(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let rebuilt = rebuild(
-        system, claim, &measure, timed, scale, limits, None, cancel, meter, storage, starts, binding,
+        system, claim, &measure, timed, scale, limits, None, cancel, meter, storage, starts,
+        binding,
     );
     let (graph, terminals, _) = rebuilt?;
     // A reachable window of total weight 0 has no value: no certificate prices it.
@@ -1915,6 +1928,19 @@ pub(in crate::probability_certificate) fn replay_undefined(
         .steps
         .iter()
         .fold(int(0), |total, step| total.add(&step.elapsed));
+    // The site's clock valuation is the final product key's own live clocks
+    // (UE-2): a forged valuation under a true timestamp is refused.
+    let Some(key_clocks) = crate::digital_key_clocks(system, claim, &witness.product_state) else {
+        return Ok(None);
+    };
+    let final_state = last.map_or(&evidence.initial, |step| &step.post);
+    let live_clocks = timed
+        .places()
+        .iter()
+        .zip(key_clocks.values())
+        .filter(|(place, _)| timed.live(place, final_state))
+        .map(|(_, clock)| clock.clone())
+        .collect::<Vec<_>>();
     if site.locus != crate::UndefinedLocus::FractionValue
         || !matches!(
             witness.evaluation.cause,
@@ -1922,7 +1948,10 @@ pub(in crate::probability_certificate) fn replay_undefined(
         )
         || site.position != steps
         || site.state_key != final_state_key
-        || site.time.as_ref().is_none_or(|point| point.stamp != stamp)
+        || site
+            .time
+            .as_ref()
+            .is_none_or(|point| point.stamp != stamp || point.clocks != live_clocks)
         || witness.product_state
             != last
                 .map_or(&evidence.initial_key, |step| &step.post_key)
@@ -2673,8 +2702,9 @@ mod tests {
     }
 
     /// TC-709, FR-204-AC-57: the checker reconstructs one
-    /// shared waiting choice, rejects the improper wait in the ranking, and
-    /// independently verifies both post-value extrema.
+    /// shared waiting choice and accepts both post-value extrema with their
+    /// proper ranks; its rejections are
+    /// `reset_checker_rejects_each_forged_reset_part`.
     #[trace("FR-204-AC-57")]
     #[test]
     fn reset_checker_verifies_shared_choice_extrema_and_proper_ranks() {
@@ -2754,6 +2784,109 @@ mod tests {
         };
         check(ProbabilityObjective::Minimum, ratio(0, 1), 0);
         check(ProbabilityObjective::Maximum, ratio(1, 1), 1);
+    }
+
+    /// FR-204-AC-57: the reset checker refuses every forged part of the
+    /// `Choice` reset process: a forged initial value, a non-optimal selected
+    /// choice, the waiting self-loop selected at an equal rank, rank 0, and a
+    /// value row off the graph. Each is `Malformed`; the honest inputs pass.
+    #[trace("FR-204-AC-57")]
+    #[test]
+    fn reset_checker_rejects_each_forged_reset_part() {
+        let key = |byte: u8| ProbabilityProductKey::from_canonical_bytes(vec![byte]);
+        let (initial, row, zero_root, one_root) = (key(0), key(1), key(2), key(3));
+        let graph = || {
+            graph_of(vec![
+                (
+                    initial.clone(),
+                    None,
+                    vec![vec![(initial.clone(), int(1))], vec![(row.clone(), int(1))]],
+                ),
+                (
+                    row.clone(),
+                    None,
+                    vec![
+                        vec![(zero_root.clone(), int(1))],
+                        vec![(one_root.clone(), int(1))],
+                    ],
+                ),
+                (zero_root.clone(), Some(true), Vec::new()),
+                (one_root.clone(), Some(true), Vec::new()),
+            ])
+        };
+        let activation_values = BTreeMap::from([
+            (zero_root.clone(), ratio(0, 1)),
+            (one_root.clone(), ratio(1, 1)),
+        ]);
+        let action_bytes = crate::ProductAction::TerminalStutter
+            .to_bytes()
+            .expect("a canonical non-reset action");
+        // The minimum process: the initial state moves to `row` (choice 1) and
+        // `row` takes the zero root (choice 0); the initial value is 0.
+        let attempt = |initial_value: Rational,
+                       initial_choice: u32,
+                       row_choice: u32,
+                       row_value: Rational,
+                       initial_rank: u64,
+                       extra_row: bool| {
+            let mut value_rows = vec![
+                ExactProbabilityValue {
+                    state: initial.clone(),
+                    value: initial_value.clone(),
+                },
+                ExactProbabilityValue {
+                    state: zero_root.clone(),
+                    value: ratio(0, 1),
+                },
+                ExactProbabilityValue {
+                    state: one_root.clone(),
+                    value: ratio(1, 1),
+                },
+                ExactProbabilityValue {
+                    state: row.clone(),
+                    value: row_value,
+                },
+            ];
+            if extra_row {
+                value_rows.push(ExactProbabilityValue {
+                    state: key(9),
+                    value: ratio(0, 1),
+                });
+            }
+            let policies = BTreeMap::from([
+                (initial.clone(), (initial_choice, action_bytes.clone())),
+                (row.clone(), (row_choice, action_bytes.clone())),
+            ]);
+            let ranks = BTreeMap::from([(initial.clone(), initial_rank), (row.clone(), 1_u64)]);
+            super::super::check_window_reset(
+                graph(),
+                &activation_values,
+                Some(&initial_value),
+                &value_rows,
+                &policies,
+                &ranks,
+                ProbabilityObjective::Minimum,
+                &mut meter(),
+                &Cancel::new(),
+            )
+        };
+        assert_eq!(
+            attempt(ratio(0, 1), 1, 0, ratio(0, 1), 2, false),
+            Ok(Some(ratio(0, 1)))
+        );
+        let malformed = Err(ProbabilityDocumentError::Malformed);
+        // A forged initial value.
+        assert_eq!(attempt(ratio(1, 2), 1, 0, ratio(0, 1), 2, false), malformed);
+        // A non-optimal selected choice: `row` takes the one root.
+        assert_eq!(attempt(ratio(0, 1), 1, 1, ratio(0, 1), 2, false), malformed);
+        // A forged `row` value that no choice reaches as a minimum.
+        assert_eq!(attempt(ratio(1, 1), 1, 1, ratio(1, 1), 2, false), malformed);
+        // The waiting self-loop selected at an equal rank makes no progress.
+        assert_eq!(attempt(ratio(0, 1), 0, 0, ratio(0, 1), 2, false), malformed);
+        // Rank 0 on a non-terminal state.
+        assert_eq!(attempt(ratio(0, 1), 1, 0, ratio(0, 1), 0, false), malformed);
+        // A value row that names no state of the graph.
+        assert_eq!(attempt(ratio(0, 1), 1, 0, ratio(0, 1), 2, true), malformed);
     }
 
     fn meter() -> filament_exact::Meter {

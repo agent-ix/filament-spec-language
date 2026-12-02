@@ -426,6 +426,13 @@ fn reset_certificate(
         }
     }
     loop {
+        // The rank fixpoint rescans every state once per round: poll the
+        // item's cancel and stop at its caps, as the other graph passes do.
+        if cancel.poll() {
+            if let Some(cause) = cancel.tripped() {
+                return Err(fsl_replay::ProbabilityDocumentError::Cancelled(cause));
+            }
+        }
         let mut changed = false;
         for index in 0..product.states.len() {
             if ranks[index].is_some() || terminal[index].is_some() {
@@ -505,7 +512,10 @@ fn reset_certificate(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
 fn on_each_window_document(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,

@@ -404,7 +404,10 @@ pub(super) fn check(
 
 /// Check one inner FR-921 timed-window certificate from an activation root.
 #[implements("FR-204-AC-57")]
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
 pub(super) fn check_window_from_activation(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -441,7 +444,7 @@ pub(super) fn check_window_from_activation(
         .timed
         .as_ref()
         .ok_or(ProbabilityDocumentError::MalformedMember("objective"))?;
-    let scale = certificate_scale(system, &timed, &claim, TimedProbabilityRoute::Digital)?;
+    let scale = window_digital_scale(system, &timed, &claim, limits, cancel)?;
     if objective.form != TimedProbabilityForm::TimeWindowMeasure
         || objective.route != TimedProbabilityRoute::Digital
         || objective.unit != timed.source().unit_node
@@ -471,11 +474,21 @@ pub(super) fn check_window_from_activation(
     Ok((checked, initial))
 }
 
+#[implements("FR-204-AC-57")]
 pub(super) fn window_digital_scale(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
 ) -> Result<u64, ProbabilityDocumentError> {
+    // FR-204's route table, not this envelope, picks the route: a claim whose
+    // row is the region route or no route is refused before any rebuild.
+    if admission::certificate_route(system, timed, claim, limits, cancel)?
+        != TimedProbabilityRoute::Digital
+    {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
     certificate_scale(system, timed, claim, TimedProbabilityRoute::Digital)
 }
 
@@ -483,7 +496,10 @@ pub(super) fn window_digital_scale(
 /// independently rebuilt timed window. The measure profile owns the
 /// conditional pair; this checker supplies its timed graph and verifies each
 /// terminal payoff against that graph before evaluating the ratio.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
 #[implements("FR-204-AC-56", "FR-1043-AC-1", "FR-921-AC-9")]
 pub(super) fn check_measure(
     system: &ModelSystem<'_>,
@@ -3388,7 +3404,6 @@ impl Watch<'_> {
     /// after it. A decided event stays decided.
     #[allow(clippy::too_many_arguments)]
     #[implements("FR-204-AC-21", "FR-204-AC-39", "FR-204-AC-57")]
-    #[implements("FR-204-AC-21")]
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn observe(
         &self,
@@ -4436,7 +4451,10 @@ fn enumerate_digital_deadline(
 /// Rebuild the digital workload prefix up to the first `on each` activation.
 /// The returned graph remains cyclic where activation may never occur; its
 /// exact reachability rows therefore retain the nonactivation probability.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
 #[implements("FR-204-AC-57")]
 pub(super) fn activation_prefix(
     system: &ModelSystem<'_>,
@@ -4488,7 +4506,10 @@ pub(super) fn activation_prefix(
 /// products. Inner values are supplied only after their FR-921 documents have
 /// been checked independently; all pre-activation choices remain in this
 /// single checker graph.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
 #[implements("FR-196-AC-16", "FR-204-AC-57")]
 pub(super) fn check_window_reset(
     mut graph: CheckerGraph,
@@ -4520,8 +4541,18 @@ pub(super) fn check_window_reset(
         return Ok(None);
     }
 
+    // Every graph pass of the reset check charges the item's meter (FR-203):
+    // the reaches-activation fixpoint rescans the graph once per round.
+    let edge_count = graph
+        .states
+        .values()
+        .map(|state| state.choices.iter().map(Vec::len).sum::<usize>())
+        .sum::<usize>();
+    let mut work = super::super::GraphWork::metered(meter);
     let mut reaches_activation = active.clone();
     loop {
+        work.charge(cancel, edge_count.saturating_add(graph.states.len()))
+            .map_err(|error| window::graph_failure(&mut work, error))?;
         let mut changed = false;
         for (key, state) in &graph.states {
             poll(cancel)?;
@@ -4564,10 +4595,10 @@ pub(super) fn check_window_reset(
         cancel,
         None,
         super::super::ComponentKind::Closed,
-        &mut super::super::GraphWork::default(),
+        &mut work,
     ) {
         Ok(components) => components,
-        Err(error) => return Err(ProbabilityDocumentError::Graph(error)),
+        Err(error) => return Err(window::graph_failure(&mut work, error)),
     };
     let mut reset_choices = BTreeMap::new();
     for component in waiting_components {
@@ -9480,6 +9511,19 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
                         || bounded_event(claim, grid, window_subdivisions()).is_some()
                 })
         })
+}
+
+/// The discrete model state a digital timed product key carries, whether the
+/// key is the checker-facing digital state key or the finite-measure
+/// producer's wrapped form: the one decoder (ADR-038 RL-5) the producer's
+/// successor comparison and the checker's graph both read.
+#[ix_trace_rs::string_edge]
+#[implements("FR-204-AC-56")]
+pub fn timed_certificate_model_state(key: &ProbabilityProductKey) -> Option<JsonValue> {
+    let flat = window::checker_measure_key(key).ok()?;
+    let root: JsonValue = serde_json::from_slice(flat.as_bytes()).ok()?;
+    let digital = root.get(4)?.get(1)?.as_array()?;
+    (digital.first()?.as_str()? == "digital").then(|| digital.get(1).cloned())?
 }
 
 /// The clock valuation a digital timed product key names, in

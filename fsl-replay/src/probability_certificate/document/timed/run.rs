@@ -802,7 +802,8 @@ fn holds(
     };
     // A time-window measure with no Steps watch (a fraction, an accumulation)
     // keys its window clock in the claim member the same way.
-    let window_clock = post.window || (subject.steps.is_none() && post.claim_kind() == Some("window"));
+    let window_clock =
+        post.window || (subject.steps.is_none() && post.claim_kind() == Some("window"));
     if let (Some(horizon), true) = (subject.window_horizon, window_clock) {
         let Some(elapsed) = reached
             .claim
