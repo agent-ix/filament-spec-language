@@ -10238,16 +10238,245 @@ mod stack_safe {
         )
     }
 
-    /// The map's node as it was built before the key was a frame of the
-    /// loop: the key by `map_key_node`, the values, then the map.
+    /// The type-node walk as it was before the map key was a frame of the
+    /// loop (base 499f9b3ddc, verbatim but for the names): the oracle.
+    impl<'a> Lowering<'a> {
+        fn build_type_node_recursive<'v>(
+            &mut self,
+            value_type: &'v ValueType,
+            location: &Location,
+        ) -> Result<NodeRef, SemanticCheckRefusal>
+        where
+            'a: 'v,
+        {
+            let mut frames: Vec<TypeFrame<'v>> = Vec::new();
+            let mut step = TypeStep::Descend(value_type);
+            loop {
+                step = match step {
+                    TypeStep::Descend(value_type) => {
+                        self.descend_recursive(value_type, location, &mut frames)?
+                    }
+                    TypeStep::Built(key) => match frames.pop() {
+                        None => return Ok(key),
+                        Some(TypeFrame::Option) => {
+                            TypeStep::Built(self.option_type(key, location)?)
+                        }
+                        Some(TypeFrame::Collection(collection)) => {
+                            TypeStep::Built(self.collection_type(collection, key, location)?)
+                        }
+                        Some(TypeFrame::Map(map, map_key)) => {
+                            TypeStep::Built(self.map_type(map, map_key, key, location)?)
+                        }
+                        Some(TypeFrame::MapKey(_)) => unreachable!("the old walk has no key frame"),
+                        Some(TypeFrame::Composite(mut composite)) => {
+                            composite.accept(key);
+                            self.advance(composite, location, &mut frames)?
+                        }
+                    },
+                };
+            }
+        }
+
+        /// Start `value_type`'s node: a type with no type inside it
+        /// is built now; an `option`, a collection or a composite not yet built
+        /// pushes its frame and descends into its first inner type.
+        fn descend_recursive<'v>(
+            &mut self,
+            value_type: &'v ValueType,
+            location: &Location,
+            frames: &mut Vec<TypeFrame<'v>>,
+        ) -> Result<TypeStep<'v>, SemanticCheckRefusal>
+        where
+            'a: 'v,
+        {
+            let key = match value_type {
+                ValueType::Option(payload) => {
+                    frames.push(TypeFrame::Option);
+                    return Ok(TypeStep::Descend(payload));
+                }
+                ValueType::Collection(collection) => {
+                    frames.push(TypeFrame::Collection(collection));
+                    return Ok(TypeStep::Descend(collection.element()));
+                }
+                ValueType::Map(map) => {
+                    // FSpec FR-322 "Derived type forms": the `key` binding is
+                    // the node of the map's declared key type (FR-386), built
+                    // before the value type. A key nests no type, so this
+                    // builds one node and recurses no deeper.
+                    // A String key, the only key a package map has (FR-357), is
+                    // the bare Text scalar node: Contract IR reads a map row's
+                    // key node as that scalar (FSpec FR-322).
+                    let key = self.map_key_node_recursive(map.key(), location)?;
+                    frames.push(TypeFrame::Map(map, key));
+                    return Ok(TypeStep::Descend(map.values()));
+                }
+                ValueType::Composite(declaration) => {
+                    return match self.open_composite(declaration.clone(), location)? {
+                        OpenComposite::Built(key) => Ok(TypeStep::Built(key)),
+                        OpenComposite::Open(composite) => self.advance(composite, location, frames),
+                    };
+                }
+                ValueType::Boolean => self.scalar("boolean", location).map(NodeRef::from),
+                ValueType::Integer => self.scalar("integer", location).map(NodeRef::from),
+                ValueType::Int(interval) => {
+                    let base = self.scalar("integer", location)?;
+                    let min = self.integer_literal(interval.lower().clone(), location)?;
+                    let max = self.integer_literal(interval.upper().clone(), location)?;
+                    let node = self.bounded(
+                        "integer_range",
+                        base,
+                        vec![("min", min), ("max", max)],
+                        location,
+                    )?;
+                    let key = require_admitted(node.clone(), location)?;
+                    self.graph
+                        .integer_intervals
+                        .insert((interval.lower().clone(), interval.upper().clone()), key);
+                    Ok(node)
+                }
+                ValueType::Rational(domain) => {
+                    let base = self.scalar("rational", location)?;
+                    let numerator_min =
+                        self.integer_literal(domain.numerator().lower().clone(), location)?;
+                    let numerator_max =
+                        self.integer_literal(domain.numerator().upper().clone(), location)?;
+                    let denominator_min =
+                        self.integer_literal(domain.denominator().lower().clone(), location)?;
+                    let denominator_max =
+                        self.integer_literal(domain.denominator().upper().clone(), location)?;
+                    self.bounded(
+                        "rational_range",
+                        base,
+                        vec![
+                            ("numerator_min", numerator_min),
+                            ("numerator_max", numerator_max),
+                            ("denominator_min", denominator_min),
+                            ("denominator_max", denominator_max),
+                        ],
+                        location,
+                    )
+                }
+                ValueType::Decimal(decimal) => {
+                    let base = self.scalar("decimal", location)?;
+                    let coefficient_min =
+                        self.integer_literal(decimal.lower().clone(), location)?;
+                    let coefficient_max =
+                        self.integer_literal(decimal.upper().clone(), location)?;
+                    let scale_min = self
+                        .integer_literal(Integer::from(u64::from(decimal.min_scale())), location)?;
+                    let scale_max = self
+                        .integer_literal(Integer::from(u64::from(decimal.max_scale())), location)?;
+                    let rounding = self.text_literal(decimal.rounding().as_str(), location)?;
+                    self.bounded(
+                        "decimal_range",
+                        base,
+                        vec![
+                            ("coefficient_min", coefficient_min),
+                            ("coefficient_max", coefficient_max),
+                            ("scale_min", scale_min),
+                            ("scale_max", scale_max),
+                            ("rounding", rounding),
+                        ],
+                        location,
+                    )
+                }
+                ValueType::Float(float) => {
+                    let form = match float.width() {
+                        filament_exact::IeeeWidth::Binary32 => "float32",
+                        filament_exact::IeeeWidth::Binary64 => "float64",
+                    };
+                    let base = self.scalar(form, location)?;
+                    let rounding = self.text_literal(float.rounding().as_str(), location)?;
+                    self.bounded(
+                        "float_rounding",
+                        base,
+                        vec![("rounding", rounding)],
+                        location,
+                    )
+                }
+                ValueType::Text(text) => {
+                    let base = self.scalar("text", location)?;
+                    let min = self.integer_literal(Integer::from(text.min()), location)?;
+                    let max = self.integer_literal(Integer::from(text.max()), location)?;
+                    let profile = self.text_literal(text.profile().as_str(), location)?;
+                    self.bounded(
+                        "text_bounds",
+                        base,
+                        vec![("min", min), ("max", max), ("text_profile", profile)],
+                        location,
+                    )
+                }
+                ValueType::Enum(shape) => {
+                    // FR-092 rule 1: an enum type is its FSpec nominal
+                    // declaration node, `value::enumeration`'s key.
+                    let scope: &'a Scope = self.scope;
+                    if let Some(binding) = scope.enum_binding_of(shape) {
+                        Ok(NodeRef::from(binding.declaration.key()))
+                    } else if let Some(variant) = scope.variant_type_of(shape) {
+                        // FR-360 item 12: a model variant type is its
+                        // `model`/`variant_type` node.
+                        self.variant_type_nodes(variant, location)
+                            .map(NodeRef::from)
+                    } else {
+                        Err(refuse(
+                            location,
+                            CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
+                        ))
+                    }
+                }
+                ValueType::Quantity(unit) => self
+                    .quantity_type(unit.clone(), location)
+                    .map(NodeRef::from),
+                ValueType::CarriedQuantity(carried) => self
+                    .carried_quantity_type(carried, location)
+                    .map(NodeRef::from),
+                ValueType::BoundedQuantity(bounded) => self
+                    .bounded_quantity_type(bounded, location)
+                    .map(NodeRef::from),
+                ValueType::Reference(target) => self
+                    .reference_type(target.clone(), location)
+                    .map(NodeRef::from),
+                // FR-230-AC-71: the clock-place reference is its own native
+                // scalar node, never a reference to an object type.
+                ValueType::ClockReference => {
+                    self.scalar("clock_reference", location).map(NodeRef::from)
+                }
+                // FR-094: a `Population<T>[N]` node is built from its binding's
+                // resolved type form ([`Self::binder_type`]); the checked type
+                // alone carries no `T`.
+                ValueType::Population(_) => Err(fault(location, KeyFault::UntargetedPopulation)),
+                // FR-056: the native String, UUID and Timestamp each a distinct
+                // bare scalar node, as a record or event field carries them.
+                ValueType::String => self.scalar("string", location).map(NodeRef::from),
+                ValueType::Uuid => self.scalar("uuid", location).map(NodeRef::from),
+                ValueType::Timestamp => self.scalar("timestamp", location).map(NodeRef::from),
+                ValueType::Bytes => self.scalar("bytes", location).map(NodeRef::from),
+                ValueType::JsonObject => self.scalar("json_object", location).map(NodeRef::from),
+            }?;
+            Ok(TypeStep::Built(key))
+        }
+        fn map_key_node_recursive<'v>(
+            &mut self,
+            key: &'v ValueType,
+            location: &Location,
+        ) -> Result<NodeRef, SemanticCheckRefusal>
+        where
+            'a: 'v,
+        {
+            match key {
+                ValueType::String => Ok(NodeRef::from(self.scalar("text", location)?)),
+                other => self.build_type_node_recursive(other, location),
+            }
+        }
+    }
+
+    /// The map's node as the old walk built it.
     fn map_node_recursive(
         lowering: &mut Lowering<'_>,
-        map: &MapType,
+        whole: &ValueType,
         location: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
-        let key = lowering.map_key_node(map.key(), location)?;
-        let values = lowering.build_type_node(map.values(), location)?;
-        let node = lowering.map_type(map, key, values, location)?;
+        let node = lowering.build_type_node_recursive(whole, location)?;
         require_admitted(node, location)
     }
 
@@ -10257,14 +10486,27 @@ mod stack_safe {
         let point = node_key("r0", 0);
         let scope = scope_with(
             TypeEnvironment::new(
-                [record(
-                    0,
-                    vec![FieldDeclaration::new(
-                        "x",
-                        ValueType::Integer,
-                        Presence::Required,
-                    )],
-                )],
+                [
+                    record(
+                        0,
+                        vec![FieldDeclaration::new(
+                            "x",
+                            ValueType::Integer,
+                            Presence::Required,
+                        )],
+                    ),
+                    // `R1` holds a map keyed by `R0`, so a key that is a
+                    // record nests a map whose key is a record: the arm the
+                    // key frame serves.
+                    record(
+                        1,
+                        vec![FieldDeclaration::new(
+                            "m",
+                            map_of(ValueType::Composite(point.clone()), ValueType::Integer),
+                            Presence::Required,
+                        )],
+                    ),
+                ],
                 [],
             )
             .expect("the record admits"),
@@ -10275,6 +10517,7 @@ mod stack_safe {
             ValueType::Integer,
             ValueType::Boolean,
             ValueType::Composite(point),
+            ValueType::Composite(node_key("r1", 0)),
         ];
         let values = [
             ValueType::Integer,
@@ -10291,13 +10534,9 @@ mod stack_safe {
         for key in &keys {
             for value in &values {
                 let whole = map_of(key.clone(), value.clone());
-                let ValueType::Map(map) = &whole else {
-                    unreachable!("a map");
-                };
-                let map = map.clone();
                 let (new, old) = with_lowering(&scope, |lowering| {
                     let new = lowering.type_node(&whole, &location);
-                    let old = map_node_recursive(lowering, &map, &location);
+                    let old = map_node_recursive(lowering, &whole, &location);
                     (new, old)
                 });
                 assert_eq!(
