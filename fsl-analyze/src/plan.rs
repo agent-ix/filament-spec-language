@@ -13,7 +13,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::RequestIndex;
 use fsl_package::verification_plan::{
-    read_verification_plan, VerificationPlan, VerificationPlanNode, VerificationPlanRefusal,
+    validate_verification_plan, VerificationPlan, VerificationPlanNode, VerificationPlanRefusal,
 };
 use fsl_package::CheckedPackage;
 use fsl_replay::{TerminalRecord, TerminalValue};
@@ -225,6 +225,7 @@ fn fault(site: &'static str) -> StageFailure<PlanRefusal> {
 /// # Errors
 /// Returns a whole-plan `PlanRefusal` before any step runs. Internal engine
 /// adapter failures remain stage failures.
+#[implements("FR-753-AC-5")]
 pub fn execute_plan(
     package: &CheckedPackage,
     plan: &VerificationPlan,
@@ -235,8 +236,7 @@ pub fn execute_plan(
     cancel: &Cancel,
 ) -> Result<Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
     // Re-admit direct callers as well as callers of the document reader.
-    let bytes = serde_json::to_vec(plan).map_err(|_| fault("plan-serialization"))?;
-    read_verification_plan(package, &bytes)
+    validate_verification_plan(package, plan)
         .map_err(|cause| StageFailure::Refused(PlanRefusal::Reader(cause)))?;
     let order = execution_order(plan)?;
     let consumers = plan_consumers(package, plan, inputs, limits)?;
@@ -475,7 +475,6 @@ fn execution_order(plan: &VerificationPlan) -> Result<Vec<usize>, StageFailure<P
 
 #[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
 fn claim(package: &CheckedPackage, node: &VerificationPlanNode) -> Option<OccurrenceKey> {
-    let requested = serde_json::to_value(&node.claim.node).ok()?;
     let requested_role = serde_json::to_value(&node.claim.occurrence.role).ok()?;
     std::iter::once(package)
         .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
@@ -484,10 +483,8 @@ fn claim(package: &CheckedPackage, node: &VerificationPlanNode) -> Option<Occurr
                 .graph()
                 .occurrences()
                 .find_map(|(key, origin, _)| {
-                    let structural =
-                        serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&key))
-                            .ok()?;
-                    (structural == requested
+                    let structural = fsl_semantics::check::wire_id::structural_id(&key);
+                    (node.claim.node.matches_structural(&structural)
                         && requested_role.as_str() == Some(origin.role().as_str())
                         && origin.ordinal() == node.claim.occurrence.ordinal)
                         .then(|| OccurrenceKey::new(key, origin))

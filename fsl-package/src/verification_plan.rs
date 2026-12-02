@@ -125,6 +125,40 @@ pub struct VerificationPlanNodeIdentity {
     pub ordinal: u64,
 }
 
+impl VerificationPlanNodeIdentity {
+    /// Compare a native structural identity without projecting either owner
+    /// through recursive generic serialization.
+    #[implements("FR-753-AC-5", "FR-356-AC-14")]
+    pub fn matches_structural(&self, identity: &filament_contract_model::CheckedNodeId) -> bool {
+        use filament_contract_model::CheckedNodePathSegment;
+        let mut pending = vec![(self, identity)];
+        while let Some((left, right)) = pending.pop() {
+            if left.package != right.package.as_ref()
+                || left.ordinal != right.ordinal
+                || left.path.len() != right.path.len()
+            {
+                return false;
+            }
+            for (left, right) in left.path.iter().zip(&right.path).rev() {
+                match (left, right) {
+                    (
+                        VerificationPlanPathSegment::Name(left),
+                        CheckedNodePathSegment::Name(right),
+                    ) if left == right.as_ref() => {}
+                    (
+                        VerificationPlanPathSegment::Node(left),
+                        CheckedNodePathSegment::Node(right),
+                    ) => {
+                        pending.push((left.as_ref(), right.as_ref()));
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        true
+    }
+}
+
 impl Drop for VerificationPlanNodeIdentity {
     /// Moves every nested identity onto one heap stack and drops each with its
     /// path already taken, so dropping a deep identity never recurses.

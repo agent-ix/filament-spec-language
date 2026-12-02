@@ -354,7 +354,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FSpec-FR-824-AC-1", "FR-1038-AC-1")]
+    #[trace("FSpec-FR-824-AC-1", "FR-1038-AC-1", "FR-356-AC-14")]
     fn plan_document_and_step_result_copy_and_release_deep_native_payloads() {
         std::thread::Builder::new()
             .stack_size(512 * 1024)

@@ -1330,7 +1330,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-1038-AC-1", "FR-286-AC-26")]
+    #[trace("FR-1038-AC-1", "FR-286-AC-26", "FR-356-AC-14")]
     fn plan_output_wraps_encodes_and_releases_deep_owned_json() {
         std::thread::Builder::new()
             .stack_size(512 * 1024)

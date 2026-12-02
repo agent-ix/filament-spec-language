@@ -100,6 +100,92 @@ fn inputs<'a>(world: &'a World, plan: &VerificationPlan) -> PlanInputs<'a> {
     }
 }
 
+#[test]
+#[trace("FR-753-AC-5", "FR-356-AC-14")]
+fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_order() {
+    use fsl_package::verification_plan::{
+        read_verification_plan, write_verification_plan, VerificationPlanNodeIdentity,
+        VerificationPlanPathSegment,
+    };
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let world = holding_world();
+            let mut document = plan(
+                &world,
+                &[("safe", "model_check"), ("later", "model_check")],
+                &[("later", "safe")],
+            );
+            let mut identity = VerificationPlanNodeIdentity {
+                package: "deepest".into(),
+                path: vec![],
+                ordinal: u64::MAX,
+            };
+            for _ in 0..100_000 {
+                identity = VerificationPlanNodeIdentity {
+                    package: "nested".into(),
+                    path: vec![VerificationPlanPathSegment::Node(Box::new(identity))],
+                    ordinal: 0,
+                };
+            }
+            document.nodes[1].claim.node = identity;
+            let bytes =
+                write_verification_plan(&document).expect("native writer traverses the identity");
+            let mut document = read_verification_plan(&world.package, &bytes)
+                .expect("native reader admits the same plan");
+            let negotiate = Recording {
+                refuse: true,
+                ..Recording::default()
+            };
+            let engines = Engines::fsl().expect("real registry");
+            let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+            let outcome = execute_plan(
+                &world.package,
+                &document,
+                &inputs(&world, &document),
+                &engines,
+                &negotiate,
+                &limits,
+                &Cancel::new(),
+            )
+            .expect("native deep identity completes coordinator preflight")
+            .into_value();
+            assert_eq!(*negotiate.calls.borrow(), [0]);
+            assert_eq!(outcome.dispositions[0].1.status, PlanStatus::Unsupported);
+            assert_eq!(outcome.dispositions[1].1.status, PlanStatus::Blocked);
+            assert_eq!(
+                outcome.dispositions[1].1.blocked_by.as_deref(),
+                Some("safe")
+            );
+            assert!(outcome.dispositions[1].1.result.is_none());
+            document.format = "invalid".into();
+            document.package = "different-package".into();
+            document.nodes[1].name = document.nodes[0].name.clone();
+            let calls = negotiate.calls.borrow().len();
+            let failure = execute_plan(
+                &world.package,
+                &document,
+                &inputs(&world, &document),
+                &engines,
+                &negotiate,
+                &limits,
+                &Cancel::new(),
+            )
+            .expect_err("format fails before package, graph, inputs and negotiation");
+            let StageFailure::Refused(PlanRefusal::Reader(
+                VerificationPlanRefusal::InvalidDocument { reason },
+            )) = failure
+            else {
+                panic!("format owns the first refusal");
+            };
+            assert_eq!(reason, "unsupported format \"invalid\"");
+            assert_eq!(negotiate.calls.borrow().len(), calls);
+        })
+        .expect("small-stack worker starts")
+        .join()
+        .expect("coordinator and normal owner teardown fit the small stack");
+}
+
 fn value_world(parameter: &str) -> World {
     World::with_kernel_functions(
         crate::model_world::counter(),

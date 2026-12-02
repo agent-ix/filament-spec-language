@@ -859,6 +859,19 @@ fn source_function_identity(key: &filament_exact::NodeKey) -> Option<String> {
 }
 
 impl ClauseDisposition {
+    /// Return the original allocation of a direct admission refusal, or
+    /// return the unchanged disposition when it is a different result.
+    #[implements("FR-356-AC-14")]
+    pub fn into_admission_refusal(mut self) -> Result<Box<AdmissionRecord>, Self> {
+        if !matches!(&self, Self::Admit(AdmissionFailure::Refused(_))) {
+            return Err(self);
+        }
+        let Some(AdmissionFailure::Refused(record)) = self.take_admission() else {
+            unreachable!("the direct admission refusal was just checked");
+        };
+        Ok(record)
+    }
+
     /// Consume a direct progress-contradiction disposition and return its
     /// original refusal allocation. Other variants are released normally.
     #[implements("FR-356-AC-14")]

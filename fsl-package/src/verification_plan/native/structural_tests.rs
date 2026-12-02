@@ -15,7 +15,7 @@ fn leaf() -> CheckedNodeId {
     }
 }
 
-#[trace("FR-753-AC-3", "FR-356-AC-14")]
+#[trace("FR-753-AC-3", "FR-753-AC-5", "FR-356-AC-14")]
 #[test]
 fn direct_structural_projection_matches_the_prior_shallow_wire_conversion() {
     let child = Arc::new(leaf());
@@ -35,13 +35,26 @@ fn direct_structural_projection_matches_the_prior_shallow_wire_conversion() {
     .expect("prior plan wire reads");
     let actual = from_structural(&identity);
     assert_eq!(actual, expected);
+    assert!(actual.matches_structural(&identity));
+    let mut different = actual.clone();
+    different.package.push('x');
+    assert!(!different.matches_structural(&identity));
+    different = actual.clone();
+    different.ordinal += 1;
+    assert!(!different.matches_structural(&identity));
+    different = actual.clone();
+    different.path.reverse();
+    assert!(!different.matches_structural(&identity));
+    different = actual.clone();
+    different.path.pop();
+    assert!(!different.matches_structural(&identity));
     assert_eq!(Arc::strong_count(&child), owners);
     drop(identity);
     assert_eq!(child.package.as_ref(), "leaf");
     assert_eq!(child.ordinal, u64::MAX);
 }
 
-#[trace("FR-753-AC-3", "FR-356-AC-14")]
+#[trace("FR-753-AC-3", "FR-753-AC-5", "FR-356-AC-14")]
 #[test]
 fn direct_structural_projection_traverses_and_releases_deep_actual_carriers() {
     std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
@@ -53,6 +66,7 @@ fn direct_structural_projection_traverses_and_releases_deep_actual_carriers() {
             ], ordinal: 0 };
         }
         let projected = from_structural(&identity);
+        assert!(projected.matches_structural(&identity));
         let mut node = &projected;
         let mut depth = 0;
         while let [VerificationPlanPathSegment::Name(name), VerificationPlanPathSegment::Node(child)] = node.path.as_slice() {
@@ -63,5 +77,12 @@ fn direct_structural_projection_traverses_and_releases_deep_actual_carriers() {
         assert_eq!(depth, 100_000);
         assert_eq!(node.package, "leaf");
         assert_eq!(node.ordinal, u64::MAX);
+        let mut different = projected.clone();
+        let mut node = &mut different;
+        while let [VerificationPlanPathSegment::Name(_), VerificationPlanPathSegment::Node(child)] = node.path.as_mut_slice() {
+            node = child;
+        }
+        node.ordinal = 0;
+        assert!(!different.matches_structural(&identity));
     }).expect("small-stack worker starts").join().expect("native projection and both actual owners release normally");
 }
