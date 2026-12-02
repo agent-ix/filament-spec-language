@@ -1741,7 +1741,7 @@ fn a_refused_guard_does_not_make_an_urgent_operation_look_disabled() {
          urgent Prompt M::Call::work;",
     );
     let world = world_holding(
-        rpc_document(false),
+        rpc_document(true),
         "",
         &body,
         json!({"phase": {"integer": "2"}}),
