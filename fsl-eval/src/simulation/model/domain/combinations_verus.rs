@@ -7,6 +7,10 @@ use vstd::arithmetic::mul::{lemma_mul_is_commutative, lemma_mul_is_distributive_
 
 verus! {
 
+pub open spec fn saturate_u128(value: int) -> int {
+    if value > u128::MAX as int { u128::MAX as int } else { value }
+}
+
 /// Pascal's mathematical binomial coefficient, independent of the Rust fold.
 pub open spec fn binomial_count(n: int, k: int) -> int
     decreases n,
@@ -17,6 +21,26 @@ pub open spec fn binomial_count(n: int, k: int) -> int
         1
     } else {
         binomial_count(n - 1, k - 1) + binomial_count(n - 1, k)
+    }
+}
+
+pub proof fn binomial_nonnegative(n: int, k: int)
+    requires 0 <= k <= n,
+    ensures binomial_count(n, k) >= 0,
+    decreases n,
+{
+    if k != 0 && k != n {
+        binomial_nonnegative(n - 1, k - 1);
+        binomial_nonnegative(n - 1, k);
+        assert(binomial_count(n, k)
+            == binomial_count(n - 1, k - 1) + binomial_count(n - 1, k));
+        assert(binomial_count(n, k) >= 0) by (nonlinear_arith)
+            requires
+                binomial_count(n - 1, k - 1) >= 0,
+                binomial_count(n - 1, k) >= 0,
+                binomial_count(n, k)
+                    == binomial_count(n - 1, k - 1) + binomial_count(n - 1, k),
+        ;
     }
 }
 
