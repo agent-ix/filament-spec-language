@@ -19,8 +19,8 @@ use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
-    EncodingRefusal, ExpansionStop, InitialStateRefusal, Permutation, SubjectSystem, SymmetryClass,
-    SymmetryGroup, TransitionSystem,
+    EncodingRefusal, ExpansionStop, InitialStateRefusal, OfferedReductions, Permutation,
+    SubjectSystem, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
 use fsl_foundation::ReductionKind;
 use fsl_replay::{ModelCheckItem, ReductionCause, SymmetryBrokenCause, SymmetryRefusal};
@@ -143,7 +143,16 @@ pub fn not_preserving(reductions: &Reductions, form: TableForm) -> Option<Reduct
 /// partial-order, constraint, that `system` does not offer.
 #[implements("FR-159-AC-3", "FR-162-AC-1")]
 pub fn unoffered(reductions: &Reductions, system: &impl TransitionSystem) -> Option<ReductionKind> {
-    let offered = system.offered_reductions();
+    unoffered_for(reductions, system.offered_reductions())
+}
+
+/// FR-159 (c): the first selected reduction the offered capability set does
+/// not contain, in symmetry, partial-order, constraint order.
+#[implements("FR-159-AC-3", "FR-162-AC-1")]
+pub(super) fn unoffered_for(
+    reductions: &Reductions,
+    offered: OfferedReductions,
+) -> Option<ReductionKind> {
     reductions
         .selected()
         .into_iter()

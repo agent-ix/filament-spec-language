@@ -111,8 +111,9 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit, ExpansionStop, FairLoop,
-    InitialStateRefusal, Location, NotSimulated, Permutation, RequiresBound, SubjectSystem,
-    SubjectTransition, SymmetryGroup, TransitionSystem, ZeroProgress, ZeroProgressError,
+    InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation, RequiresBound,
+    SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem, ZeroProgress,
+    ZeroProgressError,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -1316,9 +1317,12 @@ pub(crate) fn check_protocol_retaining(
     if matches!(request.item, ModelCheckItem::Invariant { .. }) {
         return Err(ModelCheckRefusal::InvariantOverProtocol);
     }
+    if let Some(outcome) = protocol_reduction_precheck(request.item, reductions)? {
+        return Ok(outcome);
+    }
     if let ModelCheckItem::Clause { clause, .. } = request.item {
         if clause.property_form() == Some(PropertyForm::Liveness) {
-            return check_protocol_liveness(request, constraint, reductions, cancel, retained);
+            return check_protocol_liveness(request, constraint, cancel, retained);
         }
     }
     let max_automaton_states = request.limits.max_automaton_states;
@@ -1437,8 +1441,6 @@ pub(crate) fn check_protocol_retaining(
         max_automaton_states,
         instance_bound,
         constraint,
-        reductions,
-        selected_item: request.item,
     };
     let memory = SubjectMemory::of(
         &subject.memory,
@@ -1546,7 +1548,6 @@ fn new_protocol_system<'a, M: MemoryModel>(
 fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
-    reductions: &Reductions,
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
@@ -1630,7 +1631,6 @@ fn check_protocol_liveness(
                         instance_bound,
                         constraint,
                         retained,
-                        reductions,
                     },
                     cancel,
                 )
@@ -1659,7 +1659,6 @@ fn check_protocol_liveness(
                         instance_bound,
                         constraint,
                         retained,
-                        reductions,
                     },
                     cancel,
                 )
@@ -1683,7 +1682,6 @@ fn check_protocol_liveness(
                     instance_bound,
                     constraint,
                     retained,
-                    reductions,
                 },
                 cancel,
             )
@@ -1748,8 +1746,6 @@ struct ProtocolRun<'r> {
     instance_bound: Option<InstanceBound>,
     /// The request's state constraint (FR-158).
     constraint: Option<&'r str>,
-    reductions: &'r Reductions,
-    selected_item: ModelCheckItem<'r>,
 }
 
 impl ProtocolRun<'_> {
@@ -1784,13 +1780,12 @@ impl ProtocolRun<'_> {
         M: MemoryModel + Sync,
         M::Component: Send + Sync,
     {
-        if let Some(outcome) = protocol_reduction_precheck(
-            self.selected_item,
-            self.reductions,
-            system,
-            self.constraint,
-        )? {
-            return Ok(outcome);
+        if let Some(name) = self.constraint {
+            if !system.model().has_constraint(name) {
+                return Err(ModelCheckRefusal::UnknownConstraint {
+                    name: name.to_owned(),
+                });
+            }
         }
         // FR-430 adds scheduler constraints to infinite-trace clauses, not
         // to the derived deadlock-freedom item.
@@ -1906,15 +1901,14 @@ pub(super) fn expansion_stopped(
     Some((IncompleteCause::ResourceExhausted, Some(limit)))
 }
 
-/// Apply the shared preservation and capability policy to the protocol
-/// reductions currently unavailable to either source or package execution.
-/// State constraints retain the existing constrained protocol path.
+/// Apply the shared preservation and capability policy before constructing
+/// either source or package protocol systems. Protocol systems currently
+/// offer neither symmetry nor partial-order reduction; state constraints
+/// retain the existing constrained protocol path.
 #[implements("FR-159-AC-2", "FR-159-AC-3", "FR-162-AC-1")]
-pub(super) fn protocol_reduction_precheck<M: MemoryModel>(
+pub(super) fn protocol_reduction_precheck(
     item: ModelCheckItem<'_>,
     reductions: &Reductions,
-    system: &ProtocolSystem<'_, M>,
-    constraint: Option<&str>,
 ) -> Result<Option<ModelCheckOutcome<ProtocolTransition>>, ModelCheckRefusal> {
     if !reductions.symmetry.is_empty() || reductions.partial_order {
         let form = TableForm::of(&item).ok_or_else(|| fault("a-decided-item-has-a-table-row"))?;
@@ -1924,20 +1918,13 @@ pub(super) fn protocol_reduction_precheck<M: MemoryModel>(
                 form: form.property_form(),
             })));
         }
-        if let Some(reduction) = reduce::unoffered(reductions, system) {
+        if let Some(reduction) = reduce::unoffered_for(reductions, OfferedReductions::NONE) {
             return Ok(Some(settled(ReductionCause::Unsupported { reduction })));
         }
         // A newly offered reduction must be applied; it cannot be silently dropped.
         return Err(fault(
             "protocol-offered-reductions-require-an-applied-reducer",
         ));
-    }
-    if let Some(name) = constraint {
-        if !system.model().has_constraint(name) {
-            return Err(ModelCheckRefusal::UnknownConstraint {
-                name: name.to_owned(),
-            });
-        }
     }
     Ok(None)
 }
