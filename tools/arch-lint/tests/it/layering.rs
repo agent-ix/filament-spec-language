@@ -314,3 +314,57 @@ fn exact_and_no_build_rules_also_constrain_third_party_dependencies() {
         "upper -> third-party: forbidden build dependency",
     );
 }
+
+#[test]
+fn semantics_cannot_depend_on_the_root_crate_even_for_tests() {
+    let dir = fixture();
+    for (directory, package) in [
+        ("lower", "fsl-semantics"),
+        ("upper", "filament-spec-language"),
+    ] {
+        write(
+            dir.path(),
+            &format!("{directory}/Cargo.toml"),
+            &format!("[package]\nname = {package:?}\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        );
+    }
+    let mut policy: toml::Value =
+        toml::from_str(include_str!("../../../../spec/architecture/layering.toml")).unwrap();
+    let rules = policy["packages"].as_array_mut().unwrap();
+    // Keep the real rules for the two owners. Other policy package names
+    // remain known external identities so their unused allow-list targets
+    // still validate in this small workspace.
+    let mut other_packages = Vec::new();
+    rules.retain(|rule| {
+        let name = rule["name"].as_str().unwrap();
+        if matches!(name, "fsl-semantics" | "filament-spec-language") {
+            true
+        } else {
+            other_packages.push(toml::Value::String(name.to_owned()));
+            false
+        }
+    });
+    assert_eq!(rules.len(), 2, "both real package rules must be present");
+    policy["external"]
+        .as_array_mut()
+        .unwrap()
+        .extend(other_packages);
+    write(
+        dir.path(),
+        "spec/architecture/layering.toml",
+        &toml::to_string(&policy).unwrap(),
+    );
+    assert_result(run(dir.path()), 0, "PASS");
+    edge(
+        dir.path(),
+        "lower",
+        "dev-dependencies",
+        "filament-spec-language",
+        "{ path = \"../upper\" }",
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "fsl-semantics -> filament-spec-language: forbidden dev dependency",
+    );
+}
