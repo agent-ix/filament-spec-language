@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public proof and certificate entries over a checked, deeply nested clause.
 
+use filament_checked::node::NodeKind;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{
     AnalyzeLimits, ClaimItem, DeadlineSupply, Engines, ItemForm, NegotiatedItem, SourceProvision,
@@ -18,7 +19,7 @@ use fsl_replay::{
 use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
 use fsl_semantics::check::{
     Capability, CheckedTemporalClause, FormulaNode, FormulaNodeId, HybridFormula, HybridTerm,
-    NodeKind, TemporalClauseNode,
+    TemporalClauseNode,
 };
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
