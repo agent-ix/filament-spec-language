@@ -17,10 +17,10 @@ relationships:
 ## Description
 
 EN-5 SHALL decide `Reach`, `ExpectedReward` and `MeanTime` forms (ADR-028 XF-4, XF-5) by
-qualitative precomputation, maximal end-component collapse, interval
-iteration over dyadic intervals with outward rounding, and, when the
-interval still straddles the threshold, exact policy iteration with exact
-sparse linear solves (UR-1 to UR-7). Plain value iteration with a
+qualitative precomputation, maximal end-component collapse, exact policy
+iteration with exact sparse linear solves while its values stay within
+`max_rational_bits`, and, when that solve passes the budget, interval
+iteration over dyadic intervals with outward rounding (UR-1 to UR-7). Plain value iteration with a
 convergence threshold SHALL never decide a verdict.
 
 ## Use case
@@ -92,16 +92,31 @@ checked on the original subject continuation, not an absorbed goal sink.
 - Over every scheduler, for a maximum it SHALL decompose the remaining
   states into maximal end components and collapse each one with no target
   state into one state that keeps the actions leaving it.
-- It SHALL iterate the Bellman operator from 0 and from 1 at once over
-  dyadic intervals at `precision_bits`, rounding outward, and stop when the
-  interval at every initial product state lies on one side of the
-  threshold, or at `max_iterations` sweeps.
-- When the interval still contains the threshold at `max_iterations` or at
-  `max_precision_bits`, it SHALL run policy iteration in exact rationals:
-  evaluate a memoryless deterministic policy by fraction-free elimination
-  (Bareiss), improve it action by action, and stop at a policy no action
-  improves, at most `max_policy_iterations` times. Under a workload it SHALL
-  run one exact linear solve.
+- It SHALL first run policy iteration in exact rationals: evaluate a
+  memoryless deterministic policy by fraction-free elimination (Bareiss),
+  improve it action by action, and stop at a policy no action improves, at
+  most `max_policy_iterations` times. Under a workload it SHALL run one
+  exact linear solve. A solve whose values all stay within
+  `max_rational_bits` decides the claim, a value equal to the threshold
+  included.
+- With no fairness set, when that solve passes `max_rational_bits`
+  ("Rational budget"), it SHALL iterate the Bellman operator from 0 and from
+  1 at once over dyadic intervals at `precision_bits`, rounding outward, and
+  stop when the interval at every initial product state lies on one side of
+  the threshold, or at `max_iterations` sweeps. With a fairness set, a fair
+  reachability result is exact when every value fits `max_rational_bits`;
+  when an exact fair value exceeds it, EN-5 SHALL round the exact values
+  outward to dyadic bounds at `max_precision_bits`, and the rule that a
+  solve past the budget keeps none of its values does not apply
+  ([FR-1041](FR-1041-certify-unbounded-fair-eventual-verdicts.md)). When
+  those bounds at the initial state lie on the claim's side of the
+  threshold, an end point equal to it included, it SHALL settle
+  `ValueBounds` with a `Lower` and an `Upper` certificate (a rejected
+  document and a partial product's `lower` proof settle as
+  [FR-1042](FR-1042-certify-value-bounds-with-lower-and-upper-certificates.md)
+  states); otherwise, a failing bound or an interval that contains the
+  threshold, it SHALL settle `Incomplete(LimitReached{max_rational_bits})`
+  with no certificate.
 - `holds(A) until holds(B)` SHALL fix 0 at states where neither holds and
   read `B` states as targets; `always holds(P)` SHALL be decided as
   `1 − Pr(eventually holds(not P))` with minimum and maximum exchanged.
@@ -113,9 +128,10 @@ checked on the original subject continuation, not an absorbed goal sink.
   scheduler, for a minimum, decided by the graph alone; under a workload,
   at every state outside `Prob1`.
 - On the remaining states it SHALL collapse end components of zero reward,
-  obtain an upper starting vector as sound value iteration does, and run
-  interval iteration with the reward added to the operator, then exact
-  policy iteration as for reachability.
+  run exact policy iteration first, as for reachability, and, when that
+  solve passes `max_rational_bits`, obtain an upper starting vector as sound
+  value iteration does and run interval iteration with the reward added to
+  the operator.
 - A `<= c` bound SHALL fail and a `>= c` bound SHALL hold at an initial
   state whose value is `+∞`.
 
@@ -137,9 +153,11 @@ fairness set outside the derived TS-5 case;
   return `Exact`, whatever interval preceded it.
 - A solve that computes a value past the budget SHALL keep none of its
   values: EN-5 SHALL NOT return them as `Exact`, nor round them into `Bounds`
-  or `PrecisionBudget`. It SHALL double the precision, up to
-  `max_precision_bits`, and run interval iteration again from its starting
-  vectors. `max_iterations` bounds the sweeps at each precision. A `Bounds`
+  or `PrecisionBudget`. It SHALL run interval iteration from its starting
+  vectors at `precision_bits` and, while the interval after `max_iterations`
+  sweeps still contains the threshold, double the precision, up to
+  `max_precision_bits`, and run it again. `max_iterations` bounds the sweeps
+  at each precision. A `Bounds`
   result SHALL carry the enclosure and `precision_bits` of the iteration that
   decided it, and as `sweeps` the number of sweeps the claim's interval
   iteration ran at that precision and every earlier one; a `ValueBounds` proof
