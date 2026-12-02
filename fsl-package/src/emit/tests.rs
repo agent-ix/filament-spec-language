@@ -1373,6 +1373,7 @@ fn written_nodes(package: &CheckedPackage) -> Vec<Value> {
             foreign: &ForeignNodes::default(),
         },
         &mut NoopEmitProbe,
+        None,
     )
     .expect("every operand is written");
     nodes

@@ -387,6 +387,7 @@ pub fn emit_monitor_plan_over(
 }
 
 /// Write the plan root and entries onto the admitted package `base`.
+#[implements("FSpec-FR-322-AC-308", "FSpec-FR-322-AC-309")]
 fn emit_monitor_plan(
     base: &CheckedPackageV2,
     retained: &Emission,
@@ -403,7 +404,7 @@ fn emit_monitor_plan(
     // The inspection map is read from the structural form, before the
     // graph goes to wire form for the edits. The clause is selected in that
     // form too, by its own identity.
-    let inspection = super::inspection_source_map(ids, &source_map, None, &mut use_budget)?;
+    let inspection = super::inspection_source_map(ids, &source_map, None, None, &mut use_budget)?;
     let clause_id = fsl_semantics::check::wire_id::structural_id(plan.clause);
     let mut clauses = nodes
         .iter()
@@ -429,6 +430,7 @@ fn emit_monitor_plan(
             foreign: &ForeignNodes::default(),
         },
         &mut probe,
+        None,
     )?;
     // The generated nodes belong to the package being compiled, which the
     // selected clause is a node of (a domain package's nodes may come first).

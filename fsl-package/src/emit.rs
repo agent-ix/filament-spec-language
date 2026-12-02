@@ -8434,7 +8434,6 @@ pub fn emit_timed_models(
         },
         &mut probe,
         None,
-        &mut use_budget,
     )?;
     order_dependencies(&mut nodes, EmitRefusal::TimedModelWriterInvariant)?;
     let (requirement_rows, path_condition_frames, renumbered, synthetics) =
@@ -9894,9 +9893,11 @@ fn emit_package_nodes(
             foreign: &foreign,
         },
         probe,
-        original_roots.as_ref(),
-        &mut use_budget,
+        original_roots
+            .as_ref()
+            .map(|roots| (roots, &mut use_budget)),
     )?;
+    drop(original_roots);
     let correspondence_views_by_id = correspondence_nodes
         .into_iter()
         .map(|(key, view)| {
@@ -13562,8 +13563,10 @@ fn component_target_packages(
 fn write_index_segments(
     input: IndexSegmentInput<'_>,
     probe: &mut dyn EmitProbe,
-    original_roots: Option<&original_roots::OriginalRoots<'_>>,
-    use_budget: &mut UseEmissionBudget<'_>,
+    mut original_roots: Option<(
+        &original_roots::OriginalRoots<'_>,
+        &mut UseEmissionBudget<'_>,
+    )>,
 ) -> Result<(HashMap<NodeKey, CheckedNodeId>, Vec<NodeKey>), EmitRefusal> {
     let IndexSegmentInput {
         ids,
@@ -13598,10 +13601,10 @@ fn write_index_segments(
         .iter()
         .enumerate()
         .map(|(index, node)| {
-            let original = match original_roots {
-                Some(roots) => roots.key(
+            let original = match original_roots.as_mut() {
+                Some((roots, budget)) => roots.key(
                     &node.node_id,
-                    use_budget,
+                    budget,
                     fsl_semantics::check::SourceUseLocus::CanonicalNode(index),
                 )?,
                 None => None,
