@@ -65,6 +65,10 @@ name = "examples_check"
 path = "tests/examples_check.rs"
 test = false
 
+[[test]]
+name = "mutants_config"
+path = "tests/it/mutants_config.rs"
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

@@ -1,0 +1,16 @@
+# cargo-mutants 27.1: test_package selects tests, not mutation packages.
+# `make mutants` supplies -p for mutation scope.
+test_package = ["fsl-eval", "fsl-semantics", "fsl-cst"]
+examine_globs = [
+    "fsl-eval/src/value/**/*.rs",
+    "fsl-semantics/src/check/**/*.rs",
+    "fsl-cst/src/parser.rs",
+    "fsl-cst/src/grammar.rs",
+    "fsl-cst/src/grammar/**/*.rs",
+]
+exclude_globs = ["**/tests/**", "**/tests.rs", "**/*_tests.rs", "**/seam_probe*.rs", "**/seam_probe/**"]
+# Inline #[cfg(test)] modules are skipped by cargo-mutants. Probe-only
+# variants are not enabled; do not pass --cfg seam_probe to this target.
+exclude_re = ["__SeamProbe"]
+additional_cargo_args = ["-j", "4"]
+additional_cargo_test_args = ["--", "--test-threads=4"]
