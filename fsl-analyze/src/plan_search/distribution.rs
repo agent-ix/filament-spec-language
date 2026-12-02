@@ -4,7 +4,9 @@
 use filament_exact::Rational;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::simulation::model::{Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity};
+use fsl_eval::simulation::model::{
+    Action, ClauseOutcome, Draw, ModelSimState, ModelSystem, ScheduledIdentity,
+};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use ix_trace_rs::implements;
 
@@ -25,6 +27,11 @@ pub(crate) enum AdvanceError {
         clause: Option<String>,
     },
     StateKey,
+}
+
+#[implements("FR-090-AC-27")]
+fn family_incomplete_error(outcome: &ClauseOutcome) -> Option<AdvanceError> {
+    outcome.map_family_incomplete(|cause| AdvanceError::FamilyIncomplete(cause.clone()))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -107,7 +114,7 @@ pub(crate) fn actions_at(
     cancel: &filament_exact::Cancel,
 ) -> Result<Vec<Action>, AdvanceError> {
     use fsl_eval::simulation::model::{
-        ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
+        NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
     let operations = system
         .operations()
@@ -147,7 +154,7 @@ pub(crate) fn actions_at(
                 transition,
                 clause,
                 outcome,
-            } => match outcome {
+            } => match &outcome {
                 ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                     let state_key = system.state_key(
                         state,
@@ -167,8 +174,8 @@ pub(crate) fn actions_at(
                     });
                     Control::Stop
                 }
-                ClauseOutcome::FamilyIncomplete(cause) => {
-                    family_incomplete = Some(cause.clone());
+                ClauseOutcome::FamilyIncomplete(_) => {
+                    family_incomplete = family_incomplete_error(&outcome);
                     Control::Stop
                 }
                 ClauseOutcome::KernelRefused(_)
@@ -187,8 +194,8 @@ pub(crate) fn actions_at(
             },
         })
         .map_err(AdvanceError::Expansion)?;
-    if let Some(cause) = family_incomplete {
-        return Err(AdvanceError::FamilyIncomplete(cause));
+    if let Some(error) = family_incomplete {
+        return Err(error);
     }
     if let Some(stop) = denied {
         return Err(AdvanceError::Expansion(stop));
@@ -476,7 +483,36 @@ mod tests {
     use filament_exact::{Integer, Rational};
     use ix_trace_rs::trace;
 
-    use super::{merge_equal_probability, weighted_successors};
+    use super::{
+        family_incomplete_error, merge_equal_probability, weighted_successors, AdvanceError,
+    };
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn plan_search_certificate_and_distribution_preserve_one_snapshot() {
+        let cause = fsl_foundation::semantic_incomplete::SemanticIncomplete {
+            code: "unavailable_observation".to_owned(),
+            cause: "missing-required-valuation".to_owned(),
+            fields: Some(std::collections::BTreeMap::from([(
+                "source".to_owned(),
+                "fixture".to_owned(),
+            )])),
+            occurrence_index: Some(7),
+        };
+        let outcome = fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause.clone());
+
+        assert_eq!(
+            super::super::family_incomplete_stop(&outcome),
+            Some(super::super::PlanStopCause::FamilySemanticIncomplete(
+                cause.clone()
+            )),
+            "plan search and certificate use the shared PlanStopCause adapter"
+        );
+        assert!(matches!(
+            family_incomplete_error(&outcome),
+            Some(AdvanceError::FamilyIncomplete(actual)) if actual == cause
+        ));
+    }
 
     fn fraction(numerator: i64, denominator: i64) -> Rational {
         Rational::new(Integer::from(numerator), Integer::from(denominator))
