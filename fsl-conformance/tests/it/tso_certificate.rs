@@ -407,6 +407,8 @@ fn protocol_request<'a>(
         item: item(package),
         constraint: None,
         max_depth: None,
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         max_store_buffer: None,
         max_messages: None,
         max_live_instances: None,

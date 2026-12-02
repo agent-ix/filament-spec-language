@@ -65,6 +65,8 @@ fn model_check_request_smt_limits_have_the_specified_identity_effects() {
         item: fsl_replay::ModelCheckItem::DeadlockFreedom,
         max_depth: None,
         limits: fsl_replay::ModelCheckLimits::default(),
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         reductions: fsl_route::reductions::Reductions::default(),
         smt_encoding,
         smt_run,
