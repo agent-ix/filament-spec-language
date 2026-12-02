@@ -3343,6 +3343,11 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             FamilyOutcome::Evaluated(Outcome::Incomplete(_)) => {
                 Err(ProtocolLoopProofFailure::EvaluationIncomplete)
             }
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+                Err(ProtocolLoopProofFailure::FamilyIncomplete(
+                    crate::semantic_incomplete::snapshot(cause.as_ref()),
+                ))
+            }
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
                 Err(ProtocolLoopProofFailure::EvaluationRefused)
