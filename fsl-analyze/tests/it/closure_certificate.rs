@@ -757,7 +757,7 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
     let (other_package, mut others) = package_with_clauses(
         &world.documents.document,
         &world.body,
-        &[("Other", "", "always holds(c.value <= 3)")],
+        &[("Other", "", "always holds(c.value <= 2)")],
     );
     let other = others.remove(0);
     let foreign = ModelCheckItem::Clause {
@@ -991,10 +991,9 @@ fn an_interval_clause_proof_carries_monitor_keys_the_core_accepts() {
 ///   at values 0 to 3, and is violated at value 3, where the previous
 ///   position's `p` was false too: the candidate holding the monitor's keys for
 ///   values 0 to 2 is rejected `BadState` at value 3, not `SuccessorMissing`;
-/// - an atom undefined at the origin is an undefined letter, which rejects
-///   the empty certificate `BadState` at value 0 under the rejecting key, and
-///   one undefined at value 2 rejects the prefix of values 0 and 1
-///   `BadState` at value 2 under the rejecting key.
+/// - the package's partial function is undefined at value 2, rejecting the
+///   prefix of values 0 and 1 `BadState` there under the rejecting key;
+///   starting at value 2 rejects the empty certificate at the origin.
 #[trace("TC-525", "FR-338-AC-29")]
 #[trace("TC-525")]
 #[test]
@@ -1036,31 +1035,37 @@ fn a_certificate_for_a_violated_tp3_clause_is_rejected_bad_state() {
         )
     );
 
-    // An atom undefined at a later model state is read from the reached
-    // prefix and rejects at that successor under the rejecting key, as it
-    // does for TP-1 and TP-2.
-    let later_undefined = world.invariant(
-        "always (holds(c.value <= 1) or once[1,1] holds(c.value <= 1))",
-        |v| (v != 2).then_some(v <= 1),
+    // The package's partial function, rather than a producer's letter,
+    // is undefined at value 2.
+    let body = format!(
+        "function odd_value using v(n: Int[0, 3]): Boolean pure {{ 6 mod (2 - n) >= 0 }}\n{CONTRACT}"
     );
-    let prefix = later_undefined.candidate(&world, &object, &[true, true]);
+    let partial = world_with_mode(&body, &[("c", 0)], CheckMode::Kernel);
+    let object = partial.objects().remove(0);
+    let later_undefined = partial.invariant(
+        "always (holds(odd_value(c.value)) or once[1,1] holds(odd_value(c.value)))",
+        |v| (v != 2).then_some(true),
+    );
+    let prefix = later_undefined.candidate(&partial, &object, &[true, true]);
     assert_eq!(
-        check(&later_undefined.request(&world, UNLIMITED), &prefix),
+        check(&later_undefined.request(&partial, UNLIMITED), &prefix),
         rejected(
             CertificateRule::BadState,
-            later_undefined.rejecting(&world, &object, 2)
+            later_undefined.rejecting(&partial, &object, 2)
         )
     );
 
-    let undefined = world.invariant(
-        "always (holds(c.value <= 1) or once[1,1] holds(c.value <= 1))",
-        |v| (v != 0).then_some(true),
+    let at_origin = world_with_mode(&body, &[("c", 2)], CheckMode::Kernel);
+    let object = at_origin.objects().remove(0);
+    let undefined = at_origin.invariant(
+        "always (holds(odd_value(c.value)) or once[1,1] holds(odd_value(c.value)))",
+        |v| (v != 2).then_some(true),
     );
     assert_eq!(
-        check(&undefined.request(&world, UNLIMITED), &empty),
+        check(&undefined.request(&at_origin, UNLIMITED), &empty),
         rejected(
             CertificateRule::BadState,
-            undefined.rejecting(&world, &object, 0)
+            undefined.rejecting(&at_origin, &object, 2)
         )
     );
 }

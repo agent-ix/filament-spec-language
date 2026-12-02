@@ -115,8 +115,8 @@ fn pair(first: Reading, second: Reading) -> Vec<Reading> {
     vec![first, second]
 }
 
-fn one_undefined_at_two(v: i64) -> Option<bool> {
-    (v != 2).then_some(v == 1)
+fn not_odd_value(v: i64) -> Option<bool> {
+    (v != 2).then_some(false)
 }
 
 fn at_most_one(v: i64) -> Option<bool> {
@@ -420,7 +420,7 @@ fn a_tampered_on_each_tp3_certificate_is_rejected_at_the_tampered_state() {
 /// `Stopped(LimitReached{MaxStates, ..})`, which FR-127 settles `incomplete`;
 /// cancelled with source `Requested` it returns `Stopped(Cancelled{Requested})`,
 /// settled `incomplete`; neither is `Rejected` nor `Accepted`. With the atom
-/// `c.value = 1` read undefined at model state 2 the engine ends the run with
+/// `not odd_value(c.value)` undefined at model state 2 the engine ends the run with
 /// an undefined evaluation and a certificate under the clause's own context
 /// is rejected `BadState` at model state 2 under the rejecting key.
 #[trace("TC-525", "FR-338-AC-30")]
@@ -484,12 +484,16 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
         })
     );
 
+    let body = format!(
+        "function odd_value using v(n: Int[0, 3]): Boolean pure {{ 6 mod (2 - n) >= 0 }}\n{CONTRACT}"
+    );
+    let world = world_with_mode(&body, &[("c", 0)], CheckMode::Kernel);
     let object = world.objects().remove(0);
     let undefined = claim(
         &world,
         EACH,
-        PRIOR_ZERO,
-        pair(one_undefined_at_two, is(0)),
+        "not holds(odd_value(c.value)) implies once[1,1] holds(c.value = 0)",
+        pair(not_odd_value, is(0)),
         None,
     );
     let ModelCheckOutcome::Violated { counterexample, .. } = undefined.run(&world) else {
@@ -504,7 +508,7 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
         &undefined,
         &object,
         &[0, 1],
-        &[one_undefined_at_two, is(0)],
+        &[not_odd_value, is(0)],
         None,
     );
     assert_eq!(
@@ -532,8 +536,8 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
         check(&each.request(&world, UNLIMITED), &full),
         TemporalCertificateCheck::Accepted
     );
-    // The same clause under another name is declared by a package of its
-    // own, not by the request's.
+    // A distinct clause occurrence is declared by another package, not by
+    // the request's. A display name alone is not an occurrence identity.
     // The checker names the clause by its claim occurrence (FR-1051 "No
     // producer objects"), and the request's package lists none there.
     let (other_package, _) = package_with_activated_clause(
@@ -541,7 +545,7 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
         &world.body,
         "Other",
         EACH,
-        PRIOR_ZERO,
+        PRIOR_ZERO_AT_TWO,
     );
     let foreign = fsl_replay::node_occurrence(&other_package.graph().temporal_clauses()[0]);
     let request = each.request_with(
