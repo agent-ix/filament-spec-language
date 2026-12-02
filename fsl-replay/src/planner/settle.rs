@@ -396,7 +396,9 @@ pub(crate) fn settle_declared(
         });
     }
 
-    let max_work = request.max_work.unwrap_or(budget.max_work);
+    let max_work = request
+        .max_work
+        .unwrap_or(budget.max_work.min(request.admission_budget));
     let supplied = supplied_names(request);
     let mut slots = Vec::with_capacity(declaration.slots.len());
     for (index, (derived, request_slot)) in declaration.slots.iter().zip(&request.slots).enumerate()
