@@ -27,6 +27,7 @@
 //! sampling; unsupported time windows and activation forms remain refused.
 
 use std::collections::BTreeMap;
+use crate::check::Edge;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
@@ -51,6 +52,7 @@ use fsl_forms::{
     TemporalNodeForm, TemporalOperatorForm, WeightingForm,
 };
 use fsl_foundation::bound::DomainKind;
+use fsl_foundation::walk::drop_children;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -201,6 +203,22 @@ impl ClaimClockPart {
     /// The part's clock constraints, each over a clock of the `over` object.
     pub fn clocks(&self) -> &[super::super::timed_model::ClockConstraint] {
         &self.clocks
+    }
+}
+
+#[implements("FR-356-AC-8")]
+impl Drop for CheckedPredicate {
+    fn drop(&mut self) {
+        // A clock part's data predicate is itself a predicate with clock
+        // parts: drop the nest from an explicit stack, not one native frame
+        // per level.
+        drop_children(self, |predicate, pending| {
+            for part in predicate.clock.take().into_iter().flatten() {
+                if let Some(data) = part.data {
+                    pending.push(*data);
+                }
+            }
+        });
     }
 }
 
@@ -1337,7 +1355,7 @@ fn broken(invariant: &'static str) -> SemanticCheckRefusal {
 fn temporal_refusal(cause: TemporalCause) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         location: Location::root(filament_semantic_value::location::ExpressionOwner::Expression),
-        cause: Box::new(CheckCause::Temporal(Box::new(cause))),
+        cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
     }
 }
 
@@ -1576,7 +1594,7 @@ impl Pass<'_, '_> {
                 let span = self.clock_read(claim, threshold)?;
                 Some(SemanticCheckRefusal {
                     location: claim.location(threshold).ok()?,
-                    cause: Box::new(CheckCause::Temporal(Box::new(
+                    cause: Box::new(CheckCause::Temporal(Edge::new(
                         TemporalCause::ClockReadOutsideConstraint { span },
                     ))),
                 })
@@ -3733,13 +3751,16 @@ impl CheckedProbabilisticClaim {
                 .find(|(held, _)| *held == name)
                 .map(|(_, v)| v.clone())
         };
-        let super::node_key::Statement::Aggregate(form) = member(members, "form")? else {
+        let form = member(members, "form")?;
+        let super::node_key::Statement::Aggregate(form) = &form else {
             return None;
         };
-        let super::node_key::Statement::Aggregate(event) = member(&form, "event")? else {
+        let event = member(form, "event")?;
+        let super::node_key::Statement::Aggregate(event) = &event else {
             return None;
         };
-        let super::node_key::Statement::Formula { nodes, .. } = member(&event, "formula")? else {
+        let formula = member(event, "formula")?;
+        let super::node_key::Statement::Formula { nodes, .. } = &formula else {
             return None;
         };
         let formulas = chain
@@ -3750,5 +3771,41 @@ impl CheckedProbabilisticClaim {
             body: vec!["form", "event", "formula"],
             formulas,
         })
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_tests {
+    use ix_trace_rs::trace;
+
+    use super::{CheckedPredicate, ClaimClockPart, PredicateBody};
+    use crate::small_stack::on_small_stack;
+
+    fn predicate(data: Option<CheckedPredicate>) -> CheckedPredicate {
+        CheckedPredicate {
+            body: PredicateBody::Clocked,
+            slots: 0,
+            slot_names: Vec::new(),
+            normal_form: None,
+            clock: Some(vec![ClaimClockPart {
+                data: data.map(Box::new),
+                clocks: Vec::new(),
+            }]),
+        }
+    }
+
+    /// FR-356-AC-8: a predicate whose clock parts nest 1,000,000 predicates
+    /// deep drops on a 512 KiB stack. `ClaimClockPart` has no drop of its
+    /// own: its data is a predicate, which does.
+    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_drop_checked_predicate() {
+        on_small_stack(|| {
+            let mut nested = predicate(None);
+            for _ in 0..1_000_000 {
+                nested = predicate(Some(nested));
+            }
+            drop(nested);
+        });
     }
 }

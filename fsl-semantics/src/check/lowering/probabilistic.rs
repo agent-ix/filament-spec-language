@@ -1086,9 +1086,10 @@ impl<'p> Fold for PredicateWalk<'_, '_, 'p> {
         let cx = self.cx;
         let broken = |rule: &'static str| stage_fault(cx.at, rule);
         let part = &open.parts[open.lowered.len()];
-        let Statement::Ref(data) = data else {
+        let Statement::Ref(key) = &data else {
             return Err(broken("claim-predicate-is-keyed"));
         };
+        let data = key.clone();
         let mut constraints: Vec<(ClockConstraintOrder, NodeKey)> = Vec::new();
         for constraint in part.clocks() {
             let field = open
@@ -1246,9 +1247,10 @@ mod stack_safe_tests {
                         cx,
                     )?,
                 };
-                let Statement::Ref(data) = data else {
+                let Statement::Ref(key) = &data else {
                     return Err(broken("claim-predicate-is-keyed"));
                 };
+                let data = key.clone();
                 let mut constraints: Vec<(ClockConstraintOrder, NodeKey)> = Vec::new();
                 for constraint in part.clocks() {
                     let field = fields
@@ -1489,7 +1491,7 @@ mod stack_safe_tests {
             lowering.predicate_statement_recursive(checked, &cx)
         };
         let outcome = match outcome {
-            Ok(Statement::Ref(key)) => Ok(key),
+            Ok(Statement::Ref(ref key)) => Ok(key.clone()),
             Ok(_) => panic!("a claim predicate lowers to a reference"),
             Err(refusal) => Err(format!("{refusal:?}")),
         };
@@ -1547,15 +1549,12 @@ mod stack_safe_tests {
     fn stack_safe_predicate_statement_deep() {
         const DEPTH: usize = 10_000;
         on_small_stack(|| {
-            // Built and dropped without recursion: the nesting is a loop, and
-            // the predicate is leaked rather than dropped by its own
-            // recursive drop.
+            // Built in a loop; dropped by the predicate's iterative drop.
             let mut checked = CheckedPredicate::clocked(0, vec![(None, Vec::new())]);
             for _ in 0..DEPTH {
                 checked = CheckedPredicate::clocked(0, vec![(Some(checked), Vec::new())]);
             }
             let (outcome, nodes) = lowered(&checked, FULL, true);
-            std::mem::forget(checked);
             outcome.expect("the nesting lowers");
             assert!(nodes.len() > DEPTH);
         });

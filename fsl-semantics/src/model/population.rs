@@ -2335,4 +2335,39 @@ mod tests {
             "admit_invocation never builds, for either instant"
         );
     }
+
+    /// FR-356-AC-8: a binding whose index selects models 1,000,000 deep
+    /// drops on a 512 KiB stack. The binding has no drop of its own: the
+    /// chain hangs off the shared [`ModelIndex`], whose drop is iterative,
+    /// and `pre_anchor` is never chained.
+    #[test]
+    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+    fn stack_safe_drop_population_binding() {
+        let domain_package = domain_package();
+        let view = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+            NormalizeOutcome::Completed(view) => view,
+            other => panic!("expected a completed view, got {other:?}"),
+        };
+        let population = DeclarationKey::fixture("model.pop");
+        let outcome = admit_binding(
+            &view,
+            &document(),
+            &population,
+            GeneralizationClosure::Closed,
+            None,
+            &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        );
+        let AdmissionOutcome::Admitted(mut binding) = outcome else {
+            panic!("expected an admitted binding, got {outcome:?}");
+        };
+        crate::small_stack::on_small_stack(move || {
+            let empty = || DomainPackage::new(DomainPackageRef::fixture("bundle.qsl204"), vec![]);
+            let mut index = ModelIndex::build(empty());
+            for _ in 0..1_000_000 {
+                index = ModelIndex::build(empty()).with_reference_models(vec![Arc::new(index)]);
+            }
+            binding.index = Arc::new(index);
+            drop(binding);
+        });
+    }
 }

@@ -42,6 +42,7 @@ pub use awaits::Selections;
 pub use coverage::{content, profile_uses};
 pub(crate) use graph::{dominates, repeat_body};
 use types::PendingPredicateJoin;
+use crate::check::Edge;
 pub use types::{
     BoundAttempt, CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
     CheckedJoinPolicy, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,
@@ -72,7 +73,7 @@ fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
         // `ProtocolAnchor` cause's own span directly instead, so this
         // `Location` is never resolved.
         location: filament_semantic_value::location::ExpressionLocation::root(Origin::Expression),
-        cause: Box::new(CheckCause::ProtocolAnchor(Box::new(cause))),
+        cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
     }
 }
 

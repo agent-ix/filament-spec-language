@@ -11,6 +11,7 @@
 //! selection", "Identity").
 
 use std::collections::{BTreeMap, BTreeSet};
+use crate::check::Edge;
 
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::AccessOrdering;
@@ -98,7 +99,7 @@ pub struct CheckedMemory {
 fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::ProtocolAnchor(Box::new(cause))),
+        cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
     }
 }
 

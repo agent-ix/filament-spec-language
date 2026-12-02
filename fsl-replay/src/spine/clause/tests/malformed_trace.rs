@@ -3,6 +3,7 @@
 //! lassos remain admitted.
 
 use super::temporal::{finite, item_json, lasso, report, Unit};
+use fsl_semantics::check::Edge;
 use super::*;
 use crate::proof_result::SettlementBasis;
 use crate::spine::ClauseRunReport;
@@ -16,7 +17,7 @@ fn timed_clause_over_snapshots_has_a_specific_item_message() {
     let refusal = CompileRefusal::Check {
         refusals: vec![SemanticCheckRefusal {
             location: ExpressionLocation::root(ExpressionOwner::Expression),
-            cause: Box::new(CheckCause::Temporal(Box::new(
+            cause: Box::new(CheckCause::Temporal(Edge::new(
                 TemporalCause::TimedTraceSubject {
                     span: fsl_foundation::Span { start: 0, end: 1 },
                 },

@@ -14,6 +14,7 @@
 //! clause's own checks alone.
 
 use std::collections::{BTreeMap, BTreeSet};
+use crate::check::Edge;
 
 use filament_exact::EffectiveId;
 use filament_semantic_value::memory::MemoryModelName;
@@ -354,7 +355,7 @@ impl SelectedProtocol {
     pub(crate) fn unkeyed(&self, refusal: SemanticCheckRefusal) -> SemanticCheckRefusal {
         SemanticCheckRefusal {
             location: refusal.location,
-            cause: Box::new(CheckCause::Refinement(Box::new(RefinementRefusal {
+            cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
                 refinement: self.refinement.clone(),
                 span: self.first,
                 cause: RefinementCause::Check(*refusal.cause),

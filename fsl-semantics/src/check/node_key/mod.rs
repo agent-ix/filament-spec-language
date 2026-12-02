@@ -7,7 +7,8 @@
 //! they no longer derive identities from canonical preimages or digests.
 
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
-use fsl_foundation::walk::{fold, Entered, Fold, Kids};
+use ix_trace_rs::implements;
+use fsl_foundation::walk::{drop_owned, fold, Entered, Fold, Kids};
 use quire_canonical::FixedShape;
 use serde::Serialize;
 
@@ -1293,6 +1294,24 @@ impl<'a, M: FnMut(&NodeRef) -> NodeRef> Fold for Rebuild<'_, 'a, M> {
     }
 }
 
+#[implements("FR-356-AC-8")]
+impl Drop for AggregateTerm {
+    fn drop(&mut self) {
+        // `MemberTerm::Binding` -> `BindingValue::Aggregate` is the one cycle
+        // among the terms: take nested members apart from a heap stack, not
+        // one native frame per level.
+        drop_owned(std::mem::take(&mut self.members), |member, pending| {
+            if let MemberTerm::Binding(Binding {
+                value: BindingValue::Aggregate(mut aggregate),
+                ..
+            }) = member
+            {
+                pending.append(&mut std::mem::take(&mut aggregate.members));
+            }
+        });
+    }
+}
+
 impl AggregateTerm {
     /// An aggregate whose members may bind leaves, groups, tuples or further
     /// aggregates, as required by closed nested body productions.
@@ -2441,24 +2460,6 @@ mod stack_safe_tests {
         }
     }
 
-    /// Take a deep value apart from a heap stack: the types' own `Drop` is
-    /// recursive.
-    fn dismantle(member: MemberTerm) {
-        let mut pending = Vec::new();
-        if let MemberTerm::Binding(binding) = member {
-            pending.push(binding.value);
-        }
-        while let Some(value) = pending.pop() {
-            if let BindingValue::Aggregate(aggregate) = value {
-                for member in aggregate.members {
-                    if let MemberTerm::Binding(binding) = member {
-                        pending.push(binding.value);
-                    }
-                }
-            }
-        }
-    }
-
     /// FR-356-AC-11: `for_each_leaf`, `leaves` and `map_refs` of an
     /// aggregate nested 100,000 levels (value, binding, value, ...) run on
     /// a 512 KiB stack and see every leaf.
@@ -2486,8 +2487,26 @@ mod stack_safe_tests {
             });
             assert_eq!(mapped, DEPTH + 1);
             assert_eq!(rebuilt.leaves().len(), DEPTH + 1);
-            dismantle(member);
-            dismantle(rebuilt);
+            drop(member);
+            drop(rebuilt);
+        });
+    }
+
+    /// FR-356-AC-8: a member term nested 1,000,000 levels (binding, aggregate,
+    /// binding, ...) drops on a 512 KiB stack.
+    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_drop_member_term() {
+        const DEPTH: usize = 1_000_000;
+        on_small_stack(|| {
+            let mut value = BindingValue::Leaf(leaf(0));
+            for index in 0..DEPTH {
+                value = BindingValue::Aggregate(AggregateTerm::new(vec![
+                    MemberTerm::binding("x", value),
+                    MemberTerm::Leaf(leaf(index)),
+                ]));
+            }
+            drop(MemberTerm::binding("w", value));
         });
     }
 }

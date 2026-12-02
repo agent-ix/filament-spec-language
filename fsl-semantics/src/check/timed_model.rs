@@ -30,6 +30,7 @@ use fsl_foundation::source::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use crate::check::Edge;
 use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
@@ -3992,7 +3993,7 @@ fn limit_exceeded(
 }
 
 fn timed(cause: TemporalCause) -> CheckCause {
-    CheckCause::Temporal(Box::new(cause))
+    CheckCause::Temporal(Edge::new(cause))
 }
 
 /// The disjunctive forms, read positively and negated, of the atomic clock

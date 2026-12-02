@@ -480,6 +480,5 @@ fn member_term_writes_a_deep_member_on_a_small_stack() {
         assert_eq!(levels, DEPTH);
         assert!(matches!(innermost, CheckedTerm::Reference { .. }));
         dismantle(term);
-        std::mem::forget(member);
     });
 }

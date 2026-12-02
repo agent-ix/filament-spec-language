@@ -5,6 +5,7 @@
 //! fixture cannot reach are built here. Every expected class is a literal.
 
 use super::frame::{frame_input, object, run};
+use fsl_semantics::check::Edge;
 use super::*;
 use crate::spine::ImportRefusal;
 use crate::spine::{
@@ -78,7 +79,7 @@ fn invariant() -> CheckCause {
 }
 
 fn not_yet_implemented() -> CheckCause {
-    CheckCause::ProtocolAnchor(Box::new(ProtocolAnchorCause::Unimplemented {
+    CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::Unimplemented {
         name: "Flow".to_owned(),
         construct: "compensate",
         span: fsl_foundation::Span { start: 0, end: 1 },
@@ -311,7 +312,7 @@ fn an_unbuilt_refinement_feature_is_unsupported_and_a_list_defect_is_refused() {
         ListDefect, ListDefectKind, RefinementCause, RefinementRefusal, UnsupportedFeature,
     };
     let refinement = |cause| {
-        CheckCause::Refinement(Box::new(RefinementRefusal {
+        CheckCause::Refinement(Edge::new(RefinementRefusal {
             refinement: "CasTwice".to_owned(),
             span: fsl_foundation::Span { start: 0, end: 1 },
             cause,
@@ -351,7 +352,7 @@ fn an_unbuilt_refinement_feature_is_unsupported_and_a_list_defect_is_refused() {
 #[test]
 fn each_temporal_clause_refusal_has_its_class() {
     let span = fsl_foundation::Span { start: 0, end: 1 };
-    let temporal = |cause| check(vec![CheckCause::Temporal(Box::new(cause))]);
+    let temporal = |cause| check(vec![CheckCause::Temporal(Edge::new(cause))]);
     let cases = [
         (
             TemporalCause::NotEmitted {
@@ -983,7 +984,7 @@ fn invariant_clause() -> DeclarationKey {
 }
 
 fn in_type_invariant(cause: CheckCause) -> CheckCause {
-    CheckCause::TypeInvariant(Box::new(TypeInvariantRefusal {
+    CheckCause::TypeInvariant(Edge::new(TypeInvariantRefusal {
         clause: invariant_clause(),
         position: 0,
         cause,

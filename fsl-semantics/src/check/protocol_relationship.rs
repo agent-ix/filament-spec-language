@@ -17,6 +17,7 @@
 //! separate namespaces.
 
 use std::collections::BTreeMap;
+use crate::check::Edge;
 
 use filament_exact::ValueType;
 use filament_semantic_value::location::{
@@ -65,7 +66,7 @@ fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
         // `region::DeclarationRegions::refusal_region` reads the cause's own
         // span.
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::ProtocolAnchor(Box::new(cause))),
+        cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
     }
 }
 

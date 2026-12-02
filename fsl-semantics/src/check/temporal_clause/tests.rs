@@ -179,7 +179,7 @@ fn refused(temporal: &[&str], formula: &str) -> (String, TemporalCause) {
     let text = source(temporal, "Counter", formula);
     match check(&assemble(&text)) {
         Err(StageFailure::Refused(SemanticCheckRefusal { cause, .. })) => match *cause {
-            CheckCause::Temporal(cause) => (text, *cause),
+            CheckCause::Temporal(cause) => (text, cause.into_inner()),
             cause => panic!("{formula}: temporal refusal, got {cause:?}"),
         },
         other => panic!("{formula}: a temporal refusal, not {other:?}"),
@@ -1355,7 +1355,7 @@ fn a_unit_spelled_or_model_binding_role_over_a_trace_subject_is_refused() {
             let text = with_clock(&[profile], role, formula);
             let cause = match check(&assemble(&text)) {
                 Err(StageFailure::Refused(SemanticCheckRefusal { cause, .. })) => match *cause {
-                    CheckCause::Temporal(cause) => *cause,
+                    CheckCause::Temporal(cause) => cause.into_inner(),
                     cause => panic!("{profile} {role}: temporal refusal, got {cause:?}"),
                 },
                 other => panic!("{profile} {role}: a temporal refusal, not {other:?}"),

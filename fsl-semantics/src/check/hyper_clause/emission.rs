@@ -10,6 +10,7 @@
 //! component.
 
 use filament_checked::node::NodeKind;
+use crate::check::Edge;
 use std::collections::BTreeMap;
 
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -28,7 +29,7 @@ use filament_semantic_value::location::ExpressionOwner as Origin;
 fn refusal(clause: &CheckedHyperClause, span: Span) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::Temporal(Box::new(TemporalCause::NotEmitted {
+        cause: Box::new(CheckCause::Temporal(Edge::new(TemporalCause::NotEmitted {
             name: clause.name().to_owned(),
             span,
         }))),
