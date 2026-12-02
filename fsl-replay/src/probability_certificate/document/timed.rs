@@ -6921,6 +6921,7 @@ type ProductKeyFn<'a> =
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-29", "FR-204-AC-47")]
 #[implements("FR-877-AC-14", "FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-18")]
+#[implements("FR-923-AC-3")]
 fn digital_conditioned_race(
     mut positive_targets: Option<&mut BTreeSet<ProbabilityProductKey>>,
     system: &ModelSystem<'_>,
@@ -6990,11 +6991,13 @@ fn digital_conditioned_race(
         // its delay settles the residual without inventing a position,
         // but the terminal key still contains the race's actual post-state.
         let stop_before_fire = delayed.phase.decided()
-            && !(matches!(watch, Watch::Residual { .. })
-                && matches!(
-                    claim.scheduler,
-                    fsl_semantics::check::ProbScheduler::Workload(_)
-                ));
+            && !(matches!(
+                watch,
+                Watch::Deadline(_) | Watch::Bounded { .. } | Watch::Residual { .. }
+            ) && matches!(
+                claim.scheduler,
+                fsl_semantics::check::ProbScheduler::Workload(_)
+            ));
         let free_enabled = !stop_before_fire
             && digital_enabled_actions(system, timed, &delayed.timed, claim, cancel)?
                 .iter()

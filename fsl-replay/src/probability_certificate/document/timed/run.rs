@@ -545,7 +545,7 @@ fn operations(
 
 /// Independently read a class row at the predecessor region, then require its
 /// concrete delay to land in the selected clock cell before firing anything.
-#[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11")]
+#[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11", "FR-923-AC-3")]
 fn class_row_operations(
     subject: &RunSubject<'_, '_, '_>,
     before: &Keyed,
@@ -789,6 +789,10 @@ fn class_row_operations(
         .and_then(|monitor| monitor.get(2))
         .and_then(JsonValue::as_str);
     let deadline_expired = before.claim_kind() == Some("deadline")
+        && !matches!(
+            subject.claim.scheduler,
+            fsl_semantics::check::ProbScheduler::Workload(_)
+        )
         && matches!(phase, Some("accept" | "reject"))
         && from.claim.as_ref().is_some_and(|elapsed| {
             rational_units(subject.bound, subject.grid)

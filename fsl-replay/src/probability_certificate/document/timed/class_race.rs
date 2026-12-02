@@ -591,14 +591,24 @@ impl Race<'_, '_> {
         )
     }
 
-    #[implements("FR-204-AC-9", "FR-204-AC-11")]
+    #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-923-AC-3")]
     fn outcomes(
         &self,
         state: &RegionState,
         tied: &[ScheduledIdentity],
         probability: &Rational,
     ) -> Result<Vec<(Rational, RegionState)>, ProbabilityDocumentError> {
-        if state.phase.decided() && !matches!(self.run.watch, Watch::Residual { .. }) {
+        // A workload's terminal deadline key retains the complete physical
+        // race even when expiry during its delay has fixed the verdict.
+        let committed_deadline =
+            matches!(
+                self.run.claim.scheduler,
+                fsl_semantics::check::ProbScheduler::Workload(_)
+            ) && matches!(self.run.watch, Watch::Deadline(_) | Watch::Bounded { .. });
+        if state.phase.decided()
+            && !matches!(self.run.watch, Watch::Residual { .. })
+            && !committed_deadline
+        {
             return Ok(vec![(probability.clone(), state.clone())]);
         }
         if tied.len() > 1
