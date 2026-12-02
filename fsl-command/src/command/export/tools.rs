@@ -17,8 +17,6 @@ use std::{
 /// One optional observer executable family.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Tool {
-    /// Lean's command line compiler.
-    Lean,
     /// TLC from the configured TLA+ tools JAR and Java runtime.
     Tlc,
 }
@@ -26,7 +24,6 @@ pub(super) enum Tool {
 impl Tool {
     fn name(self) -> &'static str {
         match self {
-            Self::Lean => "lean",
             Self::Tlc => "tlc",
         }
     }
@@ -35,7 +32,6 @@ impl Tool {
 /// Tool paths supplied by the host, never by a request.
 #[derive(Clone, Debug, Default)]
 pub(super) struct HostTools {
-    lean: Option<PathBuf>,
     java: Option<PathBuf>,
     tla2tools: Option<PathBuf>,
 }
@@ -44,7 +40,6 @@ impl HostTools {
     /// Read the host's tool selections from the documented environment names.
     pub(super) fn from_env() -> Self {
         Self {
-            lean: env_path("FSL_TOOL_LEAN"),
             java: env_path("FSL_TOOL_JAVA"),
             tla2tools: env_path("FSL_TOOL_TLA2TOOLS"),
         }
@@ -77,12 +72,10 @@ struct ToolPin {
 
 // Qualification-host pins are added by QSL-2745 commit 3. Until then,
 // configured executables are probed but cannot produce a verdict.
-const LEAN_PIN: Option<ToolPin> = None;
 const TLC_PIN: Option<ToolPin> = None;
 
 fn pin(tool: Tool) -> Option<ToolPin> {
     match tool {
-        Tool::Lean => LEAN_PIN,
         Tool::Tlc => TLC_PIN,
     }
 }
@@ -120,13 +113,6 @@ impl ToolUnavailable {
 #[implements("FR-290-AC-8", "FR-1018-AC-2")]
 pub(super) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavailable> {
     let (executable, prefix, extra_digest): (PathBuf, Vec<OsString>, Option<PathBuf>) = match tool {
-        Tool::Lean => (
-            host.lean
-                .clone()
-                .ok_or_else(|| ToolUnavailable::missing(tool))?,
-            Vec::new(),
-            None,
-        ),
         Tool::Tlc => {
             let java = host
                 .java
@@ -204,7 +190,6 @@ pub(super) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavaila
     };
     let mut version_args = candidate.prefix.clone();
     version_args.push(OsString::from(match tool {
-        Tool::Lean => "--version",
         Tool::Tlc => "-version",
     }));
     let sandbox = Sandbox::new().map_err(|error| {
@@ -728,10 +713,10 @@ mod tests {
     #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-2")]
     fn probe_refuses_a_configured_tool_without_a_qualified_pin() {
         let host = HostTools {
-            lean: Some(PathBuf::from("/bin/echo")),
-            ..HostTools::default()
+            java: Some(PathBuf::from("/bin/echo")),
+            tla2tools: Some(PathBuf::from("/bin/echo")),
         };
-        let unavailable = probe(Tool::Lean, &host).expect_err("no compiled qualification pin");
+        let unavailable = probe(Tool::Tlc, &host).expect_err("no compiled qualification pin");
         assert!(!unavailable.missing);
         assert!(
             unavailable.reason.contains("found version"),
