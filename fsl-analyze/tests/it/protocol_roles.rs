@@ -38,9 +38,9 @@ use fsl_replay::{
     node_occurrence, replay_protocol_trace, settle_protocol_check, CounterexampleKind, Execution,
     IncompleteCause, InconclusiveCause, InstanceBound, ModelCheckItem, ModelCheckLimit,
     ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult,
-    ModelTraceSubject, ProtocolCertificateRequest, ProtocolTraceSubject, ReplayLimits,
-    ReplayRefusal, ResultLabel, StatedInstanceBound, TemporalCounterexample, TerminalValue, Truth,
-    UndecidedCause, UndefinedLocus,
+    ModelTraceSubject, ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel,
+    StatedInstanceBound, TemporalCounterexample, TerminalValue, Truth, UndecidedCause,
+    UndefinedLocus,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::model_request::ModelRequest;

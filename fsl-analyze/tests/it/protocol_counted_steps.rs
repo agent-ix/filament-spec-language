@@ -33,8 +33,8 @@ use fsl_replay::{
     CertificateRejection, CertificateRule, Certification, ClauseIdentity, ClosureCertificate,
     IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
     ModelCheckRecord, ModelTraceSubject, ProductStateRef, ProofBasis, ProofCertificate,
-    ProtocolCertificateRequest, ProtocolTraceSubject, ReplayLimits, ResultLabel,
-    TemporalCertificateCheck, TemporalCounterexample, TerminalValue,
+    ProtocolTraceSubject, ReplayLimits, ResultLabel, TemporalCertificateCheck,
+    TemporalCounterexample, TerminalValue,
 };
 use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::model::observation::DocumentRef;

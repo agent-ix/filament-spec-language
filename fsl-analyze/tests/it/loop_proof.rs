@@ -12,7 +12,7 @@ use fsl_analyze::analyze::{
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, LoopProofFailure, ModelCheckItem, ModelCheckLimit,
-    ModelCheckLimits, ProtocolCertificateRequest, TerminalValue,
+    ModelCheckLimits, TerminalValue,
 };
 use fsl_route::deadlock::{ObligationKind, ProtocolTemporalItem};
 use fsl_route::request::DerivedLimits;

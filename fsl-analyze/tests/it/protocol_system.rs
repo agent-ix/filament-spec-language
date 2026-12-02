@@ -33,8 +33,8 @@ use fsl_replay::{
     replay_protocol_trace_with_temporal_selections, settle_protocol_check, CounterexampleKind,
     InconclusiveCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord,
     ModelStep, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
-    ProofBasis, ProtocolCertificateRequest, ProtocolTraceSubject, ReplayLimits, ReplayRefusal,
-    ResultLabel, TemporalCounterexample, TerminalValue, UndefinedLocus,
+    ProofBasis, ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel,
+    TemporalCounterexample, TerminalValue, UndefinedLocus,
 };
 use fsl_route::deadlock::ProtocolTemporalItem;
 use fsl_route::request::ItemKind;
@@ -1420,7 +1420,6 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
     use crate::derived_request_support::items_of_kind;
     use fsl_analyze::analyze::ProtocolItem;
     use fsl_analyze::analyze::{analyze_items, derived_protocol_item, split_records, Engines};
-    use fsl_replay::ProtocolCertificateRequest;
 
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let protocol = case.checked.graph().protocol("Fill").expect("Fill");
@@ -1520,7 +1519,6 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
     use fsl_analyze::analyze::{
         analyze_items, derived_protocol_item, split_records, Engines, ProtocolItem,
     };
-    use fsl_replay::ProtocolCertificateRequest;
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let protocol = case.checked.graph().protocol("Fill").unwrap();
     let occurrence = protocol_anchor(&case.checked, "Fill").1;

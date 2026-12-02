@@ -1024,7 +1024,7 @@ fn loop_received_message_ordinals_canonicalize_and_en1_closes() {
 fn echo_unread_claim_has_a_finite_checked_cycle_closure() {
     use fsl_replay::{
         check_protocol_closure, ModelCheckItem, ModelCheckLimits, ProofCertificate,
-        ProtocolCertificateRequest, TemporalCertificateCheck,
+        TemporalCertificateCheck,
     };
     let case = echo_infinite("scheduling adversarial;", "always holds(k.v = 0)");
     let outcome = case.check("Echo", &CellV(is_zero));
