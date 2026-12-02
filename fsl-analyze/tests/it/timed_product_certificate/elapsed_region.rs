@@ -21,6 +21,8 @@ use super::{
 };
 use crate::timed_world::{self, World};
 
+mod mixed;
+
 const MEASURE: &str = "elapsed from holds(c.inflight) until holds(c.late) within 4 ms";
 
 fn quantile(name: &str, q: &str, comparison: &str) -> String {

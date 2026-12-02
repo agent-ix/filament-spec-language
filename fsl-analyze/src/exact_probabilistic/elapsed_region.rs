@@ -34,6 +34,7 @@ struct Choice {
 /// Continuation facts derived from the complete source, without a measure.
 pub(super) struct SourceGraph {
     lattice: bool,
+    product_states: usize,
     keys: Vec<SourceKey>,
     fresh: Vec<bool>,
     choices: Vec<Vec<Choice>>,
@@ -299,7 +300,7 @@ impl SourceGraph {
         Ok(!self.divergent.contains(&project(key)?))
     }
 
-    #[implements("FR-877-AC-12", "FR-877-AC-17")]
+    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21")]
     fn build(builder: &Builder<'_, '_, '_>) -> super::Step<Self> {
         let timed = TimedSystem::for_subject(builder.system, &builder.claim.subject)
             .map_err(|_| Halt::from(fault("elapsed-source-timed-system")))?;
@@ -369,7 +370,7 @@ impl SourceGraph {
             .iter()
             .map(|node| project(&node.key))
             .collect::<Result<Vec<_>, _>>()?;
-        let fresh = source
+        let fresh: Vec<_> = source
             .nodes
             .iter()
             .map(|node| builder.lattice_elapsed || node.state.deadline == Some(0))
@@ -382,8 +383,10 @@ impl SourceGraph {
                     !edge.elapsed.is_zero()
                 } else {
                     matches!(edge.choice, ProductAction::TerminalStutter)
-                        && source.nodes[edge.from.index()].state.deadline
-                            == Some(source.subdivisions)
+                        && source.nodes[edge.from.index()]
+                            .state
+                            .deadline
+                            .is_some_and(|clock| clock >= source.subdivisions)
                         && source.nodes[edge.to.index()].state.deadline == Some(0)
                 }
             })
@@ -399,7 +402,15 @@ impl SourceGraph {
             fairness_operations: Vec::new(),
             fairness: Vec::new(),
         };
-        let choices = choices(&product);
+        let evaluation = super::rows::Evaluation::of(&product)
+            .map_err(|_| fault("elapsed-source-row-kernels"))?;
+        let keys = evaluation
+            .extend(&keys)
+            .ok_or_else(|| fault("elapsed-source-row-projection"))?;
+        let fresh = evaluation
+            .extend(&fresh)
+            .ok_or_else(|| fault("elapsed-source-row-progress"))?;
+        let choices = choices(&evaluation.product);
         let adjacency: Vec<Vec<usize>> = choices
             .iter()
             .map(|actions| {
@@ -432,6 +443,7 @@ impl SourceGraph {
             .collect();
         Ok(Self {
             lattice: builder.lattice_elapsed,
+            product_states: product.states.len(),
             keys,
             fresh,
             choices,
@@ -504,7 +516,7 @@ impl SourceGraph {
         }
         let fresh_winning: BTreeSet<_> = winning
             .into_iter()
-            .filter(|state| self.fresh[*state])
+            .filter(|state| *state < self.product_states && self.fresh[*state])
             .map(|state| self.keys[state].clone())
             .collect();
         Ok(domain_keys.is_subset(&fresh_winning))
@@ -543,7 +555,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
         Ok((ProbBuild::Built(product), Some(Analysis { source, region })))
     }
 
-    #[implements("FR-877-AC-16", "FR-877-AC-17")]
+    #[implements("FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-21")]
     pub(super) fn source_tick(&mut self, at: usize, state: &DState) -> super::Step<Vec<Planned>> {
         let packed = self.packed_representative(state)?;
         let state = &packed;
@@ -605,4 +617,41 @@ fn is_entry(key: &ProbKey) -> bool {
                 .and_then(JsonValue::as_str)
                 == Some("idle-entry")
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-877-AC-21", "FR-877-AC-22")]
+    #[test]
+    fn one_winning_given_row_does_not_establish_an_inactive_source_stay() {
+        let choice = |edges| Choice {
+            action: ProductAction::TerminalStutter,
+            edges,
+        };
+        let half = one().div(&Rational::from_integer(2_i64.into())).unwrap();
+        let source = SourceGraph {
+            lattice: false,
+            product_states: 3,
+            keys: vec![vec![0], vec![1], vec![2], vec![0], vec![0]],
+            fresh: vec![true; 5],
+            choices: vec![
+                vec![choice(vec![(3, half.clone()), (4, half)])],
+                vec![choice(vec![(1, one())])],
+                vec![choice(vec![(2, one())])],
+                vec![choice(vec![(1, one())])],
+                vec![choice(vec![(2, one())])],
+            ],
+            ticks: BTreeSet::from([(1, 1)]),
+            divergent: BTreeSet::new(),
+        };
+        assert!(source
+            .can_stay(&BTreeSet::from([vec![1]]), &mut || Ok(()))
+            .unwrap());
+        assert!(!source
+            .can_stay(&BTreeSet::from([vec![0], vec![1]]), &mut || Ok(()))
+            .unwrap());
+    }
 }
