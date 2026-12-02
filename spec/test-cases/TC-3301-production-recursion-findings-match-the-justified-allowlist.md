@@ -10,7 +10,7 @@ relationships:
 
 ## Description
 
-Verify that the Rust `xtask` recursion scan detects the production source
+Verify that the Rust `arch-lint` recursion scan detects the production source
 patterns in FR-356-AC-12, fails closed on unclassified or stale findings and
 invalid inputs, and produces stable results.
 
@@ -67,7 +67,7 @@ Scope: FR-356-AC-12.
 5. Give the scanner a malformed Rust source file and rerun.
 
 The fixture scan uses the same source selection, Rust parsing, finding
-identity and allowlist validation as `cargo arch-lint recursion-scan --fsl .` on the
+identity and allowlist validation as `arch-lint recursion-scan --fsl .` on the
 workspace. Findings have a stable identity `(kind, item_path, workspace-relative
 source path)`; the fully qualified item path is scoped to its production
 source file, and the one-based source line is a reported location, not part
@@ -78,8 +78,7 @@ identities. Method-call resolution excludes calls through receiver fields,
 inherent method delegates and visibly different trait input forms. Serde
 remote `serialize` and `deserialize` shims that call their generated remote
 helpers are not recursive candidates.
-Function candidates are direct calls to the containing
-function, resolved within its module or impl. Type candidates are named
+Function candidates include direct calls to the containing function and statically resolved mutual call cycles, within or across modules. Add a two-function free-call cycle, a two-method self-call cycle, an acyclic caller of a cycle and a qualified cross-file cycle; only the cycle members are reported. Type candidates are named
 structs or enums with a recursive field path through `Box<T>`, `Vec<T>`,
 `Option<T>` or `Arc<T>`. The scan resolves local `crate::`, `self::`,
 `super::` and module-relative type paths, non-generic named type aliases and
@@ -92,7 +91,7 @@ raw-pointer fields do not create an owning path. Test-only, generated and
 vendor source, fuzz targets and those test-only workspace members, including
 the four root fixture workspace members, are outside the scan. `xtask`,
 `tools/arch-lint`, `tools/fsl-probability-check` and
-`fsl-hybrid-reference` are in scope. Macro expansion, mutual or dynamic
+`fsl-hybrid-reference` are in scope. Macro expansion, dynamic
 function calls, recursive calls implemented in another crate, and recursive
 wrapper behavior defined outside the four recognized containers are outside
 this scan's detection claim.

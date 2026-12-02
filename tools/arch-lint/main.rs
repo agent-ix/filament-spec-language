@@ -16,6 +16,7 @@ mod error;
 mod metadata;
 mod qualified_core;
 mod reference_base;
+mod recursion_scan;
 mod trusted_base;
 
 use arch_lint::graph;
@@ -35,7 +36,8 @@ fn usage() -> Error {
         "arch-lint direction --fsl <path> --ir <path> --rt <path> --cg <path>\n\
          arch-lint api-surface --fsl <path> [--cg <path> | --fsl-only]\n\
          arch-lint qualified-core --fsl <path>\n\
-         arch-lint trusted-base --fsl <path>",
+         arch-lint trusted-base --fsl <path>\n\
+         arch-lint recursion-scan --fsl <path>",
     )
 }
 
@@ -303,6 +305,12 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
         "api-surface" => run_api_surface(args),
         "qualified-core" => run_qualified_core(args),
         "trusted-base" => run_trusted_base(args),
+        "recursion-scan" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() { return Err(usage()); }
+            recursion_scan::run(&root).map(|report| (report, true))
+        }
         _ => Err(usage()),
     }
 }
