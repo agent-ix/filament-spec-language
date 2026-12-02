@@ -340,9 +340,10 @@ actual binding; membership SHALL NOT infer or replace that selection.
   `CheckedPackage` or a `CheckedGraph`.
 - While a `program` is selected, every engine SHALL read each fact of
   FR-531's table through the `AdmittedPackageRead`'s view.
-- While a `program` is selected, an evaluator FR-531's capability inventory
-  lists as taking a source-checked value SHALL take it from the compiled
-  `CheckedPackage`'s `CheckedGraph`.
+- While either selection is analyzed through the shared front end, an
+  evaluator whose legacy entry takes a source-checked value SHALL consume
+  the corresponding admitted package form, as "Single front-end completion"
+  requires. Its producer/reader prerequisites preserve the source capability.
 - While a `program` is selected, FSL SHALL NOT settle an item `unsupported`
   because a fact is absent from FR-531's table or from the package bytes.
 
@@ -596,10 +597,9 @@ route reads them and settles the item with the source route's record.
   role, the FR-475 body slot that references it (`from` or `target`; the
   end predicate of a `unique path` claim is its `target`), on both routes,
   as a temporal clause's
-  `holds` atom is keyed by its clause and formula position. The source route
-  evaluates the checked predicate body of its `CheckedGraph`; the package
-  route evaluates the predicate node's reader projection. Both run the one
-  `fsl-eval` expression evaluator over its two node sources, under the same
+  `holds` atom is keyed by its clause and formula position. Both routes
+  evaluate the predicate node's admitted reader projection through the same
+  `fsl-eval` package expression evaluator, under the same
   meter and charges, so a predicate gives the same value, `Undefined` or
   refusal at every state on both routes. Every consumer of a predicate, the
   state labels of the exploration, the partial-order reduction's atom reads,
@@ -663,11 +663,9 @@ from the `AdmittedPackageRead` of the unit's own S4 emission, on the package
 route from the `BarePackage`. Both are the same bytes, so the engines read
 one value per fact and FR-850's equality holds by construction. S3's
 `CheckedHyperClause` keeps its role in checking and emission (FR-172 to
-FR-174, FR-487, FR-488) and is never read by an analysis engine. The two
-routes still differ in one place only, the body of an atom or conjunct: the
-source route evaluates S3's checked body, the package route the node's
-reader projection, through the one evaluator port, as for a state-graph
-predicate.
+FR-174, FR-487, FR-488) and is never read by an analysis engine. Both routes
+evaluate the atom or conjunct node's admitted reader projection through the
+same package evaluator port, as for a state-graph predicate.
 
 The rebuilt clause is a `CheckedHyperClause` built by
 `CheckedHyperClause::of_package_form`, as a state-graph claim and a temporal
@@ -831,12 +829,11 @@ node key.
   atom slots from the rebuilt clause, never from a `CheckedGraph`.
 - `ModelEvaluator::evaluate_hyper_holds` and `evaluate_step_predicate` SHALL
   be keyed by the clause's occurrence key and the atom index or the
-  (`part`, conjunct index) pair. The package implementation evaluates the
-  atom or conjunct node's reader projection, its slots bound to the slot
-  nodes at their levels. The source implementation evaluates S3's checked
-  body of the clause whose `assembled_occurrence()` is that key, at the atom
-  whose condition S4 lowered to that atom node, never by arena position.
-  Both run the one `fsl-eval` expression evaluator under the same meter and
+  (`part`, conjunct index) pair. Both routes evaluate the atom or conjunct
+  node's admitted reader projection, its slots bound to the slot nodes at
+  their levels. Selection uses the complete clause occurrence and atom or
+  conjunct index, never S3 arena position. Both run the same `fsl-eval`
+  package expression evaluator under the same meter and
   charges ("Package forms of the source-checked evaluators"), so an atom or
   conjunct gives the same value, `Undefined`, refusal or charge log on both
   routes.
@@ -995,15 +992,14 @@ the legacy package does not carry.
   subject from the selected package, the request's domain documents,
   initial snapshots and universes, using the existing package model input.
   It SHALL NOT construct a `CheckedPackage`, `CheckedGraph`, source body
-  or source arena from the form. The source route MAY retain its checked
-  relation for source evaluation; the engine and checker SHALL receive a
+  or source arena from the form. The source compiler may retain its checked
+  relation for checking and emission; the engine and checker SHALL receive a
   common relation descriptor holding the form's execution and alias facts
   without requiring a source body.
 - `ModelEvaluator` SHALL provide relation-tuple evaluation keyed by that
   claim occurrence, taking the labelled transitions and typed results,
-  their pre/post object environments and the caller's meter. The source
-  implementation SHALL evaluate the corresponding checked relation body;
-  the package implementation SHALL evaluate the admitted Boolean body
+  their pre/post object environments and the caller's meter. Both routes
+  SHALL evaluate the admitted Boolean body
   through the existing package expression evaluator, binding receiver,
   result and argument slots to the same values, and routing model reads to
   the named execution's pre- or post-environment. Each tuple SHALL give
