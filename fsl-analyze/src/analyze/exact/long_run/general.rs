@@ -107,6 +107,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
                 claim,
                 instance,
                 binding: reference.as_ref(),
+                activation: None,
                 grid: &grid,
             },
             document_limits,

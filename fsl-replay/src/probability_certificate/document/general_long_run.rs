@@ -16,12 +16,16 @@ mod envelope;
 pub(in crate::probability_certificate) use super::timed::{
     check_general_long_run as check, replay_general_long_run as replay,
 };
+pub(super) use envelope::read_reset_with_budget;
 #[cfg(test)]
 use envelope::read_with_budget;
 pub(super) use envelope::{identity_with_budget, read_with_metadata};
 pub use envelope::{
-    read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
-    GeneralLongRunDocument, ProbabilityLimitReading,
+    read_general_long_run_probability_certificate,
+    read_general_long_run_reset_probability_certificate,
+    write_general_long_run_probability_certificate,
+    write_general_long_run_reset_probability_certificate, GeneralLongRunDocument,
+    ProbabilityLimitReading,
 };
 
 /// The seven closed General monitor stages. References retain complete native
@@ -1086,6 +1090,117 @@ mod tests {
             policy: Vec::new(),
             conditional: None,
         }
+    }
+
+    fn reset_root(key: &ProbabilityProductKey, root: u32, roots: usize) -> ProbabilityProductKey {
+        let limits = limits();
+        let cancel = Cancel::new();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            limits.storage_bytes,
+            &cancel,
+        );
+        key.with_reset_root_with_budget(
+            root,
+            roots,
+            filament_semantic_value::identity_limits::IdentityLimits {
+                input_bytes: limits.bytes,
+            },
+            &mut admission,
+            &cancel,
+        )
+        .unwrap()
+    }
+
+    #[trace(
+        "FR-196-AC-18",
+        "FSpec-FR-412-AC-35",
+        "FSpec-FR-412-AC-40",
+        "FSpec-FR-412-AC-41",
+        "FSpec-FR-725-AC-15"
+    )]
+    #[test]
+    fn general_reset_role_keeps_root_identity_and_refuses_source_role_confusion() {
+        use super::super::{LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow};
+        let cancel = Cancel::new();
+        let original = key(&GeneralLongRunControl::Ready { held: false })
+            .with_activation(
+                &reference(),
+                ActivationPhase::Waiting,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &cancel,
+            )
+            .unwrap();
+        assert_eq!(reset_root(&original, 0, 1), original);
+        let first = reset_root(&original, 0, 2);
+        let second = reset_root(&original, 1, 2);
+        assert_ne!(first, second);
+        let first_wire: Value = serde_json::from_slice(first.as_bytes()).unwrap();
+        assert_eq!(first_wire[8], json!(0));
+        assert!(GeneralLongRunControl::from_key(&first, limits()).is_err());
+        let post = format!(
+            "[\"post-state\",{}]",
+            std::str::from_utf8(first.as_bytes()).unwrap()
+        );
+        assert!(ProductAction::parse(post.as_bytes()).is_err());
+        assert!(ProductAction::parse(br#"{"type":"reset"}"#).is_err());
+        let mut document = envelope_document(
+            LongRunOptimization::Minimum,
+            ProbabilityLimitReading::Liminf,
+        );
+        document.certificate.components.clear();
+        document.certificate.predicate_states.clear();
+        document.certificate.values[0].state = first.clone();
+        document.ranking = vec![(first.clone(), 1)];
+        document.policy = vec![LongRunPolicyRow {
+            state: first,
+            choice: LongRunPolicyChoice::Reset,
+        }];
+        let bytes =
+            write_general_long_run_reset_probability_certificate(&document, 2, limits(), &cancel)
+                .unwrap();
+        assert_eq!(
+            read_general_long_run_reset_probability_certificate(&bytes, 2, limits(), &cancel)
+                .unwrap(),
+            document
+        );
+        let wire: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(wire["kind"], "exact");
+        assert_eq!(wire["policy"][0]["choice"], json!({"type":"reset"}));
+        for member in ["components", "realization", "conditional"] {
+            assert!(wire.get(member).is_none());
+        }
+        assert!(read_general_long_run_probability_certificate(&bytes, limits(), &cancel).is_err());
+        assert!(
+            write_general_long_run_probability_certificate(&document, limits(), &cancel).is_err()
+        );
+        assert!(matches!(
+            read_general_long_run_reset_probability_certificate(&bytes, 1, limits(), &cancel),
+            Err(ProbabilityDocumentError::MalformedMember("values"))
+        ));
+        for member in ["values", "policy", "ranking"] {
+            let mut malformed = wire.clone();
+            malformed[member][0]["state"] = json!(URL_SAFE_NO_PAD.encode(original.as_bytes()));
+            let malformed = super::super::canonical(&malformed, limits().bytes).unwrap();
+            assert!(
+                matches!(read_general_long_run_reset_probability_certificate(&malformed, 2, limits(), &cancel),
+                Err(ProbabilityDocumentError::MalformedMember(at)) if at == member)
+            );
+        }
+        let mut extra = wire.clone();
+        extra["components"] = json!([]);
+        assert!(matches!(
+            read_general_long_run_reset_probability_certificate(
+                &super::super::canonical(&extra, limits().bytes).unwrap(),
+                2,
+                limits(),
+                &cancel
+            ),
+            Err(ProbabilityDocumentError::MalformedMember("components"))
+        ));
     }
 
     #[trace("FR-920-AC-12", "FSpec-FR-725-AC-13")]

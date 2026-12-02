@@ -7,17 +7,17 @@ use ix_trace_rs::implements;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Randomized {
+pub(super) struct Randomized {
     #[serde(rename = "type")]
-    kind: String,
-    choices: Vec<Alternative>,
+    pub(super) kind: String,
+    pub(super) choices: Vec<Alternative>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Alternative {
-    choice: Box<serde_json::value::RawValue>,
-    probability: WireRational,
+pub(super) struct Alternative {
+    pub(super) choice: Box<serde_json::value::RawValue>,
+    pub(super) probability: WireRational,
 }
 
 impl super::super::ProbabilisticSchedulerChoice {

@@ -10,6 +10,9 @@ use crate::probability_certificate::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_semantics::check::Bound;
 
+#[path = "conditional.rs"]
+mod conditional;
+
 /// A decoded document remains untrusted until every reconstructed premise and
 /// numerical row has passed. This helper also serves strict refutation replay.
 #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
@@ -52,9 +55,7 @@ fn checked_subject(
     };
     // The remaining source lanes retain their native route-unavailable result.
     // Their claims are never replaced by Origin/Every claims.
-    if !matches!(original.activation, ClaimActivation::Origin)
-        || !matches!(original.scheduler, ProbScheduler::Every)
-    {
+    if !matches!(original.scheduler, ProbScheduler::Every) {
         return Err(unavailable());
     }
     let timed = TimedSystem::for_subject(&worker, &original.subject).map_err(|_| unavailable())?;
@@ -92,7 +93,7 @@ fn checked_subject(
             Ok(())
         },
     )?;
-    if offered.conditional.is_some() {
+    if matches!(original.activation, ClaimActivation::Origin) && offered.conditional.is_some() {
         return Err(unavailable());
     }
     let fair = fairness::records(
@@ -123,19 +124,40 @@ fn checked_subject(
             return Err(unavailable());
         }
     }
+    let rejection = if matches!(original.activation, ClaimActivation::Each { .. }) {
+        conditional::check(&graph, &timed, original, &offered, budget)?
+    } else {
+        check_graph(&graph, &timed, original, &offered, minimum, budget)?
+    };
+    if let Some(rejection) = rejection {
+        return Ok(Err(ExactProbabilityCertificateCheck::Rejected(rejection)));
+    }
+    Ok(Ok((offered, graph, bound.clone())))
+}
+
+/// The post role keeps the same original active-history keys and source laws.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn check_graph(
+    graph: &SourceGraph,
+    timed: &TimedSystem<'_, '_>,
+    original: &CheckedProbabilisticClaim,
+    offered: &crate::GeneralLongRunDocument,
+    minimum: bool,
+    budget: &mut Budget<'_>,
+) -> Result<Option<ProbabilityCertificateRejection>, Error> {
     // An unknown continuation is not a physical lock or a payoff. Whole
     // support existence is independent of fairness and selected routing.
-    let continuation = continuation::classify(&graph, budget)?;
-    let locks = graph.physical_lock_keys(&timed, grid.scale, budget)?;
+    let continuation = continuation::classify(graph, budget)?;
+    let locks = graph.physical_lock_keys(timed, offered.scale, budget)?;
     if graph.nodes.keys().any(|key| {
         !locks.contains(key) && !continuation.can_reach_divergent_observations.contains(key)
     }) {
         return Err(unavailable());
     }
-    if let Some(rejection) = graph.check_routing(&timed, original, &offered, budget)? {
-        return Ok(Err(ExactProbabilityCertificateCheck::Rejected(rejection)));
+    if let Some(rejection) = graph.check_routing(timed, original, offered, budget)? {
+        return Ok(Some(rejection));
     }
-    let components = graph.accepting_components(&timed, original, grid.scale, budget)?;
+    let components = graph.accepting_components(timed, original, offered.scale, budget)?;
     // The family fixes the entire positive full-support cover recipe. Its
     // independently derived c_delta precedes every geometric error choice;
     // optimal cores may omit original fairness and observations.
@@ -143,7 +165,7 @@ fn checked_subject(
         Rational::new(Integer::from(1_u64), Integer::from(2_u64)).map_err(|_| unavailable())?;
     for (component, core) in components.iter().zip(&offered.certificate.components) {
         if realization::controller(
-            &graph,
+            graph,
             component,
             core,
             minimum,
@@ -151,7 +173,7 @@ fn checked_subject(
                 delta: &half,
                 epsilon: &half,
             },
-            grid.scale,
+            offered.scale,
             budget,
         )?
         .is_none()
@@ -159,7 +181,7 @@ fn checked_subject(
             return Err(unavailable());
         }
     }
-    Ok(Ok((offered, graph, bound.clone())))
+    Ok(None)
 }
 
 #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
@@ -190,6 +212,20 @@ pub(in crate::probability_certificate) fn check(
             Ok(Err(outcome)) => return Ok(outcome),
             Err(error) => return document::document_admission_error(error),
         };
+    if matches!(
+        offered.conditional,
+        Some(crate::ProbabilityConditional::Vacuous)
+    ) {
+        return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
+            crate::probability_certificate::ProbabilityValueFreeAcceptance {
+                document: bytes.into(),
+                side: match bound {
+                    Bound::AtLeast(_) => crate::ProbabilityBoundSide::AtLeast,
+                    Bound::AtMost(_) => crate::ProbabilityBoundSide::AtMost,
+                },
+            },
+        ));
+    }
     let values = offered
         .certificate
         .values
@@ -198,10 +234,27 @@ pub(in crate::probability_certificate) fn check(
         .collect::<BTreeMap<_, _>>();
     let mut coverage = Vec::new();
     let mut bindings = Vec::new();
+    let mut instances = Vec::new();
     let mut value: Option<Rational> = None;
     for (position, key, binding) in &graph.roots {
         budget.work(1)?;
-        let own = *values.get(key).ok_or(Error::MalformedMember("values"))?;
+        let instance = graph
+            .nodes
+            .get(key)
+            .ok_or_else(unavailable)?
+            .activation
+            .as_ref()
+            .map(|(instance, _)| instance.clone());
+        let Some(own) = values.get(key).copied() else {
+            if offered.conditional.is_none() {
+                return Err(Error::MalformedMember("values"));
+            }
+            budget.retain(key.as_bytes().len().saturating_add(256))?;
+            coverage.push((*position, None));
+            bindings.push(binding.clone());
+            instances.push(instance);
+            continue;
+        };
         if !match &bound {
             Bound::AtLeast(threshold) => own >= threshold,
             Bound::AtMost(threshold) => own <= threshold,
@@ -216,6 +269,7 @@ pub(in crate::probability_certificate) fn check(
         budget.retain(key.as_bytes().len().saturating_add(256))?;
         coverage.push((*position, Some(own.clone())));
         bindings.push(binding.clone());
+        instances.push(instance);
         value = Some(match value {
             Some(old) => match &bound {
                 Bound::AtLeast(_) => old.min(own.clone()),
@@ -228,7 +282,7 @@ pub(in crate::probability_certificate) fn check(
     Ok(ExactProbabilityCertificateCheck::Accepted(
         ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
-                instances: vec![None; coverage.len()],
+                instances,
                 values: coverage,
                 bindings,
             }),
@@ -256,7 +310,7 @@ pub(in crate::probability_certificate) fn replay(
     cancel: &crate::Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
-    if !witness.paths.is_empty() || !witness.scheduler.is_empty() || witness.instance.is_some() {
+    if !witness.paths.is_empty() || !witness.scheduler.is_empty() {
         return Err(crate::ProbabilityWitnessError::CertificateRejected(
             ProbabilityCertificateRejection {
                 rule: ProbabilityCertificateRule::Malformed,
@@ -301,13 +355,24 @@ pub(in crate::probability_certificate) fn replay(
     document::refutation::replay_exact_initial_value(
         system,
         witness,
-        graph.roots.iter().map(|(_, key, binding)| {
-            (
-                key,
-                binding,
-                graph.nodes.get(key).map(|node| &node.frame.state),
-            )
-        }),
+        graph
+            .roots
+            .iter()
+            .filter(|(_, key, _)| {
+                graph
+                    .nodes
+                    .get(key)
+                    .and_then(|node| node.activation.as_ref())
+                    .map(|(instance, _)| instance)
+                    == witness.instance.as_ref()
+            })
+            .map(|(_, key, binding)| {
+                (
+                    key,
+                    binding,
+                    graph.nodes.get(key).map(|node| &node.frame.state),
+                )
+            }),
         &offered.certificate.values,
         &bound,
         &mut document::reset_long_run::ScaleAdmission {

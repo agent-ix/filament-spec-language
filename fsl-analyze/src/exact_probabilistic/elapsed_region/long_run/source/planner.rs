@@ -104,6 +104,7 @@ where
         let mut target = Position {
             model: std::rc::Rc::clone(&self.source.positions[at].model),
             geometry,
+            phase: self.source.positions[at].phase,
             control: GeneralLongRunControl::Tied {
                 held: self.source.positions[at].control.held(),
                 fire: fire.clone(),
@@ -168,7 +169,7 @@ where
             if self.timed.broken_invariant(&physical)?.is_some() {
                 break;
             }
-            for law in self.laws_in(&model, &geometry)? {
+            for law in self.laws_in(&model, &geometry, self.source.positions[ready].phase)? {
                 self.work(1)?;
                 self.reserve_region(&geometry.region)?;
                 if let Some(window) = windows
@@ -259,7 +260,7 @@ where
             return Ok(Vec::new());
         }
         let model = std::rc::Rc::clone(&self.source.positions[ready].model);
-        let actual = self.laws_in(&model, geometry)?;
+        let actual = self.laws_in(&model, geometry, self.source.positions[ready].phase)?;
         self.reserve(windows.len().saturating_mul(std::mem::size_of::<bool>()))?;
         let mut tied = vec![false; windows.len()];
         let mut result = Vec::new();
@@ -421,6 +422,7 @@ where
         let initial = Position {
             model: std::rc::Rc::clone(&self.source.positions[ready].model),
             geometry,
+            phase: self.source.positions[ready].phase,
             control: GeneralLongRunControl::Ready {
                 held: self.source.positions[ready].control.held(),
             },
@@ -434,7 +436,7 @@ where
             if remaining.is_empty() {
                 continue;
             }
-            let laws = self.laws_in(&position.model, &position.geometry)?;
+            let laws = self.laws_in(&position.model, &position.geometry, position.phase)?;
             for due in &remaining {
                 if laws.iter().any(|law| &law.schedule == due) {
                     continue;
@@ -451,6 +453,7 @@ where
                 let post = Position {
                     model: std::rc::Rc::clone(&position.model),
                     geometry,
+                    phase: position.phase,
                     control: GeneralLongRunControl::Ready {
                         held: position.control.held(),
                     },

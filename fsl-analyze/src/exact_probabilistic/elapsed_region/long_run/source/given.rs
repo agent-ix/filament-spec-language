@@ -174,7 +174,7 @@ where
                 };
                 let model = std::rc::Rc::clone(&self.source.positions[at].model);
                 if !self
-                    .laws_in(&model, &after)?
+                    .laws_in(&model, &after, self.source.positions[at].phase)?
                     .iter()
                     .any(|law| law.schedule == window.schedule)
                 {
@@ -235,6 +235,7 @@ where
             let target = Position {
                 model: std::rc::Rc::clone(&self.source.positions[at].model),
                 geometry,
+                phase: self.source.positions[at].phase,
                 control: GeneralLongRunControl::Given {
                     held: self.source.positions[at].control.held(),
                     ready,
@@ -346,6 +347,7 @@ where
                 let fire = Position {
                     model: std::rc::Rc::clone(&model),
                     geometry: geometry.clone(),
+                    phase: self.source.positions[at].phase,
                     control: GeneralLongRunControl::Fire {
                         held,
                         ready: ready.clone(),
@@ -363,6 +365,7 @@ where
                 let target = Position {
                     model: std::rc::Rc::clone(&model),
                     geometry: waiting.clone(),
+                    phase: self.source.positions[at].phase,
                     control: GeneralLongRunControl::Wait {
                         held,
                         fire: fire_key,
@@ -422,6 +425,7 @@ where
             let target = Position {
                 model: std::rc::Rc::clone(&self.source.positions[fire_at].model),
                 geometry,
+                phase: self.source.positions[fire_at].phase,
                 control: self.source.positions[fire_at].control.clone(),
                 tail: DigitalTail::Running,
                 selected: None,
@@ -454,6 +458,7 @@ where
         let target = Position {
             model,
             geometry,
+            phase: self.source.positions[at].phase,
             control: self.source.positions[at].control.clone(),
             tail: DigitalTail::Running,
             selected: None,

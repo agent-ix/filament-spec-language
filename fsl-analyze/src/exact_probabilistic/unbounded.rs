@@ -11,6 +11,8 @@ use num_integer::Integer as BigInteger;
 
 mod general;
 pub(crate) use general::decide_general_delay_long_run_mdp;
+mod proper_terminal;
+pub(crate) use proper_terminal::solve as decide_proper_terminal;
 
 /// The refinement meter of a caller that supplies none: FR-100's published
 /// default `work_units` allowance (FR-255), polling `cancel`.

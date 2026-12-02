@@ -68,6 +68,19 @@ pub enum LongRunPolicyChoice {
     Deterministic(crate::ProductAction),
     /// Two or more distinct product actions with exact positive probabilities.
     Randomized(Vec<(crate::ProductAction, Rational)>),
+    /// Return to the original initial root; valid only in a reset proof role.
+    Reset,
+    /// A fair reset-role mixture, whose support can include the reset action.
+    RandomizedReset(Vec<(LongRunResetAction, Rational)>),
+}
+
+/// An atomic choice in a reset process, sharing ordinary source actions.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LongRunResetAction {
+    /// An action of the independently reconstructed original product.
+    Action(crate::ProductAction),
+    /// The reset process's return to its original initial root.
+    Reset,
 }
 
 /// The scheduler optimisation a long-run document is written for (FR-412
@@ -513,6 +526,9 @@ fn policy_choices(
                 }
                 LongRunPolicyChoice::Randomized(distribution) => {
                     super::super::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
+                }
+                LongRunPolicyChoice::Reset | LongRunPolicyChoice::RandomizedReset(_) => {
+                    return Err(ProbabilityDocumentError::MalformedMember("policy"));
                 }
             };
             let bytes = choice.to_bytes(limits, cancel)?;
@@ -1337,10 +1353,16 @@ fn induced_graph(
             let distribution = match choice {
                 LongRunPolicyChoice::Deterministic(action) => vec![(action.clone(), rational(1))],
                 LongRunPolicyChoice::Randomized(distribution) => distribution.clone(),
+                LongRunPolicyChoice::Reset | LongRunPolicyChoice::RandomizedReset(_) => {
+                    return None
+                }
             };
-            (key.clone(), distribution)
+            Some((key.clone(), distribution))
         })
-        .collect::<Vec<_>>();
+        .collect::<Option<Vec<_>>>();
+    let Some(distributions) = distributions else {
+        return Ok(None);
+    };
     let Some(chosen) = super::refutation::randomized_scheduled_choices(
         system,
         super::refutation::ScheduleEvidence {
@@ -1722,6 +1744,9 @@ fn scheduler_weights(
                 .iter()
                 .map(|(action, probability)| (action, probability.clone()))
                 .collect(),
+            LongRunPolicyChoice::Reset | LongRunPolicyChoice::RandomizedReset(_) => {
+                return Err(ProbabilityDocumentError::MalformedMember("policy"));
+            }
         };
         for (action, probability) in distribution {
             let value = match action {

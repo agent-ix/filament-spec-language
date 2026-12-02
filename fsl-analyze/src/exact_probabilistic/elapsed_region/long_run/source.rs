@@ -20,8 +20,9 @@ use fsl_eval::simulation::model::{
     TimedStop, TimedSystem,
 };
 use fsl_replay::{
-    DigitalTail, GeneralLongRunControl, ProbabilityDocumentError, ProbabilityDocumentLimit,
-    ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityProductKey, Schedule,
+    ActivationPhase, DigitalTail, GeneralLongRunControl, ProbabilityDocumentError,
+    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
+    ProbabilityProductKey, Schedule,
 };
 use fsl_semantics::check::{
     CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler,
@@ -51,6 +52,7 @@ pub(crate) struct Subject<'b, 's, 'm> {
     pub(crate) claim: &'b CheckedProbabilisticClaim,
     pub(crate) instance: Option<ModelInstance>,
     pub(crate) binding: Option<&'b ObjectReference>,
+    pub(crate) activation: Option<&'b ObjectReference>,
     pub(crate) grid: &'b Grid,
 }
 
@@ -58,6 +60,7 @@ pub(crate) struct Subject<'b, 's, 'm> {
 pub(super) struct Position {
     pub(super) model: Rc<ModelSimState>,
     pub(super) geometry: Geometry,
+    pub(super) phase: Option<ActivationPhase>,
     pub(super) control: GeneralLongRunControl,
     pub(super) tail: DigitalTail,
     pub(super) selected: Option<ModelTransition>,
@@ -278,6 +281,8 @@ struct Builder<'b, 's, 'm, 'a, K> {
     system: &'s ModelSystem<'m>,
     timed: &'b TimedSystem<'s, 'm>,
     predicate: &'b CheckedPredicate,
+    claim: &'b CheckedProbabilisticClaim,
+    activation: Option<&'b ObjectReference>,
     binding: Option<&'b ObjectReference>,
     instance: Option<ModelInstance>,
     caps: &'b [u64],
@@ -397,18 +402,68 @@ where
             .clone())
     }
 
-    #[implements("FR-196-AC-30", "FSpec-FR-725-AC-16")]
-    fn read(&mut self, state: &TimedState) -> Result<bool, Error> {
+    #[implements(
+        "FR-196-AC-15",
+        "FR-196-AC-30",
+        "FR-875-AC-9",
+        "FR-875-AC-10",
+        "FSpec-FR-725-AC-16"
+    )]
+    fn observe(
+        &mut self,
+        state: &TimedState,
+        phase: Option<ActivationPhase>,
+    ) -> Result<(Option<ActivationPhase>, bool), Error> {
         self.work(1)?;
+        let arguments = match (&self.claim.activation, self.activation, phase) {
+            (ClaimActivation::Origin, None, None) => Vec::new(),
+            (ClaimActivation::Each { .. }, Some(instance), Some(_)) => {
+                self.reserve(std::mem::size_of::<Value>())?;
+                vec![Value::Reference(instance.clone())]
+            }
+            _ => return Err(ProbabilityDocumentError::ObjectiveMismatch.into()),
+        };
+        let mut next = phase;
+        if phase == Some(ActivationPhase::Waiting) {
+            let active = match self.claim.activation.guard() {
+                None => true,
+                Some(guard) => {
+                    self.work(1)?;
+                    let mut readings = self.system.state_predicates_bound_with_cancel(
+                        state.discrete(),
+                        &[(&guard, self.binding, arguments.clone())],
+                        self.cancel,
+                    )?;
+                    match readings
+                        .pop()
+                        .ok_or(ProbabilityDocumentError::MalformedMember(
+                            "predicate_states",
+                        ))? {
+                        PredicateReading::True => true,
+                        PredicateReading::False => false,
+                        PredicateReading::Undefined { cause, .. } => {
+                            return Err(ProbabilityDocumentError::UndefinedPredicate(cause).into())
+                        }
+                        PredicateReading::Refused(cause) => {
+                            return Err(Error::Product(ProductRefusal::PredicateRefused(cause)))
+                        }
+                    }
+                }
+            };
+            if !active {
+                return Ok((next, false));
+            }
+            next = Some(ActivationPhase::Active);
+        }
         let readings = self.timed.claim_readings_bound_with_cancel(
             state,
-            &[(self.predicate, self.binding, Vec::new())],
+            &[(self.predicate, self.binding, arguments)],
             self.cancel,
         )?;
         match readings.first() {
             Some(reading) => match reading.at(state.clocks()) {
-                PredicateReading::True => Ok(true),
-                PredicateReading::False => Ok(false),
+                PredicateReading::True => Ok((next, true)),
+                PredicateReading::False => Ok((next, false)),
                 PredicateReading::Undefined { cause, .. } => {
                     Err(ProbabilityDocumentError::UndefinedPredicate(cause).into())
                 }
@@ -523,6 +578,7 @@ where
                     Position {
                         model: Rc::clone(&self.source.positions[at].model),
                         geometry,
+                        phase: self.source.positions[at].phase,
                         control: GeneralLongRunControl::Ready { held },
                         tail: DigitalTail::IdleReady,
                         selected: None,
@@ -559,6 +615,7 @@ where
                 let target = Position {
                     model: Rc::clone(&self.source.positions[at].model),
                     geometry,
+                    phase: self.source.positions[at].phase,
                     control: GeneralLongRunControl::Free { held, ready },
                     tail: DigitalTail::IdleDelayed,
                     selected: None,
@@ -582,6 +639,7 @@ where
                 let target = Position {
                     model: Rc::clone(&self.source.positions[at].model),
                     geometry,
+                    phase: self.source.positions[at].phase,
                     control: GeneralLongRunControl::Fire {
                         held,
                         ready,
@@ -637,6 +695,7 @@ where
                 let target = Position {
                     model: Rc::clone(&self.source.positions[at].model),
                     geometry,
+                    phase: self.source.positions[at].phase,
                     control: GeneralLongRunControl::Operation {
                         held: self.source.positions[at].control.held(),
                         physical_pre,
@@ -739,11 +798,16 @@ where
     fn laws(&mut self, at: usize) -> Result<Vec<Law>, Error> {
         let model = Rc::clone(&self.source.positions[at].model);
         let geometry = self.cloned_geometry(at)?;
-        self.laws_in(&model, &geometry)
+        self.laws_in(&model, &geometry, self.source.positions[at].phase)
     }
 
     #[implements("FR-196-AC-25", "FR-196-AC-29", "FR-204-AC-43")]
-    fn laws_in(&mut self, model: &ModelSimState, geometry: &Geometry) -> Result<Vec<Law>, Error> {
+    fn laws_in(
+        &mut self,
+        model: &ModelSimState,
+        geometry: &Geometry,
+        phase: Option<ActivationPhase>,
+    ) -> Result<Vec<Law>, Error> {
         use super::super::super::super::reset_long_run::{data_prefix, selected_draw};
         self.work(1)?;
         let physical = self.representative_of(model, geometry)?;
@@ -853,10 +917,11 @@ where
                         if self.timed.broken_invariant(&post)?.is_some() {
                             continue;
                         }
-                        let held = self.read(&post)?;
+                        let (phase, held) = self.observe(&post, phase)?;
                         let position = Position {
                             model: Rc::new(step.post().clone()),
                             geometry,
+                            phase,
                             control: GeneralLongRunControl::Ready { held },
                             tail: DigitalTail::Running,
                             selected: None,
@@ -1000,6 +1065,7 @@ where
         let target = Position {
             model: Rc::clone(&self.source.positions[at].model),
             geometry,
+            phase: self.source.positions[at].phase,
             control: GeneralLongRunControl::Free { held, ready },
             tail,
             selected: None,
@@ -1085,6 +1151,7 @@ where
         let target = Position {
             model,
             geometry,
+            phase: self.source.positions[at].phase,
             control: GeneralLongRunControl::Free { held, ready },
             tail,
             selected: None,
@@ -1152,11 +1219,12 @@ where
         };
         let model = Rc::clone(&self.source.positions[at].model);
         let physical = self.representative_of(&model, &geometry)?;
-        let held = self.read(&physical)?;
+        let (phase, held) = self.observe(&physical, self.source.positions[at].phase)?;
         self.edge(
             Position {
                 model,
                 geometry,
+                phase,
                 control: GeneralLongRunControl::Ready { held },
                 tail: DigitalTail::IdleReady,
                 selected: None,
@@ -1199,6 +1267,7 @@ where
         claim,
         instance,
         binding,
+        activation,
         grid,
     } = subject;
     let system = timed.system();
@@ -1217,7 +1286,6 @@ where
         }));
     };
     if !matches!(claim.scheduler, ProbScheduler::Every)
-        || !matches!(claim.activation, ClaimActivation::Origin)
         || !matches!(
             timed.source().source,
             fsl_semantics::source::TimeSourceKind::Dense
@@ -1270,6 +1338,8 @@ where
         system,
         timed,
         predicate,
+        claim,
+        activation,
         binding,
         instance,
         caps,
@@ -1302,7 +1372,8 @@ where
         let places = vec![fsl_replay::ClockPlace::Integer(0); live.len()];
         let region = super::super::super::super::region::Region::of(&live_caps, &places)
             .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
-        let held = builder.read(&initial)?;
+        let (phase, held) =
+            builder.observe(&initial, activation.map(|_| ActivationPhase::Waiting))?;
         let geometry = Geometry {
             corner: vec![0; live.len()],
             live,
@@ -1311,6 +1382,7 @@ where
         let position = Position {
             model: Rc::new(initial.discrete().clone()),
             geometry,
+            phase,
             control: GeneralLongRunControl::Ready { held },
             tail: DigitalTail::Running,
             selected: None,
@@ -1358,6 +1430,7 @@ pub(crate) fn every_free_native<'b, 's, 'm, 'a>(
         &grid.caps,
         grid.scale,
         subject.binding,
+        subject.activation,
         IdentityLimits::default(),
         &mut admission,
         cancel,
@@ -1446,6 +1519,7 @@ mod tests {
                 claim,
                 instance: Some(instance),
                 binding: Some(&reference),
+                activation: None,
                 grid: &grid,
             },
             limits,
@@ -1608,6 +1682,7 @@ mod tests {
                 claim,
                 instance: Some(instance),
                 binding: Some(&reference),
+                activation: None,
                 grid: &grid,
             },
             limits,

@@ -171,6 +171,25 @@ impl ProbabilityProductKey {
         document::activated_product_key_with_budget(self, instance, phase, identity, budget, cancel)
     }
 
+    /// Identify the original initial root of a reset-process state.
+    /// A single root retains the original eight-member encoding byte for byte.
+    /// This operation accepts an ordinary complete key, never an already rooted key.
+    ///
+    /// # Errors
+    /// Refuses an invalid root index or key, and retains the caller's admission
+    /// and cancellation failures.
+    #[implements("FR-196-AC-18", "FR-196-AC-28", "FSpec-FR-412-AC-41")]
+    pub fn with_reset_root_with_budget(
+        &self,
+        root: u32,
+        root_count: usize,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        document::reset_product_key_with_budget(self, root, root_count, identity, budget, cancel)
+    }
+
     /// Construct the unbounded FR-196 key with caller byte/storage admission.
     /// The input is the bare canonical form returned by `ModelSystem::state_key`.
     ///
@@ -543,6 +562,10 @@ pub enum ProbabilityCertificatePart {
     Numerator,
     /// The activation denominator.
     Denominator,
+    /// The original active-history long-run envelope.
+    Post,
+    /// The proper conditional reset optimum.
+    Reset,
 }
 impl ProbabilityCertificatePart {
     /// Canonical published part spelling.
@@ -550,6 +573,8 @@ impl ProbabilityCertificatePart {
         match self {
             Self::Numerator => "numerator",
             Self::Denominator => "denominator",
+            Self::Post => "post",
+            Self::Reset => "reset",
         }
     }
 }

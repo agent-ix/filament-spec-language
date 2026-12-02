@@ -6,6 +6,110 @@ use ix_trace_rs::implements;
 use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use std::cell::RefCell;
 
+/// Encode the reset owner’s root component without widening source-key admission.
+struct ResetRoot<'a> {
+    key: NodeRef<'a>,
+    root: Option<u32>,
+}
+
+impl Encode for ResetRoot<'_> {
+    fn encode_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        let Node::Array(parts) = self.key.node() else {
+            return Err(quire_canonical::Error::Serialize(
+                "a key is an array".into(),
+            ));
+        };
+        writer.begin_array()?;
+        for part in parts.take(8) {
+            part.encode_into(writer)?;
+        }
+        if let Some(root) = self.root {
+            u64::from(root).encode_into(writer)?;
+        }
+        writer.end_array()
+    }
+}
+
+#[implements("FR-196-AC-18", "FR-196-AC-28", "FSpec-FR-412-AC-41")]
+pub(crate) fn reset_product_key_with_budget(
+    key: &ProbabilityProductKey,
+    root: u32,
+    root_count: usize,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+    use fsl_eval::simulation::model::ModelKeyError;
+    if root_count == 0 || usize::try_from(root).map_or(true, |root| root >= root_count) {
+        return Err(ModelKeyError::Unsupported("reset initial root"));
+    }
+    let scope = ModelKeyScope::new(identity, budget, cancel);
+    let parsed = scope.read(key.as_bytes())?;
+    let Node::Array(parts) = parsed.root().node() else {
+        return Err(ModelKeyError::Unsupported("complete reset source key"));
+    };
+    if parts.len() != 8
+        || !matches!(
+            parts.clone().next().map(|part| part.node()),
+            Some(Node::String("filament.probability-product-key/v1"))
+        )
+    {
+        return Err(ModelKeyError::Unsupported("complete reset source key"));
+    }
+    scope
+        .encode(&ResetRoot {
+            key: parsed.root(),
+            root: (root_count > 1).then_some(root),
+        })
+        .map(ProbabilityProductKey::from_canonical_bytes)
+}
+
+/// Read a reset-role key and return its original ordinary key and root.
+/// Validation of the ordinary source representation stays with its owner.
+#[implements(
+    "FR-196-AC-18",
+    "FR-196-AC-28",
+    "FSpec-FR-412-AC-40",
+    "FSpec-FR-412-AC-41"
+)]
+pub(in crate::probability_certificate) fn reset_source_key_with_scope(
+    key: &ProbabilityProductKey,
+    root_count: usize,
+    scope: &ModelKeyScope<'_>,
+) -> Result<(ProbabilityProductKey, u32), fsl_eval::simulation::model::ModelKeyError> {
+    use fsl_eval::simulation::model::ModelKeyError;
+    let bad = || ModelKeyError::Unsupported("complete reset root key");
+    if root_count == 0 {
+        return Err(bad());
+    }
+    let parsed = scope.read(key.as_bytes())?;
+    let Node::Array(parts) = parsed.root().node() else {
+        return Err(bad());
+    };
+    if parts.len() != if root_count > 1 { 9 } else { 8 } {
+        return Err(bad());
+    }
+    let root = if root_count > 1 {
+        let part = parts.clone().nth(8).ok_or_else(bad)?;
+        let bytes = scope.encode(&part)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| bad())?;
+        text.parse::<u32>().map_err(|_| bad())?
+    } else {
+        0
+    };
+    if usize::try_from(root).map_or(true, |root| root >= root_count) {
+        return Err(bad());
+    }
+    let bytes = scope.encode(&ResetRoot {
+        key: parsed.root(),
+        root: None,
+    })?;
+    Ok((ProbabilityProductKey::from_canonical_bytes(bytes), root))
+}
+
 /// Borrowed model-key admission, shared by region, activation and control owners.
 /// It owns no work or storage counter; refusals remain with the supplied caller.
 pub(crate) struct ModelKeyScope<'a> {

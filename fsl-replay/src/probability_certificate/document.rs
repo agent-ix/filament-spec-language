@@ -28,8 +28,11 @@ pub use instances::{OnEachInstances, OnEachOutcome};
 pub(super) mod general_long_run;
 mod key;
 pub use general_long_run::{
-    read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
-    GeneralLongRunControl, GeneralLongRunDocument, ProbabilityLimitReading,
+    read_general_long_run_probability_certificate,
+    read_general_long_run_reset_probability_certificate,
+    write_general_long_run_probability_certificate,
+    write_general_long_run_reset_probability_certificate, GeneralLongRunControl,
+    GeneralLongRunDocument, ProbabilityLimitReading,
 };
 pub(super) use key::{same_model_state_key, same_product_key};
 mod mdp;
@@ -66,7 +69,7 @@ pub use long_run::{
     read_long_run_probability_certificate, read_weighted_long_run_probability_certificate,
     write_long_run_probability_certificate, write_weighted_long_run_probability_certificate,
     LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
-    LongRunProbabilityDocument, WeightedLongRunProbabilityDocument,
+    LongRunProbabilityDocument, LongRunResetAction, WeightedLongRunProbabilityDocument,
 };
 pub use refutation::SubsystemBoundKind;
 mod timed;
@@ -103,7 +106,7 @@ pub(crate) use key::is_model_state_key;
 pub(crate) use key::ModelKeyScope;
 pub(super) use key::{
     activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
-    model_product_key, model_product_key_with_budget,
+    model_product_key, model_product_key_with_budget, reset_product_key_with_budget,
 };
 
 const PROFILE: &str = "filament.probability-objective/reachability/v1";

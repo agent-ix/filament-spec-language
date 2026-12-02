@@ -508,6 +508,9 @@ impl Ord for ProbKey {
 /// What an MDP chooses at a state, or the one move of a DTMC state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProductAction {
+    /// The conditional reset process returns to its original initial root.
+    /// It is never an operation or choice of the original timed source.
+    Reset,
     /// A scheduled identity (FR-187): the operation, its receiver and its
     /// non-random arguments.
     Identity(ScheduledIdentity),
