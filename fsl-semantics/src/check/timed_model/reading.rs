@@ -2548,7 +2548,7 @@ fn cycle_from(calls: &[Vec<usize>], start: usize) -> Option<Vec<usize>> {
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::Meter;
-    use fsl_forms::{BuiltinType, FunctionDeclaration, TypeForm};
+    use fsl_forms::{ArmForm, BuiltinType, CaseForm, DeclaredName, FunctionDeclaration, TypeForm};
     use ix_trace_rs::trace;
 
     use super::super::stack_safe_fixture::{located, Fixture, Tree};
@@ -2950,6 +2950,138 @@ mod tests {
             right: either,
         });
         library.push(declaration("stable", &[("k", data)], data, tree.expression()));
+        // Clock-bound comparisons: the bound is a data parameter, an integer,
+        // a negation, or the comparison has no constraint operator.
+        // `below(c, k) = c < k`.
+        let mut tree = Tree::new();
+        let (c, k) = (tree.name("c"), tree.name("k"));
+        tree.push(ExprNode::Binary {
+            operator: BinaryOperator::Less,
+            left: c,
+            right: k,
+        });
+        library.push(declaration("below", &[("c", clock), ("k", data)], data, tree.expression()));
+        // `within(c) = 5 >= c`: the place on the right, mirrored.
+        let mut tree = Tree::new();
+        let five = tree.push(ExprNode::Integer(Integer::from(5_u64)));
+        let c = tree.name("c");
+        tree.push(ExprNode::Binary {
+            operator: BinaryOperator::GreaterOrEqual,
+            left: five,
+            right: c,
+        });
+        library.push(declaration("within", &[("c", clock)], data, tree.expression()));
+        // `owing(c) = c < -5`.
+        let mut tree = Tree::new();
+        let c = tree.name("c");
+        let five = tree.push(ExprNode::Integer(Integer::from(5_u64)));
+        let negated = tree.push(ExprNode::Negate(five));
+        tree.push(ExprNode::Binary {
+            operator: BinaryOperator::Less,
+            left: c,
+            right: negated,
+        });
+        library.push(declaration("owing", &[("c", clock)], data, tree.expression()));
+        // `odd(c) = c + 5`: no constraint operator.
+        let mut tree = Tree::new();
+        let c = tree.name("c");
+        let five = tree.push(ExprNode::Integer(Integer::from(5_u64)));
+        tree.push(ExprNode::Binary {
+            operator: BinaryOperator::Add,
+            left: c,
+            right: five,
+        });
+        library.push(declaration("odd", &[("c", clock)], data, tree.expression()));
+        // `gated(c, k) = if k then below(c, k) else idle(k)`: an `if` that
+        // reads a clock, selected by a data argument.
+        let mut tree = Tree::new();
+        let (c, k) = (tree.name("c"), tree.name("k"));
+        let condition = tree.name("k");
+        let then = tree.call("below", vec![c, k]);
+        let again = tree.name("k");
+        let otherwise = tree.call("idle", vec![again]);
+        tree.push(ExprNode::If {
+            condition,
+            then,
+            otherwise,
+        });
+        library.push(declaration("gated", &[("c", clock), ("k", data)], data, tree.expression()));
+        // `spin(c, k) = if k then c else spin(c, k)`: a recursive place.
+        let mut tree = Tree::new();
+        let (condition, c) = (tree.name("k"), tree.name("c"));
+        let (c2, k2) = (tree.name("c"), tree.name("k"));
+        let again = tree.call("spin", vec![c2, k2]);
+        tree.push(ExprNode::If {
+            condition,
+            then: c,
+            otherwise: again,
+        });
+        library.push(declaration("spin", &[("c", clock), ("k", data)], clock, tree.expression()));
+        // `ping(c, k) = pong(c, k)` and `pong(c, k) = if k then below(c, k)
+        // else ping(c, k)`: a recursive predicate through two declarations.
+        let mut tree = Tree::new();
+        let (c, k) = (tree.name("c"), tree.name("k"));
+        tree.call("pong", vec![c, k]);
+        library.push(declaration("ping", &[("c", clock), ("k", data)], data, tree.expression()));
+        let mut tree = Tree::new();
+        let (condition, c, k) = (tree.name("k"), tree.name("c"), tree.name("k"));
+        let then = tree.call("below", vec![c, k]);
+        let (c, k) = (tree.name("c"), tree.name("k"));
+        let otherwise = tree.call("ping", vec![c, k]);
+        tree.push(ExprNode::If {
+            condition,
+            then,
+            otherwise,
+        });
+        library.push(declaration("pong", &[("c", clock), ("k", data)], data, tree.expression()));
+        // `grow(c, k) = within(c) and grow(c, k)`: a recursive predicate
+        // that splits on `and`.
+        let mut tree = Tree::new();
+        let c = tree.name("c");
+        let left = tree.call("within", vec![c]);
+        let (c, k) = (tree.name("c"), tree.name("k"));
+        let right = tree.call("grow", vec![c, k]);
+        tree.push(ExprNode::Binary {
+            operator: BinaryOperator::And,
+            left,
+            right,
+        });
+        library.push(declaration("grow", &[("c", clock), ("k", data)], data, tree.expression()));
+        // `bears(r, k) = idle(k)`: a Bearing parameter the body never reads.
+        let mut tree = Tree::new();
+        let k = tree.name("k");
+        tree.call("idle", vec![k]);
+        library.push(declaration(
+            "bears",
+            &[("r", ClockSlot::Bearing), ("k", data)],
+            data,
+            tree.expression(),
+        ));
+        // `cased(c, k) = case k of Member(b) => below(c, k)`: a `case` that
+        // reads a clock.
+        let mut tree = Tree::new();
+        let scrutinee = tree.name("k");
+        let (c, k) = (tree.name("c"), tree.name("k"));
+        let body = tree.call("below", vec![c, k]);
+        let at = Span { start: 0, end: 0 };
+        tree.push(ExprNode::Case(CaseForm {
+            scrutinee,
+            arms: vec![ArmForm {
+                member: NameForm {
+                    name: "Member".to_owned(),
+                    segments: Box::new(["Member".to_owned()]),
+                    span: at,
+                },
+                binders: vec![DeclaredName {
+                    name: "b".to_owned(),
+                    span: at,
+                }],
+                body,
+                span: at,
+            }],
+            span: at,
+        }));
+        library.push(declaration("cased", &[("c", clock), ("k", data)], data, tree.expression()));
         library
     }
 
@@ -3883,6 +4015,14 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
         Pass(ClockArgument, DataArgument),
         Stable(DataArgument),
         Idle(DataArgument),
+        /// A predicate over a clock and a data argument.
+        Predicate(&'static str, ClockArgument, DataArgument),
+        /// A predicate over a clock argument only.
+        OfClock(&'static str, ClockArgument),
+        /// The recursive place `spin`.
+        Spin(ClockArgument, DataArgument),
+        /// `bears`, over a Bearing argument: `self`, or the clock `self.x`.
+        Bears(bool, DataArgument),
     }
 
     fn push_data(argument: &DataArgument, tree: &mut Tree, reads: &mut Vec<ExprId>) -> ExprId {
@@ -3936,6 +4076,27 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                 let data_node = push_data(data, tree, reads);
                 let name = if matches!(site, Site::Gate(..)) { "gate" } else { "pass" };
                 tree.call(name, vec![clock_node, data_node])
+            }
+            Site::Predicate(_, clock, data) | Site::Spin(clock, data) => {
+                let clock_node = push_clock(clock, tree, reads);
+                let data_node = push_data(data, tree, reads);
+                let name = if let Site::Predicate(name, ..) = site { *name } else { "spin" };
+                tree.call(name, vec![clock_node, data_node])
+            }
+            Site::OfClock(name, clock) => {
+                let clock_node = push_clock(clock, tree, reads);
+                tree.call(name, vec![clock_node])
+            }
+            Site::Bears(own, data) => {
+                let bearing = if *own {
+                    tree.name("self")
+                } else {
+                    let read = tree.self_field("x");
+                    reads.push(read);
+                    read
+                };
+                let data_node = push_data(data, tree, reads);
+                tree.call("bears", vec![bearing, data_node])
             }
             Site::Stable(data) | Site::Idle(data) => {
                 let data_node = push_data(data, tree, reads);
@@ -3991,7 +4152,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
     }
 
     fn is_predicate(site: &Site) -> bool {
-        !matches!(site, Site::Places(_))
+        !matches!(site, Site::Places(_) | Site::Spin(..))
     }
 
     /// FR-356-AC-11: the stack-safe reading of a call returns what the
@@ -4030,15 +4191,53 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                 sites.push(Site::Pass(clock.clone(), argument.clone()));
             }
         }
+        let place_clocks = [C::Place, C::Nothing, C::Pick(place()), C::Bad(place())];
+        for clock in &place_clocks {
+            for name in ["below", "gated", "ping", "pong", "grow", "cased"] {
+                for argument in &data {
+                    sites.push(Site::Predicate(name, clock.clone(), argument.clone()));
+                }
+            }
+            for name in ["within", "owing", "odd"] {
+                sites.push(Site::OfClock(name, clock.clone()));
+            }
+            for argument in &data {
+                sites.push(Site::Spin(clock.clone(), argument.clone()));
+            }
+        }
+        for own in [true, false] {
+            for argument in &data {
+                sites.push(Site::Bears(own, argument.clone()));
+            }
+        }
         for argument in &data {
             sites.push(Site::Stable(argument.clone()));
             sites.push(Site::Idle(argument.clone()));
         }
         let fixture = Fixture::new();
         let declared = library();
+        // The refusals the new declarations are there to reach.
+        const KINDS: [&str; 4] = [
+            "ClockReadingCycle",
+            "ClockBoundNotConstant",
+            "ClockReadOutsideConstraint",
+            "NegativeClockConstant",
+        ];
+        let mut seen = std::collections::BTreeSet::new();
         let (mut accepted, mut refused, mut exhausted) = (0, 0, 0);
         for site in &sites {
-            for work in [u64::MAX, 1, 2, 3, 4, 7] {
+            // A recursive declaration read without a work limit would unfold
+            // forever on both sides: it is read under limits only.
+            let recursive = matches!(
+                site,
+                Site::Spin(..) | Site::Predicate("ping" | "pong" | "grow", ..)
+            );
+            let limits: &[u64] = if recursive {
+                &[1, 2, 3, 4, 7, 40]
+            } else {
+                &[u64::MAX, 1, 2, 3, 4, 7]
+            };
+            for work in limits.iter().copied() {
                 let old = over_site(&fixture, &declared, |t, r| push_site(site, t, r), work, |expansion, root, budget| {
                     let read = if is_predicate(site) {
                         format!("{:?}", expansion.predicate_old(root, budget))
@@ -4056,6 +4255,11 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                     format!("{read} {}", budget.used)
                 });
                 assert_eq!(old, new);
+                for kind in KINDS {
+                    if old.contains(kind) {
+                        seen.insert(kind);
+                    }
+                }
                 if old.starts_with("Ok(Some") {
                     accepted += 1;
                 } else if old.contains("WorkBudget") {
@@ -4069,6 +4273,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
             accepted > 50 && refused > 50 && exhausted > 50,
             "{accepted} {refused} {exhausted}"
         );
+        assert!(seen.len() >= 3, "{seen:?}");
     }
 
     /// FR-356-AC-11: reading a call site whose arguments nest 100,000 calls
@@ -4089,6 +4294,14 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
             }
             declared.push(declaration("nest", &[("c", ClockSlot::Clock)], ClockSlot::Clock, tree.expression()));
             // `deepif(c, k) = if k then (if k then ... else c) else c`.
+            //
+            // The depth is 2,000, not 100,000, for its cost: a condition
+            // that is no constant reads both branches, so each level
+            // clones the places of the levels below it, and a body of N
+            // levels clones O(N^2) places (about 2,000 * 2,000 / 2 =
+            // 2 million for N = 2,000; 100,000 levels would be 5 billion).
+            // The 100,000-level depth is covered by the `nest` and `pick`
+            // cases below, which clone no places per level.
             let mut tree = Tree::new();
             let mut at = tree.name("c");
             for _ in 0..2_000 {

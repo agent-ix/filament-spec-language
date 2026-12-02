@@ -885,6 +885,19 @@ mod tests {
         Bad,
         Not(Box<Shape>),
         Operator(BinaryOperator, Box<Shape>, Box<Shape>),
+        /// A comparison of two operands: the clock constraint arm.
+        Compare(BinaryOperator, Side, Side),
+    }
+
+    /// An operand of a comparison.
+    #[derive(Clone, Copy)]
+    enum Side {
+        /// The element `e`, a clock.
+        Clock,
+        /// An integer constant.
+        Constant,
+        /// A boolean: no clock and no constant.
+        Other,
     }
 
     /// Every shape of up to `depth` levels.
@@ -909,6 +922,48 @@ mod tests {
                 }
             }
         }
+        // The comparisons are enumerated beside the operator shapes, not
+        // inside them: crossed with every shape of two levels they would
+        // number in the tens of millions.
+        let mut compares = Vec::new();
+        for operator in [
+            BinaryOperator::Less,
+            BinaryOperator::GreaterOrEqual,
+            BinaryOperator::Equal,
+            BinaryOperator::Add,
+        ] {
+            for left in [Side::Clock, Side::Constant, Side::Other] {
+                for right in [Side::Clock, Side::Constant, Side::Other] {
+                    compares.push(Shape::Compare(operator, left, right));
+                }
+            }
+        }
+        let leaves = [Shape::Present, Shape::Data, Shape::Bad];
+        for compare in &compares {
+            all.push(compare.clone());
+            all.push(Shape::Not(Box::new(compare.clone())));
+            for operator in [
+                BinaryOperator::And,
+                BinaryOperator::Or,
+                BinaryOperator::Implies,
+            ] {
+                for leaf in &leaves {
+                    for (left, right) in [(compare, leaf), (leaf, compare)] {
+                        all.push(Shape::Operator(
+                            operator,
+                            Box::new(left.clone()),
+                            Box::new(right.clone()),
+                        ));
+                    }
+                }
+                // A comparison against a comparison of the same body.
+                all.push(Shape::Operator(
+                    operator,
+                    Box::new(compare.clone()),
+                    Box::new(compares[0].clone()),
+                ));
+            }
+        }
         all
     }
 
@@ -928,6 +983,22 @@ mod tests {
             Shape::Not(operand) => {
                 let operand = push(operand, tree, reads);
                 let id = tree.push(ExprNode::Not(operand));
+                reads.push(id);
+                id
+            }
+            Shape::Compare(operator, left, right) => {
+                let side = |side: &Side, tree: &mut Tree| match side {
+                    Side::Clock => tree.name("e"),
+                    Side::Constant => tree.push(ExprNode::Integer(filament_exact::Integer::from(5_i64))),
+                    Side::Other => tree.push(ExprNode::Boolean(true)),
+                };
+                let left = side(left, tree);
+                let right = side(right, tree);
+                let id = tree.push(ExprNode::Binary {
+                    operator: *operator,
+                    left,
+                    right,
+                });
                 reads.push(id);
                 id
             }
@@ -1046,6 +1117,52 @@ mod tests {
                     _ => ([ln, rp].concat(), budget.product(&lp, &rn)?),
                 })
             }
+            Some(ExprNode::Binary {
+                operator,
+                left,
+                right,
+            }) => {
+                let span = located.span(id);
+                let (clock, op, constant) = match (
+                    element_clock(located, *left, quantifier, clocks),
+                    element_clock(located, *right, quantifier, clocks),
+                ) {
+                    (Some(_), Some(_)) => {
+                        return Err(timed(TemporalCause::ClockComparison { span }))
+                    }
+                    (Some(clock), None) => (clock, ClockOp::of(*operator), *right),
+                    (None, Some(clock)) => {
+                        (clock, ClockOp::of(*operator).map(ClockOp::mirrored), *left)
+                    }
+                    (None, None) => return Err(timed(located.outside(id))),
+                };
+                let Some(op) = op else {
+                    return Err(timed(located.outside(id)));
+                };
+                if located.reads_clock(constant) {
+                    return Err(timed(TemporalCause::ClockComparison { span }));
+                }
+                let bound = located.constant(constant, clocks).map_err(timed)?;
+                let constraint = |op: ClockOp| {
+                    ClockConstraint::from_parts(
+                        clock,
+                        Vec::new(),
+                        vec![binding.slot],
+                        Some(binding.clone()),
+                        op,
+                        bound.clone(),
+                        span,
+                        None,
+                    )
+                };
+                Ok((
+                    vec![(Vec::new(), vec![constraint(op)])],
+                    op.negated()
+                        .into_iter()
+                        .map(|negated| (Vec::new(), vec![constraint(negated)]))
+                        .collect(),
+                ))
+            }
             _ => Err(timed(located.outside(id))),
         }
     }
@@ -1057,6 +1174,7 @@ mod tests {
     #[test]
     fn stack_safe_slot_matches_recursive() {
         let all = shapes(2);
+        let mut causes = std::collections::BTreeSet::new();
         let (mut accepted, mut refused) = (0, 0);
         for limit in [u64::MAX, 4] {
             for shape in &all {
@@ -1074,6 +1192,11 @@ mod tests {
                     format!("{result:?} {}", budget.used)
                 });
                 assert_eq!(old, new);
+                for kind in ["ClockComparison", "ClockBoundNotConstant", "ClockReadOutsideConstraint"] {
+                    if matches!(shape, Shape::Compare(..)) && old.contains(kind) {
+                        causes.insert(kind);
+                    }
+                }
                 if old.starts_with("Ok") {
                     accepted += 1;
                 } else {
@@ -1082,6 +1205,8 @@ mod tests {
             }
         }
         assert!(accepted > 1000 && refused > 1000, "{accepted} {refused}");
+        // The comparison arm was reached, and refused in its own ways.
+        assert!(causes.len() >= 2, "{causes:?}");
     }
 
     /// FR-356-AC-11: `slot` of a body 100,000 levels deep, `not` throughout
