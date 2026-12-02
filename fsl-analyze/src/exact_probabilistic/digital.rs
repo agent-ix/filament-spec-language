@@ -4874,6 +4874,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-1042-AC-11", "FR-201-AC-81")]
     #[implements("FR-204-AC-45")]
+    #[implements("FR-196-AC-30", "FR-921-AC-33")]
     fn truths(
         &mut self,
         state: &ModelSimState,
@@ -4901,13 +4902,22 @@ impl<'c> Builder<'_, '_, 'c> {
         let readings = match self.readings.get(&(binding, model.clone())) {
             Some(readings) => readings.clone(),
             None => {
-                let readings = if matches!(self.form, Form::MeanTime { .. }) {
-                    self.timed.claim_readings(
+                let readings = if matches!(self.form, Form::MeanTime { .. })
+                    || predicates
+                        .iter()
+                        .any(|(predicate, _)| predicate.clock_parts().is_some())
+                {
+                    let bound = predicates
+                        .iter()
+                        .map(|(predicate, over)| (*predicate, *over, Vec::new()))
+                        .collect::<Vec<_>>();
+                    self.timed.claim_readings_bound_with_cancel(
                         &fsl_eval::simulation::model::TimedState::new(
                             state.clone(),
                             valuation.clone(),
                         ),
-                        &predicates,
+                        &bound,
+                        self.cancel,
                     )
                 } else {
                     self.system

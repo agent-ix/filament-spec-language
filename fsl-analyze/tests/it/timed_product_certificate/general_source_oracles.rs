@@ -2193,7 +2193,8 @@ fn general_virtual_wait_clock_changes_do_not_create_predicate_observations() {
     use fsl_eval::simulation::model::PredicateReading;
     use fsl_semantics::check::ProbForm;
 
-    let world = forced_loser_source_with_predicate(false, "c.x >= rational(1, 2) ms", "<= 0");
+    let world =
+        forced_loser_source_with_predicate(false, "c.x >= rational(1, 2) ms", "<= rational(1, 4)");
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("original source");
     let claim = world

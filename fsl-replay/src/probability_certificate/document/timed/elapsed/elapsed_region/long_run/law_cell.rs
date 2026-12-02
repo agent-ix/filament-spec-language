@@ -147,6 +147,27 @@ impl Budget<'_> {
             .map_err(|error| admission.refusal(error))
     }
 
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    fn constrain(
+        &mut self,
+        zone: &mut Zone,
+        left: usize,
+        right: usize,
+        value: &Integer,
+        strict: bool,
+    ) -> Result<(), Error> {
+        self.work(1)?;
+        self.integer(value)?;
+        zone.constrain_with(
+            left,
+            right,
+            value,
+            strict,
+            |zone| self.zone_copy(zone),
+            zone_error,
+        )
+    }
+
     #[implements("FR-204-AC-45")]
     pub(super) fn vector<T>(&mut self, capacity: usize) -> Result<Vec<T>, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
@@ -506,16 +527,7 @@ impl LawCell {
         strict: bool,
         budget: &mut Budget<'_>,
     ) -> Result<(), Error> {
-        budget.work(1)?;
-        budget.integer(value)?;
-        self.relation.constrain_with(
-            left,
-            right,
-            value,
-            strict,
-            |zone| budget.zone_copy(zone),
-            zone_error,
-        )
+        budget.constrain(&mut self.relation, left, right, value, strict)
     }
 
     fn equal_constant(
@@ -1179,7 +1191,12 @@ impl LawCell {
     /// Authenticate the actual model corner image. A saturated free COMMIT
     /// coordinate is normalized to zero and does not erase accumulated virtual
     /// elapsed: the finite controller supplies that count before physical wait.
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    #[implements(
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18",
+        "FR-204-AC-45"
+    )]
     pub(super) fn operation_corners(
         &self,
         ages: &[Age],
@@ -1206,28 +1223,18 @@ impl LawCell {
             if let Age::Origin(origin) = ages.get(*slot).ok_or_else(unavailable)? {
                 let value = Integer::from(self.shift).sub(&Integer::from(*coordinate));
                 budget.integer(&value)?;
-                budget.matrix(closed.relation.dim())?;
-                closed
-                    .relation
-                    .constrain(*origin, 0, &value, false)
-                    .map_err(zone_error)?;
-                budget.matrix(closed.relation.dim())?;
-                closed
-                    .relation
-                    .constrain(0, *origin, &value.neg(), false)
-                    .map_err(zone_error)?;
+                budget.constrain(&mut closed.relation, *origin, 0, &value, false)?;
+                budget.constrain(&mut closed.relation, 0, *origin, &value.neg(), false)?;
                 if target[index] != ClockPlace::Saturated {
                     let image = Integer::from(after[index]);
-                    budget.matrix(closed.relation.dim())?;
-                    closed
-                        .relation
-                        .constrain(self.winner, *origin, &image, false)
-                        .map_err(zone_error)?;
-                    budget.matrix(closed.relation.dim())?;
-                    closed
-                        .relation
-                        .constrain(*origin, self.winner, &image.neg(), false)
-                        .map_err(zone_error)?;
+                    budget.constrain(&mut closed.relation, self.winner, *origin, &image, false)?;
+                    budget.constrain(
+                        &mut closed.relation,
+                        *origin,
+                        self.winner,
+                        &image.neg(),
+                        false,
+                    )?;
                 }
             } else if !matches!(ages.get(*slot), Some(Age::Above(_)))
                 || target[index] != ClockPlace::Saturated
@@ -1239,16 +1246,8 @@ impl LawCell {
             let value = Integer::from(self.shift)
                 .add(&Integer::from(*after.last().ok_or_else(unavailable)?));
             budget.integer(&value)?;
-            budget.matrix(closed.relation.dim())?;
-            closed
-                .relation
-                .constrain(self.winner, 0, &value, false)
-                .map_err(zone_error)?;
-            budget.matrix(closed.relation.dim())?;
-            closed
-                .relation
-                .constrain(0, self.winner, &value.neg(), false)
-                .map_err(zone_error)?;
+            budget.constrain(&mut closed.relation, self.winner, 0, &value, false)?;
+            budget.constrain(&mut closed.relation, 0, self.winner, &value.neg(), false)?;
         }
         Ok(!closed.relation.is_empty())
     }
@@ -1379,6 +1378,15 @@ mod tests {
         cell.bound(1, 0, &Integer::from(2_u64), false, &mut budget)
             .unwrap();
         assert_eq!(*budget.storage, 23 + array);
+        budget.limits.storage_bytes = *budget.storage;
+        budget
+            .constrain(&mut cell.relation, 1, 0, &Integer::from(2_u64), false)
+            .unwrap();
+        assert_eq!(
+            *budget.storage,
+            23 + array,
+            "corner constraints reuse the same actual-copy owner"
+        );
         let fork_bytes = array + 2 * u64::try_from(std::mem::size_of::<usize>()).unwrap();
         budget.limits.storage_bytes = *budget.storage + fork_bytes;
         let fork = cell.fork(&mut budget).unwrap();

@@ -3,7 +3,7 @@
 
 use super::*;
 use filament_semantic_value::bound::TimedInterval;
-use fsl_eval::simulation::model::TimedState;
+use fsl_eval::simulation::model::{TimedState, TimedSystem};
 use fsl_semantics::check::Event;
 
 pub(super) fn is_timed_key(key: &ProbabilityProductKey) -> bool {
@@ -214,9 +214,9 @@ pub(super) fn replay(
             });
         if actual_source
             && !source_claim_undecided(
-                system,
+                &timed,
                 claim,
-                current.discrete(),
+                &current,
                 witness,
                 binding.as_ref().map(|binding| &binding.reference),
                 &Elapsed {
@@ -402,7 +402,7 @@ pub(super) fn replay(
             elapsed_total.clone(),
             measure_started_at.as_ref(),
         )?
-        || !undefined_read_matches(system, claim, current.discrete(), witness, cancel)?
+        || !undefined_read_matches(&timed, claim, &current, witness, cancel)?
         || !final_control_undecided(claim, witness, &elapsed_total, elapsed_phase.as_deref())?
         || witness
             .evaluation
@@ -508,10 +508,11 @@ struct Elapsed<'a> {
     measure_phase: Option<&'a str>,
 }
 
+#[implements("FR-202-AC-24", "FR-202-AC-26", "FR-196-AC-30")]
 fn source_claim_undecided(
-    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
-    state: &ModelSimState,
+    state: &TimedState,
     witness: &ProbabilityUndefinedWitness,
     binding: Option<&filament_exact::ObjectReference>,
     elapsed: &Elapsed<'_>,
@@ -536,7 +537,7 @@ fn source_claim_undecided(
         return match operator {
             TimedOperator::Unary(operator) => {
                 let holds = read_bool(
-                    system,
+                    timed,
                     state,
                     first.ok_or(ProbabilityWitnessError::Refused)?,
                     binding,
@@ -550,14 +551,14 @@ fn source_claim_undecided(
             }
             TimedOperator::Until => {
                 let from = read_bool(
-                    system,
+                    timed,
                     state,
                     first.ok_or(ProbabilityWitnessError::Refused)?,
                     binding,
                     cancel,
                 )?;
                 let until = read_bool(
-                    system,
+                    timed,
                     state,
                     second.ok_or(ProbabilityWitnessError::Refused)?,
                     binding,
@@ -571,46 +572,65 @@ fn source_claim_undecided(
         ProbForm::Reach {
             target: ReachTarget::Eventually(predicate),
             ..
-        } => !read_bool(system, state, predicate, binding, cancel)?,
+        } => !read_bool(timed, state, predicate, binding, cancel)?,
         ProbForm::Reach {
             target: ReachTarget::Always(predicate),
             ..
-        } => read_bool(system, state, predicate, binding, cancel)?,
+        } => read_bool(timed, state, predicate, binding, cancel)?,
         ProbForm::Reach {
             target: ReachTarget::Until(from, until),
             ..
         } => {
-            let holds_from = read_bool(system, state, from, binding, cancel)?;
-            let holds_until = read_bool(system, state, until, binding, cancel)?;
+            let holds_from = read_bool(timed, state, from, binding, cancel)?;
+            let holds_until = read_bool(timed, state, until, binding, cancel)?;
             holds_from && !holds_until
         }
         ProbForm::ExpectedReward { until, .. } | ProbForm::MeanTime { until, .. } => {
-            !read_bool(system, state, until, binding, cancel)?
+            !read_bool(timed, state, until, binding, cancel)?
         }
         ProbForm::LongRunFraction { predicate, .. } => {
-            let _ = read_bool(system, state, predicate, binding, cancel)?;
+            let _ = read_bool(timed, state, predicate, binding, cancel)?;
             true
         }
         _ => false,
     })
 }
 
+#[implements("FR-202-AC-24", "FR-202-AC-26", "FR-196-AC-30")]
 fn read_bool(
-    system: &ModelSystem<'_>,
-    state: &ModelSimState,
+    timed: &TimedSystem<'_, '_>,
+    state: &TimedState,
     predicate: &fsl_semantics::check::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityWitnessError> {
-    let readings = system
-        .state_predicates_with_cancel(state, &[(predicate, binding)], cancel)
-        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-    match readings.as_slice() {
-        [PredicateReading::True] => Ok(true),
-        [PredicateReading::False] => Ok(false),
-        [PredicateReading::Undefined { .. }] => Err(ProbabilityWitnessError::Refused),
-        _ => Err(ProbabilityWitnessError::Refused),
+    match read_predicate(timed, state, predicate, binding, cancel)? {
+        PredicateReading::True => Ok(true),
+        PredicateReading::False => Ok(false),
+        PredicateReading::Undefined { .. } => Err(ProbabilityWitnessError::Refused),
+        PredicateReading::Refused(outcome) => Err(ProbabilityWitnessError::Build(Box::new(
+            crate::ExactProbBuildIssue::Predicate(outcome),
+        ))),
     }
+}
+
+#[implements("FR-202-AC-24", "FR-202-AC-26", "FR-196-AC-30")]
+fn read_predicate(
+    timed: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    predicate: &fsl_semantics::check::CheckedPredicate,
+    binding: Option<&filament_exact::ObjectReference>,
+    cancel: &Cancel,
+) -> Result<PredicateReading, ProbabilityWitnessError> {
+    let mut readings = timed
+        .claim_readings_bound_with_cancel(state, &[(predicate, binding, Vec::new())], cancel)
+        .map_err(|stop| {
+            ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+        })?;
+    readings
+        .pop()
+        .map(|reading| reading.at(state.clocks()))
+        .ok_or(ProbabilityWitnessError::Refused)
 }
 
 fn initial_monitor(
@@ -1190,10 +1210,11 @@ fn scaled_parts(value: &Rational, scale: u64) -> Result<(u64, Rational), Probabi
     Ok((whole, fraction))
 }
 
+#[implements("FR-202-AC-24", "FR-202-AC-26", "FR-196-AC-30")]
 fn undefined_read_matches(
-    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
-    state: &ModelSimState,
+    state: &TimedState,
     witness: &ProbabilityUndefinedWitness,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityWitnessError> {
@@ -1256,19 +1277,18 @@ fn undefined_read_matches(
         _ => None,
     }
     .ok_or(ProbabilityWitnessError::Refused)?;
-    let readings = system
-        .state_predicates_with_cancel(
-            state,
-            &[(
-                predicate,
-                claim_binding(system, claim)?
-                    .as_ref()
-                    .map(|binding| &binding.reference),
-            )],
-            cancel,
-        )
-        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-    Ok(
-        matches!(readings.as_slice(), [PredicateReading::Undefined { cause, .. }] if cause == &witness.evaluation.cause),
-    )
+    let binding = claim_binding(timed.system(), claim)?;
+    match read_predicate(
+        timed,
+        state,
+        predicate,
+        binding.as_ref().map(|binding| &binding.reference),
+        cancel,
+    )? {
+        PredicateReading::Undefined { cause, .. } => Ok(cause == witness.evaluation.cause),
+        PredicateReading::True | PredicateReading::False => Ok(false),
+        PredicateReading::Refused(outcome) => Err(ProbabilityWitnessError::Build(Box::new(
+            crate::ExactProbBuildIssue::Predicate(outcome),
+        ))),
+    }
 }
