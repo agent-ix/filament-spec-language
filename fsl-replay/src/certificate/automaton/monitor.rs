@@ -14,6 +14,7 @@
 //! first position where no continuation is left.
 
 use super::letter::CheckerGuard;
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -262,6 +263,7 @@ impl<A: SafetyAutomaton> Monitor<A> {
     ///
     /// [`AutomatonError::NotSafetyAutomaton`] when `automaton` carries an
     /// acceptance set.
+    #[implements("FR-315-AC-5")]
     pub fn bad_prefix(automaton: A, max_states: u64) -> Result<Self, AutomatonError> {
         let sets = automaton.acceptance_sets();
         if sets != 0 {
@@ -315,6 +317,7 @@ impl<A: SafetyAutomaton> Monitor<A> {
     /// [`AutomatonError::UnknownState`] when `from` is not a monitor state;
     /// [`AutomatonError::StateLimit`] when the reached state, or an automaton
     /// state the step reads, would exceed its limit.
+    #[implements("FR-315-AC-5")]
     pub fn step(&mut self, from: StateId, letter: Letter) -> Result<StateId, AutomatonError> {
         let members = self.members_of(from)?;
         let mut next = BTreeSet::new();

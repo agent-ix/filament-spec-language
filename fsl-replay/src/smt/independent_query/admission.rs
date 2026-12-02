@@ -5,11 +5,13 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::NoClaimInstances;
 use fsl_eval::simulation::NotSimulated;
 use fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal, SmtQueryKind};
+use ix_trace_rs::implements;
 
 pub(super) fn fault(invariant: &'static str) -> SmtEncodingRefusal {
     SmtEncodingRefusal::Fault(InternalFault::new("smt-encoding", invariant))
 }
 
+#[implements("FR-315-AC-2")]
 pub(super) const fn starts_initial(kind: SmtQueryKind) -> bool {
     match kind {
         SmtQueryKind::Unrolling { .. } | SmtQueryKind::InductionBase { .. } => true,
@@ -33,6 +35,7 @@ pub(super) const fn kind_name(kind: SmtQueryKind) -> &'static str {
     }
 }
 
+#[implements("FR-315-AC-40")]
 pub(super) const fn setting(measure: Measure) -> &'static str {
     match measure {
         Measure::Constants => "smt_encoding.max_constants",
@@ -44,6 +47,7 @@ pub(super) const fn setting(measure: Measure) -> &'static str {
     }
 }
 
+#[implements("FR-315-AC-62")]
 pub(super) fn claim_refusal(failure: NoClaimInstances) -> Refusal {
     match failure {
         NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(conflict)) => {
@@ -55,6 +59,7 @@ pub(super) fn claim_refusal(failure: NoClaimInstances) -> Refusal {
     }
 }
 
+#[implements("FR-315-AC-62")]
 pub(super) const fn refusal_row(failure: &SmtEncodingRefusal) -> u8 {
     let SmtEncodingRefusal::Refused(refusal) = failure else {
         return 0;

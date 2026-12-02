@@ -16,6 +16,7 @@
 //! positions past the end of a finite behaviour, which closes only at a
 //! terminal copy, and every atom reads false there.
 
+use ix_trace_rs::implements;
 use std::collections::HashSet;
 use std::ops::Not;
 
@@ -46,6 +47,7 @@ use fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal, SmtQueryKind};
 
 // A known false object settles the conjunction even if another object's
 // reading is undefined (FR-124). The empty conjunction is true and defined.
+#[implements("FR-124-AC-8", "FR-124-AC-10")]
 fn terminal_conjunction(readings: impl IntoIterator<Item = (Term, Term)>) -> (Term, Term) {
     let mut holds = Vec::new();
     let mut defined = Vec::new();
@@ -262,6 +264,13 @@ impl Disjuncts {
 ///
 /// [`SmtEncodingRefusal`], with the code of FR-315's table, naming the
 /// construct and its locus; no script is written.
+#[implements(
+    "FR-315-AC-1",
+    "FR-315-AC-2",
+    "FR-315-AC-5",
+    "FR-315-AC-58",
+    "FR-315-AC-62"
+)]
 pub(crate) fn encode_smt_query(
     subject: &ModelSubject<'_>,
     item: SmtItem<'_>,
@@ -691,6 +700,7 @@ impl Query<'_, '_> {
         }
     }
 
+    #[implements("FR-315-AC-1", "FR-315-AC-2", "FR-315-AC-44")]
     fn script(&self) -> Result<Script, SmtEncodingRefusal> {
         let depth = super::admission::depth(self.kind);
         let mut script = Script::with_max_bytes(self.limits.max_script_bytes);
@@ -856,6 +866,7 @@ impl Query<'_, '_> {
     /// The copies at positions `0..=depth` are pairwise distinct: one
     /// assertion per pair `(j, k)`, `j < k`, `(not (and Q1 ... Qn))` with the
     /// field equalities of copy `k` with copy `j`, then the monitor states'.
+    #[implements("FR-315-AC-5")]
     fn assert_distinct(&self, script: &mut Script) -> Result<(), SmtEncodingRefusal> {
         let depth = super::admission::depth(self.kind);
         self.check_pairs(depth)?;
@@ -986,6 +997,7 @@ impl Query<'_, '_> {
     /// The disjuncts of the negated property at `position`, in FR-315's
     /// order: the violations, the atoms' definedness failures, the
     /// preconditions' failures, the postconditions' failures, and `P`'s.
+    #[implements("FR-315-AC-4", "FR-315-AC-58")]
     fn disjuncts_at(
         &self,
         position: u64,

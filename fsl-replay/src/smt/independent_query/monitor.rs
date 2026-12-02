@@ -10,6 +10,7 @@
 use filament_checked::model::temporal::{
     Activation, CheckedFormula, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
 };
+use ix_trace_rs::implements;
 
 use crate::certificate::automaton::{
     translate, translate_body, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
@@ -62,6 +63,7 @@ impl MonitorTable {
     /// [`Refusal::ItemTranslation`] when the translation does not
     /// build and [`Refusal::TooLarge`] when the monitor has more
     /// atoms or states than the encoding tabulates.
+    #[implements("FR-315-AC-5", "FR-315-AC-45")]
     pub fn of(
         clause: &CheckedTemporalClause,
         max_atoms: u64,
@@ -90,6 +92,7 @@ impl MonitorTable {
         Self::tabulate(automaton, max_atoms, max_states)
     }
 
+    #[implements("FR-315-AC-5", "FR-315-AC-45")]
     fn tabulate(
         automaton: PropertyAutomaton,
         max_atoms: u64,

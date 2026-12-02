@@ -22,6 +22,7 @@ use fsl_foundation::walk::{
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::source::CheckedNode;
 use fsl_semantics::source::NodeId;
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
@@ -61,6 +62,7 @@ impl Sym {
 }
 
 impl Drop for Sym {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         drop_children(self, |sym, out| {
             if let Self::Option { value, .. } = sym {
@@ -246,6 +248,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     ///
     /// [`SmtEncodingRefusal::Expression`] naming the first construct outside
     /// the fragment.
+    #[implements("FR-315-AC-4", "FR-315-AC-58")]
     pub(super) fn boolean(
         &mut self,
         node: CheckedNode<'_>,
@@ -263,6 +266,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     ///
     /// [`SmtEncodingRefusal::Refused`] naming the first construct outside
     /// the fragment.
+    #[implements("FR-315-AC-4")]
     pub(super) fn value(&mut self, node: CheckedNode<'_>) -> Result<Encoded, SmtEncodingRefusal> {
         self.encode(node)
     }

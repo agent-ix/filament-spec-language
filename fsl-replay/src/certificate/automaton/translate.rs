@@ -31,6 +31,7 @@
 //! of everything reachable, for a caller that needs the whole graph.
 
 use super::letter::CheckerGuard;
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::{
@@ -229,6 +230,7 @@ impl PropertyAutomaton {
     /// [`AutomatonError::KeyEncodingLimit`] when a past memory exceeds
     /// `max_key_bytes`, or [`AutomatonError::Invariant`] when a member has
     /// no source occurrence in the checked formula.
+    #[implements("FR-338-AC-7")]
     pub fn configuration(
         &self,
         state: StateId,
@@ -252,6 +254,7 @@ impl PropertyAutomaton {
     /// [`AutomatonError::UnknownState`] when `state` was not reached, or
     /// [`AutomatonError::KeyEncodingLimit`] when its canonical encoding is
     /// larger than `max_key_bytes`.
+    #[implements("FR-338-AC-7")]
     pub fn state_key(
         &self,
         state: StateId,
@@ -578,6 +581,7 @@ fn state_key_encoding_error(error: quire_canonical::Error, max_key_bytes: u64) -
     }
 }
 
+#[implements("FR-338-AC-6")]
 pub fn translate(
     clause: &CheckedTemporalClause,
     max_states: u64,
@@ -603,6 +607,7 @@ pub fn translate(
 /// # Errors
 ///
 /// As [`translate`].
+#[implements("FR-338-AC-6")]
 pub fn translate_counted(
     clause: &CheckedTemporalClause,
     max_states: u64,
@@ -682,6 +687,7 @@ pub fn translate_itself(
 /// # Errors
 ///
 /// As [`translate`].
+#[implements("FR-315-AC-5")]
 pub fn translate_body(
     body: &CheckedFormula,
     profile: TemporalProfile,
@@ -1208,6 +1214,7 @@ impl Translator {
 
     /// Project a reached engine configuration to FR-338's elementary
     /// configuration `[obligations, past, windows, acceptance]`.
+    #[implements("FR-338-AC-7")]
     fn configuration(
         &self,
         config: &Config,

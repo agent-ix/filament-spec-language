@@ -16,6 +16,7 @@
 //! when a query needs it, whether the copy is terminal, by FR-120's candidate
 //! post-states expanded as literals.
 
+use ix_trace_rs::implements;
 use std::ops::Not;
 use std::rc::Rc;
 
@@ -167,6 +168,7 @@ impl StepRelation {
     ///
     /// [`Refusal::OutOfFragment`] naming the first construct of an
     /// applicable clause outside the fragment.
+    #[implements("FR-315-AC-1")]
     pub(crate) fn build(
         subject: &SymbolicSubject<'_>,
         layout: &StateLayout,
@@ -264,6 +266,7 @@ impl CopyFacts {
         }
     }
 
+    #[implements("FR-315-AC-4")]
     fn read_each(
         subject: &SymbolicSubject<'_>,
         layout: &StateLayout,
@@ -645,6 +648,7 @@ impl<'a> Application<'_, 'a> {
     /// [`Refusal::FieldDomain`] for the first written field, in
     /// object and field order, with no finite domain, then
     /// [`Refusal::TooLarge`] for `candidates`.
+    #[implements("FR-315-AC-45")]
     fn candidates(
         &self,
         subject: &SymbolicSubject<'_>,

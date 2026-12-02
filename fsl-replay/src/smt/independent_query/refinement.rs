@@ -34,6 +34,7 @@
 //! a `_` argument; then the subject refusals; then `out-of-fragment` over the
 //! terms of the query.
 
+use ix_trace_rs::implements;
 use std::ops::Not;
 use std::rc::Rc;
 
@@ -73,6 +74,7 @@ fn out_of_fragment(clause: &str, form: &'static str) -> SmtEncodingRefusal {
 }
 
 /// The refinement `request` names.
+#[implements("FR-492-AC-13")]
 fn refinement_of<'p>(
     request: &RefinementCertificateRequest<'p>,
 ) -> Result<&'p CheckedRefinement, SmtEncodingRefusal> {
@@ -109,6 +111,13 @@ fn refinement_of<'p>(
 /// `out-of-fragment` for a mapping row, receiver or argument outside
 /// `QF_LIA`, the subject refusals of FR-315's table, or a fault when the
 /// request names no refinement of its package; no script is written.
+#[implements(
+    "FR-315-AC-6",
+    "FR-315-AC-53",
+    "FR-315-AC-54",
+    "FR-315-AC-55",
+    "FR-315-AC-56"
+)]
 pub(crate) fn encode_refinement_query(
     request: &RefinementCertificateRequest<'_>,
     kind: RefinementQueryKind,
@@ -436,6 +445,7 @@ impl Sides<'_, '_> {
     /// object type of the concrete model in ascending name order (FR-120's
     /// "Invariants" order), each over the concrete objects whose type
     /// conforms to its context in ascending reference-key order.
+    #[implements("FR-315-AC-53")]
     fn hypotheses(
         &self,
         package: &CheckedPackage,
@@ -484,6 +494,7 @@ impl Sides<'_, '_> {
 
     /// The negation of "`map(copy)` is defined and equals an abstract
     /// initial state".
+    #[implements("FR-315-AC-6")]
     fn initial_negation(&self, copy: &StateCopy) -> Result<Term, SmtEncodingRefusal> {
         let (abstract_, _) = self.abstract_;
         let mapped = self.map(copy)?;

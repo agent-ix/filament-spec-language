@@ -12,6 +12,7 @@
 //! literals in decimal with negatives as `(- n)`, and each command on its own
 //! line ending in a line feed.
 
+use ix_trace_rs::implements;
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Not;
@@ -484,6 +485,7 @@ enum Piece<'t> {
 }
 
 impl Drop for Term {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         drop_children(self, |term, out| term.take_operands(out));
     }
@@ -720,6 +722,7 @@ impl Script {
     }
 
     /// Whether the canonical closing command would exceed the byte limit.
+    #[implements("FR-315-AC-44")]
     pub(super) fn closing_command_exceeded(&self) -> bool {
         self.exceeded
             || u64::try_from(self.text.len().saturating_add("(check-sat)\n".len()))

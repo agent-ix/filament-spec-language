@@ -5,6 +5,7 @@
 //! `s<i>.<object>.<field>.present`.
 
 use filament_exact::{Integer, Value, ValueType};
+use ix_trace_rs::implements;
 use std::ops::Not;
 
 use super::script::{symbol, Script, Sort, Term};
@@ -184,6 +185,7 @@ impl StateLayout {
     /// field order, whose sort has no SMT form;
     /// [`Refusal::ConstantName`] for a name that cannot be
     /// printed.
+    #[implements("FR-315-AC-3")]
     pub(crate) fn of(subject: &SymbolicSubject<'_>) -> Result<Self, SmtEncodingRefusal> {
         // Names first, then sorts, in the order of FR-315's refusal table.
         for object in &subject.objects {
@@ -296,6 +298,7 @@ impl StateLayout {
     ///
     /// [`Refusal::ItemForm`] when an initial value is of no
     /// supported sort.
+    #[implements("FR-315-AC-1")]
     pub(crate) fn initial(
         &self,
         copy: &StateCopy,

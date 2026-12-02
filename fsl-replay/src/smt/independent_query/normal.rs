@@ -26,6 +26,7 @@
 //!   `(- t)`, `(* 1 t)` is `t`, `(* 0 t)` is 0 and `(- (- t))` is `t`;
 //! - `mod` of two literals is SMT-LIB's Euclidean remainder, in `[0, |n|)`.
 
+use ix_trace_rs::implements;
 use std::convert::Infallible;
 
 use filament_exact::{Integer, NonZeroInteger};
@@ -39,6 +40,7 @@ impl Term {
     /// The rewriting runs bottom up on the fold's heap stack, so a term of
     /// any depth normalizes on a small fixed native stack.
     #[must_use]
+    #[implements("FR-315-AC-56", "FR-315-AC-57")]
     pub(super) fn normal(self) -> Self {
         let Ok(normal) = fold(&mut Normalizing, self);
         normal
