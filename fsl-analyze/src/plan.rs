@@ -473,6 +473,7 @@ fn execution_order(plan: &VerificationPlan) -> Result<Vec<usize>, StageFailure<P
     Ok(order)
 }
 
+#[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
 fn claim(package: &CheckedPackage, node: &VerificationPlanNode) -> Option<OccurrenceKey> {
     let requested = serde_json::to_value(&node.claim.node).ok()?;
     let requested_role = serde_json::to_value(&node.claim.occurrence.role).ok()?;

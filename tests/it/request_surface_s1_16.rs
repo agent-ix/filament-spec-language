@@ -97,7 +97,9 @@ fn run_with_model(
     for (name, member) in members {
         request[name] = member;
     }
-    if request["model_based_test"]["initial"].is_string() {
+    if request["model_based_test"]["initial"].is_string()
+        || request["verification_plan"]["initial"].is_string()
+    {
         let snapshot_path = directory.path().join("spine-snapshot.json");
         let bytes = std::fs::read(&snapshot_path).expect("the spine snapshot exists");
         let mut snapshot: Value = serde_json::from_slice(&bytes).expect("a JSON snapshot");
@@ -123,10 +125,14 @@ fn run_with_library(unit: &str, library: &str, member: (&str, Value)) -> (u8, Va
     spine::write(directory.path(), Case::Healthy).unwrap();
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
     std::fs::write(directory.path().join("library.native"), library).unwrap();
+    let mut app_source = source("unit.native");
+    app_source["identity"] = json!("app");
+    let mut lib_source = source("library.native");
+    lib_source["identity"] = json!("lib");
     let mut request = json!({
         "models":[{"format":"semantic-ir/2.0.0","source":source("spine-model.semantic-ir.json")}],
-        "program":{"source":source("unit.native")},
-        "libraries":[{"identity":"test/lib","source":source("library.native")}]
+            "program":{"source":app_source},
+            "libraries":[{"identity":"lib","source":lib_source}]
     });
     request[member.0] = member.1;
     write_request(
@@ -1473,37 +1479,43 @@ fn model_based_test_request_rules() {
 #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-29", "FSpec-FR-190-AC-48")]
 #[trace("FSpec-TC-1600", "FSpec-FR-192-AC-13")]
 fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_testing() {
-    let library = format!(
-        "{}predicate Nonneg using v (x: Int[0, 3]): Boolean {{ x >= 0 }}\n",
-        MODEL_HEADER
-    );
+    let library = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.model.complete/v1\";\n\
+        predicate Nonneg using v (q: Int[0, 3]): Boolean { q >= 0 }\n";
     let unit = format!(
-        "{}\
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         import \"lib\" as l;\n\
+         type Counts = Int[0, 3];\n\
          verify Release using v {{\n\
-           check tested claim l::Nonneg method model_based_test domain Config::ConfigVersion bound 20;\n\
-         }}\n",
-        MODEL_HEADER.replace(
-            "model Config = \"example/config-version\";",
-            "import \"test/lib\" as l;\nmodel Config = \"example/config-version\";"
-        )
+           check libraryCheck claim l::Nonneg method model_based_test domain Counts bound 20;\n\
+         }}\n"
     );
     let (exit, emitted) = run_with_library(
         &unit,
         &library,
         (
             "verification_plan",
-            json!({"plan":"Release","emit":true,"execute":false}),
+            json!({"plan":"Release","emit":true,"execute":true,"initial":"spine-snapshot.json",
+                "seed":7,"max_trace_length":8}),
         ),
     );
     assert_eq!(exit, 0, "{emitted}");
-    let node_id = emitted["verification_plan"]["document"]["nodes"][0]["claim"]["node"].clone();
+    let document = &emitted["verification_plan"]["document"];
+    assert_eq!(document["package"], "app", "{emitted}");
+    let node_id = document["nodes"][0]["claim"]["node"].clone();
     assert!(node_id.is_object(), "{emitted}");
+    assert_eq!(node_id["package"], "lib", "{emitted}");
+    let plan_run = &emitted["verification_plan"]["dispositions"]["libraryCheck"];
+    assert_eq!(plan_run["status"], "tested", "{emitted}");
+    assert_eq!(plan_run["result"]["package"], "app", "{emitted}");
+    assert_eq!(plan_run["result"]["clause"]["package"], "lib", "{emitted}");
 
     let (exit, direct) = run_with_library(
-        &MODEL_HEADER.replace(
-            "model Config = \"example/config-version\";",
-            "import \"test/lib\" as l;\nmodel Config = \"example/config-version\";",
-        ),
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         import \"lib\" as l;\n\
+         type Counts = Int[0, 3];\n",
         &library,
         (
             "model_based_test",
@@ -1512,16 +1524,21 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
     );
     assert_eq!(exit, 0, "{direct}");
     assert_eq!(direct["model_based_test"]["result"], "tested", "{direct}");
+    assert_eq!(direct["model_based_test"]["package"], "app", "{direct}");
+    assert_eq!(
+        direct["model_based_test"]["clause"]["package"], "lib",
+        "{direct}"
+    );
 
     let (exit, refusal) = run_with_library(
-        &MODEL_HEADER.replace(
-            "model Config = \"example/config-version\";",
-            "import \"test/lib\" as l;\nmodel Config = \"example/config-version\";",
-        ),
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         import \"lib\" as l;\n\
+         type Counts = Int[0, 3];\n",
         &library,
         (
             "model_based_test",
-            json!({"clause":{"package":"test/lib","path":[],"ordinal":0},
+            json!({"clause":{"package":"lib","path":[],"ordinal":0},
                 "seed":7,"max_cases":20}),
         ),
     );
@@ -1547,13 +1564,17 @@ fn qsl3967_model_based_plan_operation_anchor_emits_the_frame_node_for_direct_sel
         true,
         vec![(
             "verification_plan",
-            json!({"plan":"Release","emit":true,"execute":false}),
+            json!({"plan":"Release","emit":true,"execute":true,
+                "initial":"spine-snapshot.json","seed":7,"max_trace_length":8}),
         )],
         Some(&model),
     );
-    assert_eq!(exit, 0, "{emitted}");
+    assert_eq!(exit, 21, "{emitted}");
     let node_id = emitted["verification_plan"]["document"]["nodes"][0]["claim"]["node"].clone();
     assert!(node_id.is_object(), "{emitted}");
+    let planned = &emitted["verification_plan"]["dispositions"]["tested"];
+    assert_eq!(planned["status"], "unsupported", "{emitted}");
+    assert_frame_diagnostic(&planned["result"]);
 
     let (exit, direct) = run_with_model(
         &format!(
@@ -1567,7 +1588,19 @@ fn qsl3967_model_based_plan_operation_anchor_emits_the_frame_node_for_direct_sel
         )],
         Some(&model),
     );
-    assert_ne!(exit, 20, "an eligible frame selector is resolved: {direct}");
+    assert_eq!(exit, 21, "{direct}");
+    assert_frame_diagnostic(&direct["model_based_test"]);
+}
+
+fn assert_frame_diagnostic(record: &Value) {
+    assert_eq!(record["result"], "unsupported", "{record}");
+    assert!(record.get("cause").is_none(), "{record}");
+    let expected = br#"{"cause":"unsupported-requested-capability","code":"unsupported_projection","detail":{"form":"frame","kind":"operation-contract","reason":"no-contract-level-reading"}}"#;
+    assert_eq!(
+        fsl_foundation::canonical_json::encode(&record["diagnostic"]).expect("canonical JSON"),
+        expected,
+        "{record}"
+    );
 }
 
 /// A state clause's initial snapshot holding a population marked incomplete
