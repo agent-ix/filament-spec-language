@@ -25,8 +25,8 @@ profile w = "filament.temporal.timestamped-event.finite-window/v1";
 record Reading { level: Int[0, 9]; }
 temporal Reaches using i over (r: Reading) clock "steps" on origin { always eventually holds(r.level = 2) }
 temporal Bounded using e over (r: Reading) clock "steps" on origin { eventually[0,2] holds(r.level = 2) }
-temporal Window using w over (r: Reading) clock "ms" on origin { eventually[0,5] holds(r.level > 0) }
-temporal Monitor using w over (r: Reading) clock "ms" on each (q: Reading) { always[0,2] holds(r.level > 0) }
+temporal Window using w over (r: Reading) clock "plant-ms" on origin { eventually[0,5] holds(r.level > 0) }
+temporal Monitor using w over (r: Reading) clock "plant-ms" on each (q: Reading) { always[0,2] holds(r.level > 0) }
 "#;
 
 fn sample(level: u8) -> DocumentRef {
@@ -66,9 +66,9 @@ fn timestamped(stamped: &[(u64, u8)], closed: bool) -> TraceInput {
         window: Box::new(TimestampedWindow {
             binding: Some(TraceBinding {
                 profile: STAMPED.to_owned(),
-                clock_name: "ms".to_owned(),
+                clock_name: "plant-ms".to_owned(),
                 parameters: ClockConfiguration::TimestampedEvent {
-                    timestamp_unit: "ms".to_owned(),
+                    timestamp_unit: "ms".into(),
                 },
             }),
             authoritative_origin: true,
@@ -84,13 +84,13 @@ fn evaluate(name: &str, trace: TraceInput, work_units: u64) -> ClauseRunReport {
         (
             "steps".to_owned(),
             ClockConfiguration::EventPosition {
-                sequence_authority: "events".to_owned(),
+                sequence_authority: "events".into(),
             },
         ),
         (
-            "ms".to_owned(),
+            "plant-ms".to_owned(),
             ClockConfiguration::TimestampedEvent {
-                timestamp_unit: "ms".to_owned(),
+                timestamp_unit: "ms".into(),
             },
         ),
     ]))
@@ -115,7 +115,7 @@ fn evaluate(name: &str, trace: TraceInput, work_units: u64) -> ClauseRunReport {
         observation_limits: Default::default(),
         accounting: ScalarLimits {
             work_units,
-            ..ScalarLimits::default()
+            ..crate::world::AMPLE
         },
         clocks,
     })
