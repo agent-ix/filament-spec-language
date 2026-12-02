@@ -880,7 +880,7 @@ fn an_elapsed_read_over_an_untimed_plan_refuses_missing_name() {
 #[trace("FSpec-TC-1963", "FSpec-FR-810-AC-4")]
 #[trace("FSpec-TC-1964", "FSpec-FR-810-AC-5")]
 #[trace("FSpec-TC-1965", "FSpec-FR-810-AC-6")]
-#[ignore = "QSL-2794 follow-up: O1 now has FSpec's finite bound, but planning returns incomplete at accounting.work_units=1,000,000 after one state; resolve planner accounting/search behavior"]
+#[ignore = "QSL-2794 pending #4630: O1's IR-main diagnostic overlay does not compile at PendingTypeEnvironment and ClockPlaceReference compatibility sites; rerun after #4630"]
 fn the_six_reference_planning_examples_plan_as_specified() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/planning");
     let decimal =
