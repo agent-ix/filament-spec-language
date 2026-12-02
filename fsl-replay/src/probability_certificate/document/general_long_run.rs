@@ -1290,7 +1290,7 @@ mod tests {
         document.ranking = vec![(first.clone(), 1)];
         document.policy = vec![LongRunPolicyRow {
             state: first,
-            choice: LongRunPolicyChoice::Reset,
+            choice: LongRunPolicyChoice::Deterministic(ProductAction::Reset),
         }];
         let bytes =
             write_general_long_run_reset_probability_certificate(&document, 2, limits(), &cancel)

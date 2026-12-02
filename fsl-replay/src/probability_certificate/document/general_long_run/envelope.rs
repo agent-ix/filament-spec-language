@@ -818,9 +818,6 @@ fn wire_policy(
                 }
                 crate::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
             }
-            LongRunPolicyChoice::Reset | LongRunPolicyChoice::RandomizedReset(_) => {
-                return Err(ProbabilityDocumentError::MalformedMember("policy"));
-            }
         };
         let bytes = choice.to_bytes(cx.limits, cx.cancel)?;
         cx.reserve(bytes.len())?;

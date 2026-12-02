@@ -319,7 +319,9 @@ fn reset(
         let selected = policy_action(&process, self::state(&process, state)?, &solution.policy)
             .ok_or(ProbabilityDocumentError::Malformed)?;
         let choice = match selected {
-            ProductAction::Reset => LongRunPolicyChoice::Reset,
+            ProductAction::Reset => {
+                LongRunPolicyChoice::Deterministic(fsl_replay::ProductAction::Reset)
+            }
             other => LongRunPolicyChoice::Deterministic(action(
                 system,
                 &part.source,

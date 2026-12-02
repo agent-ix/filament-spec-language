@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The existing General envelope in its exact conditional-reset proof role.
 
-use super::super::super::long_run::LongRunResetAction;
 use super::super::super::scheduler_choice::{Alternative, Randomized};
 use super::*;
 
@@ -111,18 +110,16 @@ pub fn write_general_long_run_reset_probability_certificate(
     write_role(document, limits, cancel, Some(root_count))
 }
 
-fn atom(
-    bytes: &[u8],
-    cx: &mut Context<'_>,
-) -> Result<LongRunResetAction, ProbabilityDocumentError> {
+#[implements("FSpec-FR-725-AC-15")]
+fn atom(bytes: &[u8], cx: &mut Context<'_>) -> Result<ProductAction, ProbabilityDocumentError> {
     cx.work(bytes.len())?;
     if serde_json::from_slice::<ResetChoice>(bytes).is_ok() {
-        return Ok(LongRunResetAction::Reset);
+        return Ok(ProductAction::Reset);
     }
     let action = ProductAction::parse(bytes)
         .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
     admit_action(&action, cx)?;
-    Ok(LongRunResetAction::Action(action))
+    Ok(action)
 }
 
 #[implements("FSpec-FR-725-AC-15")]
@@ -133,10 +130,7 @@ pub(super) fn read_choice(
     cx.work(bytes.len())?;
     if bytes.first() == Some(&b'[') || serde_json::from_slice::<ResetChoice>(bytes).is_ok() {
         let action = atom(bytes, cx)?;
-        return Ok(match action {
-            LongRunResetAction::Action(action) => LongRunPolicyChoice::Deterministic(action),
-            LongRunResetAction::Reset => LongRunPolicyChoice::Reset,
-        });
+        return Ok(LongRunPolicyChoice::Deterministic(action));
     }
     let wire: Randomized = serde_json::from_slice(bytes)
         .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
@@ -168,23 +162,7 @@ pub(super) fn read_choice(
     if total != super::super::super::rational(1) {
         return Err(ProbabilityDocumentError::MalformedMember("policy"));
     }
-    if choices
-        .iter()
-        .any(|(action, _)| matches!(action, LongRunResetAction::Reset))
-    {
-        Ok(LongRunPolicyChoice::RandomizedReset(choices))
-    } else {
-        let ordinary = choices
-            .into_iter()
-            .map(|(action, probability)| match action {
-                LongRunResetAction::Action(action) => Ok((action, probability)),
-                LongRunResetAction::Reset => {
-                    Err(ProbabilityDocumentError::MalformedMember("policy"))
-                }
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(LongRunPolicyChoice::Randomized(ordinary))
-    }
+    Ok(LongRunPolicyChoice::Randomized(choices))
 }
 
 fn raw(bytes: Vec<u8>) -> Result<Box<RawValue>, ProbabilityDocumentError> {
@@ -195,12 +173,12 @@ fn raw(bytes: Vec<u8>) -> Result<Box<RawValue>, ProbabilityDocumentError> {
 
 #[implements("FSpec-FR-725-AC-15")]
 fn atom_bytes(
-    action: &LongRunResetAction,
+    action: &ProductAction,
     cx: &mut Context<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     match action {
-        LongRunResetAction::Reset => canonical(&ResetChoice::Reset, cx.limits.bytes),
-        LongRunResetAction::Action(action) => {
+        ProductAction::Reset => canonical(&ResetChoice::Reset, cx.limits.bytes),
+        action => {
             admit_action(action, cx)?;
             action
                 .to_bytes()
@@ -219,14 +197,8 @@ pub(super) fn wire_policy(
     for row in rows {
         cx.work(1)?;
         let bytes = match &row.choice {
-            LongRunPolicyChoice::Reset => canonical(&ResetChoice::Reset, cx.limits.bytes)?,
-            LongRunPolicyChoice::RandomizedReset(distribution) => {
-                if !distribution
-                    .iter()
-                    .any(|(action, _)| matches!(action, LongRunResetAction::Reset))
-                {
-                    return Err(ProbabilityDocumentError::MalformedMember("policy"));
-                }
+            LongRunPolicyChoice::Deterministic(action) => atom_bytes(action, cx)?,
+            LongRunPolicyChoice::Randomized(distribution) => {
                 cx.rows(distribution.len())?;
                 cx.reserve(distribution.len().saturating_mul(256))?;
                 let mut choices = Vec::with_capacity(distribution.len());
@@ -244,19 +216,10 @@ pub(super) fn wire_policy(
                     cx.limits.bytes,
                 )?
             }
-            LongRunPolicyChoice::Deterministic(action) => {
-                admit_action(action, cx)?;
-                crate::ProbabilisticSchedulerChoice::Deterministic(action.clone())
-                    .to_bytes(cx.limits, cx.cancel)?
-            }
-            LongRunPolicyChoice::Randomized(distribution) => {
-                for (action, _) in distribution {
-                    admit_action(action, cx)?;
-                }
-                crate::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
-                    .to_bytes(cx.limits, cx.cancel)?
-            }
         };
+        if matches!(row.choice, LongRunPolicyChoice::Randomized(_)) {
+            read_choice(&bytes, cx)?;
+        }
         cx.reserve(bytes.len())?;
         result.push(long_run::WirePolicy {
             state: URL_SAFE_NO_PAD.encode(row.state.as_bytes()),
@@ -273,7 +236,7 @@ mod tests {
 
     #[trace("FSpec-FR-412-AC-43", "FSpec-FR-725-AC-15")]
     #[test]
-    fn fair_reset_policy_keeps_ordinary_and_reset_mixtures_distinct() {
+    fn fair_reset_policy_round_trips_original_and_reset_action_support() {
         let limits = crate::probability_certificate::document::tests::limits();
         let cancel = Cancel::new();
         let mut meter = limits.accounting_meter(&cancel);
@@ -292,9 +255,9 @@ mod tests {
                 (ProductAction::IdleDelay, half.clone()),
                 (ProductAction::IdleObserve, half.clone()),
             ]),
-            LongRunPolicyChoice::RandomizedReset(vec![
-                (LongRunResetAction::Reset, half.clone()),
-                (LongRunResetAction::Action(ProductAction::IdleDelay), half),
+            LongRunPolicyChoice::Randomized(vec![
+                (ProductAction::Reset, half.clone()),
+                (ProductAction::IdleDelay, half),
             ]),
         ] {
             let rows = vec![LongRunPolicyRow {
@@ -309,6 +272,10 @@ mod tests {
             cx.reset_fair = false;
             assert!(matches!(
                 read_choice(wire[0].choice.get().as_bytes(), &mut cx),
+                Err(ProbabilityDocumentError::MalformedMember("policy"))
+            ));
+            assert!(matches!(
+                wire_policy(&rows, &mut cx),
                 Err(ProbabilityDocumentError::MalformedMember("policy"))
             ));
             cx.reset_fair = true;
@@ -337,10 +304,6 @@ mod tests {
                 (ProductAction::Reset, half.clone()),
                 (ProductAction::IdleObserve, half.clone()),
             ]),
-            LongRunPolicyChoice::RandomizedReset(vec![
-                (LongRunResetAction::Reset, half.clone()),
-                (LongRunResetAction::Action(ProductAction::Reset), half),
-            ]),
         ] {
             let rows = [LongRunPolicyRow {
                 state: ProbabilityProductKey::from_canonical_bytes(b"[]".to_vec()),
@@ -350,10 +313,27 @@ mod tests {
                 super::super::wire_policy(&rows, &mut cx),
                 Err(ProbabilityDocumentError::MalformedMember("policy"))
             ));
+            let wire = wire_policy(&rows, &mut cx).unwrap();
+            assert_eq!(
+                read_choice(wire[0].choice.get().as_bytes(), &mut cx).unwrap(),
+                rows[0].choice
+            );
+            let source_alias = ProductAction::Reset.to_bytes().unwrap();
             assert!(matches!(
-                wire_policy(&rows, &mut cx),
+                read_choice(&source_alias, &mut cx),
                 Err(ProbabilityDocumentError::MalformedMember("policy"))
             ));
+            let mut value: serde_json::Value = serde_json::from_str(wire[0].choice.get()).unwrap();
+            if value["type"] == "randomized" {
+                value["choices"][0]["choice"] = serde_json::json!(["reset"]);
+                let alias = canonical(&value, limits.bytes).unwrap();
+                assert!(matches!(
+                    read_choice(&alias, &mut cx),
+                    Err(ProbabilityDocumentError::MalformedMember("policy"))
+                ));
+            } else {
+                assert_eq!(value, serde_json::json!({"type":"reset"}));
+            }
         }
     }
 }

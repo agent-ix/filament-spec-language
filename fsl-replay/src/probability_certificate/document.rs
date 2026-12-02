@@ -79,7 +79,7 @@ pub use long_run::{
     read_long_run_probability_certificate, read_weighted_long_run_probability_certificate,
     write_long_run_probability_certificate, write_weighted_long_run_probability_certificate,
     LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
-    LongRunProbabilityDocument, LongRunResetAction, WeightedLongRunProbabilityDocument,
+    LongRunProbabilityDocument, WeightedLongRunProbabilityDocument,
 };
 pub use refutation::SubsystemBoundKind;
 mod timed;

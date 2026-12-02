@@ -3,7 +3,7 @@
 
 use super::super::*;
 use crate::{
-    ExactProbabilityValue, GeneralLongRunDocument, LongRunResetAction, ProbabilityCertificatePart,
+    ExactProbabilityValue, GeneralLongRunDocument, ProbabilityCertificatePart,
     ProbabilityConditional,
 };
 use ix_trace_rs::implements;
@@ -471,26 +471,20 @@ impl ResetProof<'_> {
                 .get(&selected.state)
                 .ok_or(Error::MalformedMember("policy"))?;
             let count = match &selected.choice {
-                LongRunPolicyChoice::Deterministic(_) | LongRunPolicyChoice::Reset => 1,
+                LongRunPolicyChoice::Deterministic(_) => 1,
                 LongRunPolicyChoice::Randomized(distribution) => distribution.len(),
-                LongRunPolicyChoice::RandomizedReset(distribution) => distribution.len(),
             };
             budget.retain(count.saturating_mul(256))?;
             let choices: Vec<(Option<&ProductAction>, Rational)> = match &selected.choice {
-                LongRunPolicyChoice::Deterministic(action) => vec![(Some(action), one())],
-                LongRunPolicyChoice::Reset => vec![(None, one())],
+                LongRunPolicyChoice::Deterministic(action) => vec![(
+                    (!matches!(action, ProductAction::Reset)).then_some(action),
+                    one(),
+                )],
                 LongRunPolicyChoice::Randomized(distribution) => distribution
-                    .iter()
-                    .map(|(action, weight)| (Some(action), weight.clone()))
-                    .collect(),
-                LongRunPolicyChoice::RandomizedReset(distribution) => distribution
                     .iter()
                     .map(|(action, weight)| {
                         (
-                            match action {
-                                LongRunResetAction::Action(action) => Some(action),
-                                LongRunResetAction::Reset => None,
-                            },
+                            (!matches!(action, ProductAction::Reset)).then_some(action),
                             weight.clone(),
                         )
                     })
@@ -1335,7 +1329,10 @@ mod tests {
         );
         assert!(
             matches!(
-                run(half.clone(), LongRunPolicyChoice::Reset),
+                run(
+                    half.clone(),
+                    LongRunPolicyChoice::Deterministic(ProductAction::Reset)
+                ),
                 Some(ProbabilityCertificateRejection {
                     rule: ProbabilityCertificateRule::RankBroken,
                     ..
