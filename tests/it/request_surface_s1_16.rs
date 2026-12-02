@@ -1482,11 +1482,13 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
     let library = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.model.complete/v1\";\n\
         predicate Nonneg using v (q: Int[0, 3]): Boolean { q >= 0 }\n";
+    let app_header = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.model.complete/v1\";\n\
+        import \"lib\" as l;\n\
+        model Config = \"example/config-version\";\n\
+        type Counts = Int[0, 3];\n";
     let unit = format!(
-        "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.model.complete/v1\";\n\
-         import \"lib\" as l;\n\
-         type Counts = Int[0, 3];\n\
+        "{app_header}\
          verify Release using v {{\n\
            check libraryCheck claim l::Nonneg method model_based_test domain Counts bound 20;\n\
          }}\n"
@@ -1520,10 +1522,7 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
     assert_eq!(plan_run["result"]["clause"]["package"], "lib", "{emitted}");
 
     let (exit, direct) = run_with_library(
-        "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.model.complete/v1\";\n\
-         import \"lib\" as l;\n\
-         type Counts = Int[0, 3];\n",
+        app_header,
         &library,
         (
             "model_based_test",
@@ -1539,10 +1538,7 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
     );
 
     let (exit, refusal) = run_with_library(
-        "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.model.complete/v1\";\n\
-         import \"lib\" as l;\n\
-         type Counts = Int[0, 3];\n",
+        app_header,
         &library,
         (
             "model_based_test",
