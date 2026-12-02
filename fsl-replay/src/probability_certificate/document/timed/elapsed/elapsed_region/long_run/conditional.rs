@@ -548,6 +548,102 @@ impl ResetProof<'_> {
     }
 }
 
+/// Add only actual Waiting positions whose physical end was proved on the
+/// complete original graph. FR-416's time-lock end freezes that position;
+/// it neither consumes a future argument draw nor forces that end to occur.
+#[implements("FR-196-AC-16", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn add_waiting_end(
+    graph: &SourceGraph,
+    locks: &BTreeSet<ProbabilityProductKey>,
+    key: &ProbabilityProductKey,
+    resettable: &mut BTreeSet<ProbabilityProductKey>,
+    budget: &mut Budget<'_>,
+) -> Result<(), Error> {
+    budget.work(1)?;
+    let node = graph.nodes.get(key).ok_or_else(unavailable)?;
+    if !locks.contains(key)
+        || !matches!(
+            node.activation.as_ref(),
+            Some((_, ActivationPhase::Waiting))
+        )
+        || node.pending.is_some()
+        || !matches!(
+            node.control,
+            GeneralLongRunControl::Ready { .. } | GeneralLongRunControl::Tied { .. }
+        )
+        || resettable.contains(key)
+    {
+        return Ok(());
+    }
+    budget.retain(key.as_bytes().len().saturating_add(128))?;
+    resettable.insert(key.clone());
+    Ok(())
+}
+
+/// Roots and positive observed-post edges authenticate positions. Tied alone
+/// is insufficient: neutral due-set bookkeeping can create that control too.
+#[implements("FR-196-AC-16", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn add_actual_waiting_ends(
+    graph: &SourceGraph,
+    scheduler: &ProbScheduler,
+    locks: &BTreeSet<ProbabilityProductKey>,
+    resettable: &mut BTreeSet<ProbabilityProductKey>,
+    budget: &mut Budget<'_>,
+) -> Result<(), Error> {
+    if !matches!(scheduler, ProbScheduler::Every) {
+        return Ok(());
+    }
+    for (_, key, _) in &graph.roots {
+        budget.work(1)?;
+        if matches!(
+            graph.nodes.get(key).ok_or_else(unavailable)?.control,
+            GeneralLongRunControl::Ready { .. }
+        ) {
+            add_waiting_end(graph, locks, key, resettable, budget)?;
+        }
+    }
+    for node in graph.nodes.values() {
+        budget.work(1)?;
+        for action in &node.actions {
+            budget.work(1)?;
+            if !action.observed {
+                continue;
+            }
+            for (target, probability) in &action.successors {
+                budget.work(1)?;
+                if probability > &zero() {
+                    add_waiting_end(graph, locks, target, resettable, budget)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Divergent never-activation components retain their existing eligibility.
+/// Every may also end at a proved physical lock at an actual Waiting position.
+/// The allocation of such stopping under a workload remains unestablished.
+#[implements("FR-196-AC-16", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn resettable_waiting(
+    graph: &SourceGraph,
+    timed: &TimedSystem<'_, '_>,
+    original: &CheckedProbabilisticClaim,
+    scale: u64,
+    budget: &mut Budget<'_>,
+) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
+    let waiting = phase_graph(graph, timed, false, budget)?;
+    let mut resettable = BTreeSet::new();
+    // Accounting-only recurrence supplies no physical never-activation proof.
+    for component in waiting.accepting_components(timed, original, scale, budget)? {
+        resettable.extend(component.keys);
+    }
+    if matches!(original.scheduler, ProbScheduler::Every) {
+        let locks = graph.physical_lock_keys(timed, scale, budget)?;
+        add_actual_waiting_ends(graph, &original.scheduler, &locks, &mut resettable, budget)?;
+    }
+    Ok(resettable)
+}
+
 /// Check the abstract active-history envelope and the proper reset optimum;
 /// no separately optimized numerator/denominator ratio is accepted here.
 #[implements(
@@ -651,14 +747,7 @@ pub(super) fn check(
     if !reset.certificate.predicate_states.is_empty() {
         return Err(Error::MalformedMember("predicate_states"));
     }
-    let waiting = phase_graph(graph, timed, false, budget)?;
-    let mut resettable = BTreeSet::new();
-    // General accounting-only recurrence never establishes a physical
-    // never-activation behavior. These components retain original fairness,
-    // positive elapsed flow and actual source observations.
-    for component in waiting.accepting_components(timed, original, offered.scale, budget)? {
-        resettable.extend(component.keys);
-    }
+    let resettable = resettable_waiting(graph, timed, original, offered.scale, budget)?;
     let rows = waiting_rows(graph, &can_activate, &resettable, root_count, budget)?;
     coverage(
         rows.keys(),
@@ -1034,6 +1123,330 @@ mod tests {
             .unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
         enumerate_every_free(&timed, claim, 1, &[1], budget).unwrap()
+    }
+
+    #[trace("FR-196-AC-16", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_waiting_lock_end_is_optional_at_an_original_observed_position() {
+        let world =
+            crate::timed_world::general_waiting_lock_world(">= rational(3,4)", "<= rational(3,4)");
+        let system = world.system();
+        let original = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Lower")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let cancel = filament_exact::Cancel::new();
+        let limits = crate::ProbabilityDocumentLimits::for_exact(
+            &crate::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
+        let graph = enumerate_every(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
+        assert_eq!(
+            graph.roots.len(),
+            1,
+            "the half branches are one stochastic root"
+        );
+        let half = Rational::new(Integer::from(1_u64), Integer::from(2_u64)).unwrap();
+        assert!(graph
+            .nodes
+            .values()
+            .flat_map(|node| &node.actions)
+            .any(|action| action.successors.len() == 2
+                && action
+                    .successors
+                    .iter()
+                    .all(|(_, probability)| probability == &half)));
+        let locks = graph
+            .physical_lock_keys(&timed, grid.scale, &mut budget)
+            .unwrap();
+        let waiting = graph
+            .nodes
+            .iter()
+            .filter(|(key, node)| {
+                locks.contains(*key)
+                    && !active(node)
+                    && node.pending.is_none()
+                    && matches!(node.control, GeneralLongRunControl::Ready { .. })
+            })
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            waiting.len(),
+            1,
+            "the independent source proves the bounded Waiting branch"
+        );
+        let waiting = &waiting[0];
+        assert!(
+            !locks.contains(&graph.roots[0].1),
+            "the other branch has a divergent idle continuation"
+        );
+        assert!(
+            !graph.nodes[waiting].actions.is_empty(),
+            "ending does not require a local dead end"
+        );
+        let targets = graph
+            .nodes
+            .iter()
+            .filter(|(_, node)| active(node))
+            .map(|(key, _)| key.clone())
+            .collect();
+        let can_activate = predecessors(&graph, targets, &mut budget).unwrap();
+        assert!(
+            can_activate.contains(waiting),
+            "the continuing finite activation remains reachable"
+        );
+        let resettable =
+            resettable_waiting(&graph, &timed, original, grid.scale, &mut budget).unwrap();
+        assert!(resettable.contains(waiting));
+        assert!(resettable.iter().all(|key| !active(&graph.nodes[key])));
+        let rows = waiting_rows(&graph, &can_activate, &resettable, 1, &mut budget).unwrap();
+        let key = root_key(waiting, 0, 1, &mut budget).unwrap();
+        assert_eq!(&key, waiting, "single-root source octets are unchanged");
+        assert!(
+            rows[&key].reset && !rows[&key].forced,
+            "the lock adds an optional reset alongside its original activation actions"
+        );
+        assert_eq!(rows[&key].initial, &graph.roots[0].1);
+        assert_eq!(rows[&key].root, graph.roots[0].0);
+    }
+
+    #[trace("FR-196-AC-16", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_waiting_end_requires_actual_positive_observation_without_pending_draw() {
+        let world =
+            crate::timed_world::general_waiting_lock_world(">= rational(3,4)", "<= rational(3,4)");
+        let system = world.system();
+        let original = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Lower")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let cancel = filament_exact::Cancel::new();
+        let limits = crate::ProbabilityDocumentLimits::for_exact(
+            &crate::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
+        let mut graph =
+            enumerate_every(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
+        let locks = graph
+            .physical_lock_keys(&timed, grid.scale, &mut budget)
+            .unwrap();
+        let waiting = graph
+            .nodes
+            .iter()
+            .find(|(key, node)| {
+                locks.contains(*key)
+                    && !active(node)
+                    && node.pending.is_none()
+                    && matches!(node.control, GeneralLongRunControl::Ready { .. })
+            })
+            .unwrap()
+            .0
+            .clone();
+        let mut ends = BTreeSet::new();
+        add_actual_waiting_ends(&graph, &original.scheduler, &locks, &mut ends, &mut budget)
+            .unwrap();
+        assert!(ends.contains(&waiting));
+        ends.clear();
+        add_actual_waiting_ends(
+            &graph,
+            &original.scheduler,
+            &BTreeSet::new(),
+            &mut ends,
+            &mut budget,
+        )
+        .unwrap();
+        assert!(
+            ends.is_empty(),
+            "actual provenance alone is not a lock proof"
+        );
+        // Keep the independently proved physical fact, and exercise only the
+        // receipt's observation/control prerequisites with private source data.
+        for node in graph.nodes.values_mut() {
+            for action in &mut node.actions {
+                if action
+                    .successors
+                    .iter()
+                    .any(|(target, _)| target == &waiting)
+                {
+                    action.observed = false;
+                }
+            }
+        }
+        let fire = graph
+            .nodes
+            .iter()
+            .find(|(_, node)| matches!(node.control, GeneralLongRunControl::Fire { .. }))
+            .unwrap()
+            .0
+            .clone();
+        let operation = graph
+            .nodes
+            .values()
+            .find_map(|node| match &node.control {
+                GeneralLongRunControl::Operation { identity, .. } => Some(identity.clone()),
+                _ => None,
+            })
+            .unwrap();
+        graph.nodes.get_mut(&waiting).unwrap().control = GeneralLongRunControl::Tied {
+            held: false,
+            fire: fire.clone(),
+            remaining: vec![(*operation).clone()],
+        };
+        ends.clear();
+        add_actual_waiting_ends(&graph, &original.scheduler, &locks, &mut ends, &mut budget)
+            .unwrap();
+        assert!(
+            !ends.contains(&waiting),
+            "a Tied reached by bookkeeping alone is not an actual position"
+        );
+        let incoming = graph
+            .nodes
+            .iter()
+            .find_map(|(key, node)| {
+                node.actions
+                    .iter()
+                    .enumerate()
+                    .find(|(_, action)| {
+                        action
+                            .successors
+                            .iter()
+                            .any(|(target, _)| target == &waiting)
+                    })
+                    .map(|(index, _)| (key.clone(), index))
+            })
+            .unwrap();
+        let original_successors = graph.nodes[&incoming.0].actions[incoming.1]
+            .successors
+            .clone();
+        {
+            let action = &mut graph.nodes.get_mut(&incoming.0).unwrap().actions[incoming.1];
+            action.observed = true;
+            for (target, probability) in &mut action.successors {
+                if target == &waiting {
+                    *probability = zero();
+                }
+            }
+        }
+        ends.clear();
+        add_actual_waiting_ends(&graph, &original.scheduler, &locks, &mut ends, &mut budget)
+            .unwrap();
+        assert!(
+            !ends.contains(&waiting),
+            "zero mass cannot authenticate an actual post"
+        );
+        graph.nodes.get_mut(&incoming.0).unwrap().actions[incoming.1].successors =
+            original_successors;
+        ends.clear();
+        add_actual_waiting_ends(&graph, &original.scheduler, &locks, &mut ends, &mut budget)
+            .unwrap();
+        assert!(
+            ends.contains(&waiting),
+            "a positive observed post authenticates Tied"
+        );
+        graph.nodes.get_mut(&waiting).unwrap().pending = Some(Vec::new());
+        ends.clear();
+        add_actual_waiting_ends(&graph, &original.scheduler, &locks, &mut ends, &mut budget)
+            .unwrap();
+        assert!(
+            !ends.contains(&waiting),
+            "even an empty current argument draw is pending"
+        );
+        graph.nodes.get_mut(&waiting).unwrap().pending = None;
+        for control in [
+            GeneralLongRunControl::Free {
+                held: false,
+                ready: graph.roots[0].1.clone(),
+            },
+            GeneralLongRunControl::Given {
+                held: false,
+                ready: graph.roots[0].1.clone(),
+                given: Vec::new(),
+            },
+            GeneralLongRunControl::Fire {
+                held: false,
+                ready: graph.roots[0].1.clone(),
+                given: Vec::new(),
+                tie: vec![(*operation).clone()],
+            },
+            GeneralLongRunControl::Wait {
+                held: false,
+                fire: fire.clone(),
+            },
+            GeneralLongRunControl::Operation {
+                held: false,
+                physical_pre: fire,
+                identity: operation,
+            },
+        ] {
+            graph.nodes.get_mut(&waiting).unwrap().control = control;
+            ends.clear();
+            add_actual_waiting_ends(&graph, &original.scheduler, &locks, &mut ends, &mut budget)
+                .unwrap();
+            assert!(
+                !ends.contains(&waiting),
+                "virtual/dispatch stages never gain an end from the physical fact"
+            );
+        }
+        graph.nodes.get_mut(&waiting).unwrap().control =
+            GeneralLongRunControl::Ready { held: false };
+        graph
+            .nodes
+            .get_mut(&waiting)
+            .unwrap()
+            .activation
+            .as_mut()
+            .unwrap()
+            .1 = ActivationPhase::Active;
+        ends.clear();
+        add_actual_waiting_ends(&graph, &original.scheduler, &locks, &mut ends, &mut budget)
+            .unwrap();
+        assert!(
+            !ends.contains(&waiting),
+            "first-true actual post is already Active before ending"
+        );
+        graph
+            .nodes
+            .get_mut(&waiting)
+            .unwrap()
+            .activation
+            .as_mut()
+            .unwrap()
+            .1 = ActivationPhase::Waiting;
+        let workload = ProbScheduler::Workload(String::from("UnestablishedStopping"));
+        ends.clear();
+        add_actual_waiting_ends(&graph, &workload, &locks, &mut ends, &mut budget).unwrap();
+        assert!(
+            ends.is_empty(),
+            "Every end eligibility does not decide the workload stopping premise"
+        );
     }
 
     #[trace(
