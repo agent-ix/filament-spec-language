@@ -9191,7 +9191,7 @@ fn emit_package_nodes(
             .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
     let clock_union_reset_projection =
-        project_clock_union_resets(graph, &mut nodes, &mut source_map, &order, &mut use_budget)?;
+        project_clock_union_resets(graph, &mut nodes, &source_map, &order, &mut use_budget)?;
     for node in &mut nodes {
         rewrite_source_keys_in_clock_place(node, &source_keys)?;
     }

@@ -446,7 +446,7 @@ pub(super) fn check_window_from_activation(
         .timed
         .as_ref()
         .ok_or(ProbabilityDocumentError::MalformedMember("objective"))?;
-    let scale = window_digital_scale(system, &timed, &claim, limits, cancel)?;
+    let scale = window_digital_scale(system, &timed, claim, limits, cancel)?;
     if objective.form != TimedProbabilityForm::TimeWindowMeasure
         || objective.route != TimedProbabilityRoute::Digital
         || objective.unit != timed.source().unit_node
@@ -457,7 +457,7 @@ pub(super) fn check_window_from_activation(
     let neutral_bound = Bound::AtLeast(zero());
     let (mut checked, initial) = window::check_with_starts_and_initial(
         system,
-        &claim,
+        claim,
         document,
         &timed,
         TimedProbabilityRoute::Digital,
@@ -570,7 +570,7 @@ pub(super) fn check_measure(
     }
     if document.payoff != MeasurePayoffKind::Satisfied
         || document.objective != numerator_plan.objective
-        || document.values.len() != 0
+        || !document.values.is_empty()
         || !document.ranking.is_empty()
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -602,7 +602,7 @@ pub(super) fn check_measure(
                 {
                     return Err(ProbabilityDocumentError::MalformedMember("mode"));
                 }
-                return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
+                Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
                     ProbabilityValueFreeAcceptance {
                         document: bytes.to_vec().into_boxed_slice(),
                         side: if numerator_plan.strict {
@@ -611,7 +611,7 @@ pub(super) fn check_measure(
                             ProbabilityBoundSide::AtLeast
                         },
                     },
-                ));
+                ))
             }
             Conditional::Ratio(numerator, denominator) => {
                 if numerator.identity != document.identity

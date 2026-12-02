@@ -1130,7 +1130,22 @@ fn run_timed(
     if start_values.len() != starts.len() {
         return broken();
     }
-    let selected = match bound {
+    let holds_at = |start: crate::exact_probabilistic::ProbStateId| {
+        let value = values.get(start.index())?;
+        Some(match (&interval, bound) {
+            (Some(interval), Bound::AtMost(threshold)) => interval
+                .upper
+                .get(start.index())
+                .is_some_and(|end| end.rational() <= *threshold),
+            (Some(interval), Bound::AtLeast(threshold)) => interval
+                .lower
+                .get(start.index())
+                .is_some_and(|end| end.rational() >= *threshold),
+            (_, Bound::AtLeast(threshold)) => value >= threshold,
+            (None, Bound::AtMost(threshold)) => value <= threshold,
+        })
+    };
+    let adverse_start = match bound {
         Bound::AtLeast(_) => start_values
             .iter()
             .min_by(|(_, left), (_, right)| left.cmp(right)),
@@ -1138,28 +1153,22 @@ fn run_timed(
             .iter()
             .max_by(|(_, left), (_, right)| left.cmp(right)),
     };
-    let Some((selected_start, _)) = selected else {
+    let selected_start = if each {
+        starts
+            .iter()
+            .copied()
+            .find(|start| holds_at(*start) == Some(false))
+            .or_else(|| adverse_start.map(|(start, _)| *start))
+    } else {
+        adverse_start.map(|(start, _)| *start)
+    };
+    let Some(start) = selected_start else {
         return broken();
     };
-    let start = *selected_start;
     // Every admitted product root must meet the claim. Bounds use the adverse
     // endpoint at each root and then the claim's global extremum.
-    let holds = match (&interval, bound) {
-        (Some(interval), Bound::AtMost(threshold)) => starts
-            .iter()
-            .map(|start| interval.upper.get(start.index()).map(|end| end.rational()))
-            .collect::<Option<Vec<_>>>()
-            .is_some_and(|ends| ends.into_iter().max().is_some_and(|end| end <= *threshold)),
-        (Some(interval), Bound::AtLeast(threshold)) => starts
-            .iter()
-            .map(|start| interval.lower.get(start.index()).map(|end| end.rational()))
-            .collect::<Option<Vec<_>>>()
-            .is_some_and(|ends| ends.into_iter().min().is_some_and(|end| end >= *threshold)),
-        (_, Bound::AtLeast(threshold)) => start_values.iter().all(|(_, value)| *value >= threshold),
-        (None, Bound::AtMost(threshold)) => {
-            start_values.iter().all(|(_, value)| *value <= threshold)
-        }
-    };
+    let holds = starts.iter().all(|start| holds_at(*start) == Some(true));
+
     // A holding on-each timed Steps claim would need a Proved certificate the
     // checker rebuilds per activation; only replayable refutations are supported.
     if timed_steps_each && each && holds && tamper.is_none() {
@@ -1484,8 +1493,10 @@ pub(super) fn on_each_window_document(
         limits,
         cancel,
         Some(false),
-        vec![start],
-        binding,
+        crate::exact_probabilistic::TimedRoots {
+            states: vec![start],
+            binding,
+        },
     )
     .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let ProbBuild::Built(product) = built else {
@@ -1525,10 +1536,10 @@ pub(super) fn on_each_window_document(
             terminal[state.index()] = Some(value);
         }
         crate::exact_probabilistic::decide_terminal_values(
-            &product, &terminal, &bound, limits, cancel,
+            &product, &terminal, bound, limits, cancel,
         )
     } else {
-        crate::exact_probabilistic::decide_bounded_event(&product, &bound, limits, cancel)
+        crate::exact_probabilistic::decide_bounded_event(&product, bound, limits, cancel)
     }
     .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let values = match solved {
@@ -2627,7 +2638,7 @@ fn run(
                     proof_bounds: request.subject.proof_bounds.clone(),
                 },
                 claim: request.claim,
-                limits: request.limits.clone(),
+                limits: request.limits,
             };
             let report = run_timed(request, cancel, region, tamper, tamper_witness);
             let unsettled = matches!(

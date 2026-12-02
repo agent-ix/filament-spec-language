@@ -5969,8 +5969,8 @@ mod time_window_exact {
             (STEPS_12, ">= 0.5", "<= 0.5", refuted(ratio(0, 1))),
         ];
         for (claim, from, to, expected) in rows {
-            let claim = if claim.ends_with(from) {
-                format!("{}{to}", &claim[..claim.len() - from.len()])
+            let claim = if let Some(stem) = claim.strip_suffix(from) {
+                format!("{stem}{to}")
             } else {
                 claim.replace(from, to)
             };

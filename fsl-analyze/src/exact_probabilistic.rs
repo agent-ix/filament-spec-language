@@ -57,6 +57,16 @@ pub(crate) use product_key::digital_clock_valuation;
 
 use ix_trace_rs::implements;
 
+/// Activation roots already discovered by the exact on-each adapter: the timed
+/// states to start from and the instance binding of the inner window.
+pub(crate) struct TimedRoots {
+    pub(crate) states: Vec<fsl_eval::simulation::model::TimedState>,
+    pub(crate) binding: (
+        fsl_eval::model_subject::ModelInstance,
+        filament_exact::ObjectReference,
+    ),
+}
+
 /// Build a digital timed product from activation roots already discovered by
 /// the exact on-each adapter. This deliberately takes the admitted system and
 /// timed view so the activation-prefix traversal and each inner window product
@@ -68,11 +78,7 @@ pub(crate) fn build_digital_from_timed_roots(
     limits: &ExactProbLimits,
     cancel: &filament_exact::Cancel,
     decided: Option<bool>,
-    starts: Vec<fsl_eval::simulation::model::TimedState>,
-    binding: (
-        fsl_eval::model_subject::ModelInstance,
-        filament_exact::ObjectReference,
-    ),
+    roots: TimedRoots,
 ) -> Result<ProbBuild, ProductRefusal> {
     digital::build_with_starts(
         system,
@@ -81,9 +87,11 @@ pub(crate) fn build_digital_from_timed_roots(
         limits,
         cancel,
         decided,
-        Some(starts),
-        Some(binding),
-        false,
+        digital::StartSeed {
+            states: Some(roots.states),
+            binding: Some(roots.binding),
+            activation_frontier: false,
+        },
     )
 }
 
@@ -105,9 +113,11 @@ pub(crate) fn build_activation_frontier(
         limits,
         cancel,
         Some(false),
-        Some(starts),
-        Some(binding),
-        true,
+        digital::StartSeed {
+            states: Some(starts),
+            binding: Some(binding),
+            activation_frontier: true,
+        },
     )
 }
 
@@ -225,6 +235,7 @@ pub use fair::{
 pub(crate) use fair::{decide_fair_long_run_mdp_with_meter, decide_fair_reachability_with_meter};
 pub use fair_interval::decide_fair_reachability_threshold;
 pub(crate) use finite_horizon::round as round_probability;
+pub use finite_horizon::ResetProcess;
 pub use finite_horizon::{
     backward_induction, decide_bounded_event, Dyadic, FhError, FhObjective, FhResult,
 };
@@ -238,7 +249,7 @@ pub(crate) use finite_horizon::{
 pub fn build_reset_process_for_test(
     prefix: &ProbProduct,
     active: &[(ProbStateId, Rational)],
-) -> Result<Option<(ProbProduct, Vec<Option<Rational>>)>, FhError> {
+) -> Result<Option<ResetProcess>, FhError> {
     build_reset_process(prefix, active)
 }
 
