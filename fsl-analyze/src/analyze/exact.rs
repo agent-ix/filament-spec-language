@@ -2546,6 +2546,7 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
 )]
 #[implements("FR-204-AC-41", "FR-204-AC-45")]
 #[implements("FR-1042-AC-11", "FR-201-AC-81")]
+#[implements("FR-1041-AC-1", "FR-1041-AC-3")]
 fn run(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -2990,13 +2991,13 @@ fn run(
     let mut fair_policy: Option<Vec<Option<crate::exact_probabilistic::SchedulerChoice>>> = None;
     let (values, policy) = if fair_eventual {
         let precision = limits.max_precision_bits;
+        // The fair solve may need more bits than the request keeps, to round
+        // values past the budget into FR-1042 bounds; the request's own
+        // budget decides which basis is written (FR-1041).
         let mut solve_limits = limits;
-        let precision_scalar_cap = u64::from(precision).saturating_mul(8);
-        let fair_bounds = limits.max_rational_bits < precision_scalar_cap;
-        if fair_bounds {
-            solve_limits.max_rational_bits =
-                solve_limits.max_rational_bits.max(precision_scalar_cap);
-        }
+        solve_limits.max_rational_bits = limits
+            .max_rational_bits
+            .max(u64::from(precision).saturating_mul(8));
         let mut refinement_meter = work.meter().with_cancel(cancel.clone());
         let fair = match crate::exact_probabilistic::decide_fair_reachability_with_meter(
             solve_product,
@@ -3013,7 +3014,10 @@ fn run(
             }
             Err(_) => return broken(),
         };
-        if fair_bounds {
+        if crate::exact_probabilistic::exceeds_rational_budget(
+            &fair.values,
+            limits.max_rational_bits,
+        ) {
             let mut lower = Vec::with_capacity(fair.values.len());
             let mut upper = Vec::with_capacity(fair.values.len());
             for value in &fair.values {
@@ -3108,11 +3112,10 @@ fn run(
             _ => decide_reachability(solve_product, &target, objective, &limits, cancel),
         };
         let result = result.and_then(|solved| {
-            let scalar_too_wide = solved.values.iter().any(|value| match value {
-                ExtRational::Finite(value) => value.max_part_bits() > limits.max_rational_bits,
-                ExtRational::PlusInfinity => false,
-            });
-            if scalar_too_wide {
+            if crate::exact_probabilistic::exceeds_rational_budget(
+                &solved.values,
+                limits.max_rational_bits,
+            ) {
                 Err(UnboundedError::MaxRationalBits)
             } else {
                 Ok(solved)
@@ -5734,17 +5737,27 @@ fn replay_produced_witness(
 }
 
 /// Compare a concrete model successor with the model projection in its timed
-/// digital certificate key, or with the stored model key for an untimed state.
+/// digital certificate key (a digital key whose projection cannot be decoded
+/// matches nothing), or with the stored model key for any other state.
 #[implements("FR-204-AC-56")]
 fn replay_model_state_matches(key: &crate::exact_probabilistic::ProbKey, actual: &[u8]) -> bool {
-    let Some(certificate_state) = &key.certificate_state else {
-        return key.model == actual;
-    };
-    // The checker's own decoder of the key's model projection (ADR-038 RL-5).
-    let Some(model) = fsl_replay::timed_certificate_model_state(certificate_state) else {
-        return false;
-    };
-    serde_json::from_slice::<serde_json::Value>(actual).is_ok_and(|actual| actual == model)
+    match &key.certificate_state {
+        Some(certificate_state) if fsl_replay::is_digital_timed_key(certificate_state) => {
+            // The checker's own decoder of the key's model projection (ADR-038 RL-5).
+            fsl_replay::timed_certificate_model_state(certificate_state).is_some_and(|model| {
+                serde_json::from_slice::<serde_json::Value>(actual)
+                    .is_ok_and(|actual| actual == model)
+            })
+        }
+        _ => untimed_model_state_matches(key, actual),
+    }
+}
+
+/// An untimed or region product state names its model successor by the stored
+/// model bytes (a refuted untimed measure replays by them, FR-1043-AC-2).
+#[implements("FR-1043-AC-2")]
+fn untimed_model_state_matches(key: &crate::exact_probabilistic::ProbKey, actual: &[u8]) -> bool {
+    key.model == actual
 }
 
 /// The checker's own subject over the package `simulation` is over
@@ -6834,5 +6847,50 @@ mod threshold_tests {
         );
         assert!(terminal.exact_certificate_document().is_none());
         assert!(evidence.is_none() && counterexample.is_none());
+    }
+}
+
+#[cfg(test)]
+mod model_state_match_tests {
+    use super::*;
+    use crate::exact_probabilistic::ProbKey;
+    use ix_trace_rs::trace;
+
+    fn key(model: &[u8], certificate: Option<&str>) -> ProbKey {
+        ProbKey {
+            binding: None,
+            activation_binding: None,
+            model: model.to_vec(),
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            certificate_state: certificate.map(|text| {
+                fsl_replay::ProbabilityProductKey::from_canonical_bytes(text.as_bytes().to_vec())
+            }),
+        }
+    }
+
+    /// An untimed key carries a certificate state whose model member is a plain
+    /// state key; it matches its own bytes and no other.
+    #[trace("FR-1043-AC-2")]
+    #[test]
+    fn an_untimed_key_with_a_certificate_state_matches_equal_bytes_only() {
+        let untimed = r#"["v1",null,null,null,["state-key",{"a":1}]]"#;
+        let state = key(b"state-bytes", Some(untimed));
+        assert!(replay_model_state_matches(&state, b"state-bytes"));
+        assert!(!replay_model_state_matches(&state, b"other-bytes"));
+    }
+
+    /// A digital key whose model projection cannot be decoded matches nothing,
+    /// even a successor equal to its stored bytes.
+    #[trace("FR-204-AC-56")]
+    #[test]
+    fn a_digital_key_with_an_undecodable_state_is_rejected() {
+        let digital = r#"["v1",null,null,null,[0,["digital",{"a":1}]]]"#;
+        let state = key(b"{\"a\":1}", Some(digital));
+        assert!(fsl_replay::is_digital_timed_key(
+            state.certificate_state.as_ref().unwrap()
+        ));
+        assert!(!replay_model_state_matches(&state, b"{\"a\":1}"));
     }
 }

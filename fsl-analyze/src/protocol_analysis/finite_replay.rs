@@ -14,9 +14,8 @@ use fsl_eval::model_subject::{
 };
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::protocol::{
-    live_instance_bound, over_reference, Capacities,
-    MemoryModel, ProtocolFairness, ProtocolRefusal, ProtocolSystem, ProtocolTransition,
-    ResolvedMemory, SubjectMemory,
+    live_instance_bound, over_reference, Capacities, MemoryModel, ProtocolFairness,
+    ProtocolRefusal, ProtocolSystem, ProtocolTransition, ResolvedMemory, SubjectMemory,
 };
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
@@ -602,10 +601,7 @@ fn replay_steps<M: MemoryModel>(
         let mut reached = None;
         for (transition, post) in expansion.successors {
             if protocol_transition_wire(&transition).as_ref() != Some(&step.transition)
-                || transition
-                    .send_record()
-                    .and_then(protocol_send_record_wire)
-                    != step.send_record
+                || transition.send_record().and_then(protocol_send_record_wire) != step.send_record
             {
                 continue;
             }

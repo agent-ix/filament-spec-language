@@ -17,8 +17,8 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::Limits;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
-    CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceSettlement, ModelTraceValue,
-    TerminalValue,
+    CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceSettlement,
+    ModelTraceValue, TerminalValue,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -1487,9 +1487,10 @@ fn the_replay_stage_limits_are_the_runs_i2_bounds_and_nothing_else() {
     // The request decodes every entry: none is refused as unknown.
     let decoded = carried
         .iter()
-        .try_fold(fsl_replay::StageLimits::default(), |limits, (name, bound)| {
-            limits.with_named(name, *bound)
-        })
+        .try_fold(
+            fsl_replay::StageLimits::default(),
+            |limits, (name, bound)| limits.with_named(name, *bound),
+        )
         .expect("replay carries every i2 setting");
     assert_eq!(
         decoded.bound(fsl_foundation::Setting::I2WorkUnits),
