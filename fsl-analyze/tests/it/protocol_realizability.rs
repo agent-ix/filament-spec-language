@@ -66,7 +66,7 @@ fn members(delivery: &str) -> String {
 pub(crate) struct Fixture {
     checked: CheckedPackage,
     pub(crate) admitted: Box<CheckedPackageV2>,
-    pub(crate) documents: Documents,
+    documents: Documents,
     initial: Vec<DocumentRef>,
 }
 
