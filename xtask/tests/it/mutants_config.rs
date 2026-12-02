@@ -73,6 +73,15 @@ fn mutation_config_covers_real_source_and_stays_manual() {
         strings(&value, "test_package"),
         ["fsl-eval", "fsl-semantics", "fsl-cst"]
     );
+    assert_eq!(
+        strings(&value, "examine_globs"),
+        [
+            "fsl-eval/src/value/**/*.rs",
+            "fsl-semantics/src/check/**/*.rs",
+            "fsl-cst/src/parser.rs",
+            "fsl-cst/src/grammar.rs",
+        ]
+    );
     for pattern in strings(&value, "examine_globs") {
         let mut one = value.clone();
         one["examine_globs"] = toml::Value::Array(vec![toml::Value::String(pattern.into())]);
